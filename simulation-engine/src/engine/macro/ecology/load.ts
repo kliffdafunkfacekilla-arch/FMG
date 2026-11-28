@@ -20,6 +20,13 @@ export interface EcologyCellRow {
   eco_apex: number;
   eco_blight: number;
   eco_max: number;
+  /** Sea fields (docs/ECONOMY_AND_LAND_DESIGN.md §7); marine_zone is null (or absent) on land. */
+  elevation?: number;
+  base_temp?: number;
+  river_id?: number;
+  flux?: number;
+  marine_zone?: number | null;
+  eco_nutrients?: number;
 }
 
 export interface EcologyBurgRow {
@@ -96,7 +103,10 @@ export async function loadEcology(
             COALESCE(eco_predators, 10.0)::float8 AS eco_predators,
             COALESCE(eco_apex, 5.0)::float8 AS eco_apex,
             COALESCE(eco_blight, 0.0)::float8 AS eco_blight,
-            COALESCE(eco_max, 100.0)::float8 AS eco_max
+            COALESCE(eco_max, 100.0)::float8 AS eco_max,
+            COALESCE(elevation, 0)::int AS elevation, COALESCE(base_temp, 15)::float8 AS base_temp,
+            COALESCE(river_id, 0)::int AS river_id, COALESCE(flux, 0)::int AS flux,
+            marine_zone, COALESCE(eco_nutrients, 0)::float8 AS eco_nutrients
      FROM sim_cells
      ORDER BY id ASC`
   );
@@ -136,6 +146,12 @@ export async function loadEcology(
       eco_apex: Number(r.eco_apex),
       eco_blight: Number(r.eco_blight),
       eco_max: Number(r.eco_max),
+      elevation: Number(r.elevation),
+      base_temp: Number(r.base_temp),
+      river_id: Number(r.river_id),
+      flux: Number(r.flux),
+      marine_zone: r.marine_zone === null || r.marine_zone === undefined ? null : Number(r.marine_zone),
+      eco_nutrients: Number(r.eco_nutrients),
     })),
     burgs: burgsRes.rows.map((r: any) => ({
       burg_id: Number(r.burg_id),

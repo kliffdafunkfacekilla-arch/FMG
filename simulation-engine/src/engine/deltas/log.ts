@@ -1,7 +1,7 @@
 import type { Db, Delta, RejectedDelta } from "./types.js";
 
 /** High-volume delta kinds skipped from permanent audit storage in world_deltas. */
-export const UNLOGGED_DELTA_KINDS = new Set<Delta["kind"]>(["cell.adjust", "cell.set"]);
+export const UNLOGGED_DELTA_KINDS = new Set<Delta["kind"]>(["cell.adjust", "cell.set", "ecology.setCells", "marine.setNutrients"]);
 
 /**
  * Records applied deltas into world_deltas in a single batched insert, skipping unlogged high-volume kinds.

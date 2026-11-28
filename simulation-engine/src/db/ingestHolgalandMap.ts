@@ -12,6 +12,7 @@
  *  - 15 Pruned Canon Markers (prisons, The Verge, Seven Falls, Nomad's Notch, Icehouse, Tempering)
  */
 
+import { setupMarine } from "./marineSetup.js";
 import pool from "./pool";
 import { parseAzgaarMap } from "./parseAzgaarMap";
 import { prerenderWorldPopulation } from "./prerenderWorldPopulation";
@@ -305,12 +306,14 @@ export async function ingestHolgalandMap() {
     // ─────────────────────────────────────────────────────────────────────────
     // 3. INGEST CELLS (58,091 reconstructed pack cells in UNNEST batches)
     // ─────────────────────────────────────────────────────────────────────────
-    console.log(`[Ingest] Ingesting ${parsed.cells.length} cells with reconstructed Voronoi geometry & map metadata...`);
+    // The pack cells, then the open sea the pack leaves out (ids after the pack's), so oceans exist past the coasts.
+    const allCells = parsed.cells.concat(parsed.openOcean);
+    console.log(`[Ingest] Ingesting ${parsed.cells.length} cells + ${parsed.openOcean.length} open-ocean cells with reconstructed Voronoi geometry & map metadata...`);
     const BATCH_SIZE = 2000;
     const maxY = parsed.height || 2496;
 
-    for (let i = 0; i < parsed.cells.length; i += BATCH_SIZE) {
-      const chunk = parsed.cells.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < allCells.length; i += BATCH_SIZE) {
+      const chunk = allCells.slice(i, i + BATCH_SIZE);
       const ids: number[] = [];
       const factionIds: (number | null)[] = [];
       const biomes: string[] = [];
@@ -722,6 +725,10 @@ export async function ingestHolgalandMap() {
     await pool.query("CREATE INDEX IF NOT EXISTS idx_sim_cells_pt ON sim_cells USING GIST (point(center_x, center_y))");
     await pool.query("CREATE INDEX IF NOT EXISTS idx_sim_cells_faction ON sim_cells (faction_id)");
     await pool.query("CREATE INDEX IF NOT EXISTS idx_sim_burg_cell ON sim_burg_economy (cell_id)");
+
+    // The sea: zones, currents, upwelling and settled nutrients for every water cell (open ocean included).
+    const sea = await setupMarine(pool, parsed);
+    console.log(`[Ingest] Sea set up: ${sea.water} water cells ${JSON.stringify(sea.zones)}`);
 
     console.log(`[Ingest] Initializing 12:1 world population for ${parsed.burgs.length} burgs...`);
     await prerenderWorldPopulation();

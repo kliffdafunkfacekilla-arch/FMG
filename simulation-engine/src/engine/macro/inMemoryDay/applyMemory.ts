@@ -477,6 +477,17 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
         if (f.religion_id !== undefined) a.religionSet = f.religion_id;
         break;
       }
+      case "ecology.setCells": {
+        for (let k = 0; k < d.cellIds.length; k++) {
+          const a = getCellAcc(d.cellIds[k]!);
+          applyNumSet(a.ecoPlants, d.plants[k]);
+          applyNumSet(a.ecoPrey, d.prey[k]);
+          applyNumSet(a.ecoPredators, d.predators[k]);
+          applyNumSet(a.ecoApex, d.apex[k]);
+          applyNumSet(a.ecoBlight, d.blight[k]);
+        }
+        break;
+      }
       case "cell.setFaction": {
         const idx = cellIdxMap.get(d.cellId);
         if (idx !== undefined) {

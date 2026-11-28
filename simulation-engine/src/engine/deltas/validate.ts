@@ -32,6 +32,8 @@ const KNOWN_KINDS = new Set<string>([
   "burg.militaryAdjust",
   "infrastructure.adjust",
   "regionalPlot.create",
+  "marine.setNutrients",
+  "ecology.setCells",
   "overlay.add",
   "standing.adjust",
   "diplomacy.endWars",
@@ -428,6 +430,27 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
           burgIds.add(d.burgId);
           if (d.upsert && d.cellId !== undefined) cellIds.add(d.cellId);
         }
+        break;
+      }
+      case "ecology.setCells": {
+        const n = Array.isArray(d.cellIds) ? d.cellIds.length : -1;
+        const arrays = [d.plants, d.prey, d.predators, d.apex, d.blight];
+        if (n < 0 || arrays.some((a) => !Array.isArray(a) || a.length !== n))
+          structuralErrors.set(i, "ecology.setCells needs cellIds and five value arrays of the same length");
+        else if (d.cellIds.some((v) => !Number.isInteger(v)) || arrays.some((a) => a.some((v) => !Number.isFinite(v))))
+          structuralErrors.set(i, "ecology.setCells has a non-integer cell id or a non-finite value");
+        else {
+          const c = (a: number[]) => a.map((v) => Math.max(0, Math.min(100, v)));
+          d.plants = c(d.plants); d.prey = c(d.prey); d.predators = c(d.predators); d.apex = c(d.apex); d.blight = c(d.blight);
+        }
+        break;
+      }
+      case "marine.setNutrients": {
+        if (!Array.isArray(d.cellIds) || !Array.isArray(d.nutrients) || d.cellIds.length !== d.nutrients.length)
+          structuralErrors.set(i, "marine.setNutrients needs cellIds and nutrients of the same length");
+        else if (d.cellIds.some((v) => !Number.isInteger(v)) || d.nutrients.some((v) => !Number.isFinite(v)))
+          structuralErrors.set(i, "marine.setNutrients has a non-integer cell id or a non-finite value");
+        else d.nutrients = d.nutrients.map((v) => Math.max(0, Math.min(200, v)));
         break;
       }
       case "regionalPlot.create": {

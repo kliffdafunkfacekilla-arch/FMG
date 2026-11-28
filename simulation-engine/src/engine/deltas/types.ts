@@ -323,6 +323,22 @@ export type Delta =
       upsert?: boolean | undefined;
     }
   | {
+      /** The week's ecology for many cells at once (macro/ecology/step.ts); arrays line up with cellIds. */
+      kind: "ecology.setCells";
+      cellIds: number[];
+      plants: number[];
+      prey: number[];
+      predators: number[];
+      apex: number[];
+      blight: number[];
+    }
+  | {
+      /** One week of the sea's nutrients, for every water cell at once (marine/geography.ts). */
+      kind: "marine.setNutrients";
+      cellIds: number[];
+      nutrients: number[];
+    }
+  | {
       /** A building's place on its town's regional map (sim_regional_plots). */
       kind: "regionalPlot.create";
       cellId: number;

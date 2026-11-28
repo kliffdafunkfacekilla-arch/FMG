@@ -209,8 +209,14 @@ function testEcologyUnit() {
     groves: [{ id: 1, cell_id: 2, seal_strength: 20 }],
   };
   const deltas = stepEcology(ecoSnap, { random: mulberry32(99) });
-  const cell1 = deltas.find((d) => d.kind === "cell.set" && d.cellId === 1) as any;
-  const cell2 = deltas.find((d) => d.kind === "cell.set" && d.cellId === 2) as any;
+  // Ecology writes its cells in one bulk ecology.setCells; read each cell's row out of it.
+  const bulk = deltas.find((d) => d.kind === "ecology.setCells") as any;
+  const rowOf = (id: number) => {
+    const k = bulk ? bulk.cellIds.indexOf(id) : -1;
+    return k < 0 ? undefined : { fields: { eco_plants: bulk.plants[k], eco_blight: bulk.blight[k], eco_predators: bulk.predators[k] } };
+  };
+  const cell1 = rowOf(1) as any;
+  const cell2 = rowOf(2) as any;
   assert.ok(cell1?.fields.eco_plants > 70, "Greenspan should boost plants on healthy cell 1");
   assert.ok(cell2?.fields.eco_blight > 55, "Weak grove seal (< 30) must increase blight on cell 2");
   assert.ok(cell2?.fields.eco_predators < 20, "Starving predators must lose population on prey-poor cell 2");

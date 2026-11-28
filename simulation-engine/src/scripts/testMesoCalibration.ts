@@ -116,8 +116,11 @@ async function main() {
     },
     { random: () => 0.5 }
   );
-  const macroSet = macroDeltas.find((d) => d.kind === "cell.set") as any;
-  assert.ok(macroSet, "Expected macro ecology cell.set");
+  // The ecology step writes its cells in one bulk ecology.setCells; read this cell's row out of it.
+  const bulk = macroDeltas.find((d) => d.kind === "ecology.setCells") as any;
+  assert.ok(bulk && bulk.cellIds.includes(9001), "Expected macro ecology to update cell 9001");
+  const k = bulk.cellIds.indexOf(9001);
+  const macroSet = { fields: { eco_plants: bulk.plants[k], eco_prey: bulk.prey[k], eco_predators: bulk.predators[k] } };
 
   // Integrate DAYS_PER_WEEK quiet meso days and compare against macro weekly batch
   let mesoState = {
@@ -156,7 +159,7 @@ async function main() {
     },
     { random: () => 0.5, skipCellIds: new Set([9001]) }
   );
-  assert.equal(directSkip.filter((d) => d.kind === "cell.set" && d.cellId === 9001).length, 0, "stepEcology must skip focused cell");
+  assert.equal(directSkip.filter((d: any) => d.kind === "ecology.setCells" && d.cellIds.includes(9001)).length, 0, "stepEcology must skip focused cell");
 
   const cellBeforeTick = Number((await pool.query(`SELECT eco_plants FROM sim_cells WHERE id = $1`, [focusCellId])).rows[0].eco_plants);
   const tickRes = await executeMasterTick();

@@ -220,7 +220,8 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
   - the ocean biomes above.
 - It **was deleted on 2026-09-29** (commit `cf09bca`), when the new simulation engine replaced the old front-end. Nothing ocean-specific was carried over.
 - **The code can still be recovered from git:** commit `a4db965`, under `public/assets/simulation/` (`climate/marine-simulator.ts`, `biomes/biomes-generator.ts`, `ecology/ecology-simulator.ts`, and the tests in `climate/marine.test.ts`).
-- **The live world today:** all 20,273 water cells are one biome, "Marine". They carry the same plant, prey and predator numbers as land, and the ecology step treats them exactly like land. There are no currents, depth biomes or nutrients.
+- **The live world before step 3a:** all 20,273 water cells were one biome, "Marine", treated exactly like land, and the open sea beyond two cells from any coast did not exist at all (the map import keeps only coastal water).
+- **Rebuilt in step 3a** (`engine/marine/geography.ts`, `db/marineSetup.ts`): trenches are the deepest cells (map height 0, about 7% of the sea, like mountains on land).
 
 ### 7.4 Ocean regions *(proposed)*
 - An ocean global cell opens into a 100 × 100 regional map, the same as land.
@@ -253,7 +254,7 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
 | Placement | **Built (step 2),** in `macro/regionalPlots/`. Every FARM/CAMP/QUARRY/MINE level and every 100 housed workers (a district) gets a stored plot (`sim_regional_plots`). Districts grow touching outward from the centre; work plots take the closest suitable ground (mines in the hills, quarries off the flats, camps in forest, farms near rivers); an outpost is founded 8 cells out when the nearest good ground is over 10 cells from every hub. Up to 300 new plots a day | Plots when a building is lost; outposts that become villages; regions shared with satellite towns |
 | Regional map | **Built (step 2).** The land comes from one shared generator (`maps/regionTerrain.ts`); the map view draws a town's stored plots instead of an invented layout once it has them. Rivers now come from `sim_cells.river_id` | Drawing farms, camps and mines with their own art |
 | Town tiers | Tiers 1–4, reached by 20-day material projects. A higher tier raises output and upkeep | Tiers will come from buildings (§11.3); the tier projects go |
-| Oceans | One water biome. Water cells are treated exactly like land | Depth biomes, currents, nutrients, upwelling and marine life (§7); recover the old code from git |
+| Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it; underwater towns |
 | Soldiers | Five fixed unit types counted by headcount. The daily tick never raises new troops | Training from workers, and barracks |
 
 ---

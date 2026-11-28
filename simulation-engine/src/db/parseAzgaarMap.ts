@@ -78,6 +78,13 @@ export interface ParsedAzgaarMap {
   markets: any[];
   deals: any[];
   cells: ParsedPackCell[];
+  /**
+   * The open sea: water grid points Azgaar's pack drops (it keeps only water within two cells of a coast).
+   * Their `i` is the id they take after the pack cells (cells.length + k), in grid order. Lakes are left out.
+   */
+  openOcean: ParsedPackCell[];
+  /** Prevailing wind bearings, six latitude bands from north to south (settings.climate.winds). */
+  winds: number[];
 }
 
 export function resolveOstrakaMapPath(): string {
@@ -190,6 +197,15 @@ export function parseAzgaarMap(explicitPath?: string): ParsedAzgaarMap {
     );
   }
 
+  // The open sea Azgaar's pack leaves out: every other water grid point (not lakes).
+  const inPack = new Set(packGridIdx);
+  const openGridIdx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if ((gridHeights[i] ?? 0) >= 20 || inPack.has(i)) continue;
+    if (features[gridFeatures[i] ?? 0]?.type === "lake") continue;
+    openGridIdx.push(i);
+  }
+
   // Build clipped Voronoi polygons for every pack cell
   const voronoi = Delaunay.from(packPoints).voronoi([0, 0, width, height]);
   const cells: ParsedPackCell[] = new Array(packPoints.length);
@@ -231,6 +247,28 @@ export function parseAzgaarMap(explicitPath?: string): ParsedAzgaarMap {
     };
   }
 
+  // Open-sea polygons come from a diagram of pack and open points together, so they tile the gaps between
+  // the coastal cells; the pack cells keep the polygons above.
+  const openPoints = openGridIdx.map((gi) => gridPoints[gi]!);
+  const fullVoronoi = Delaunay.from(packPoints.concat(openPoints)).voronoi([0, 0, width, height]);
+  const openOcean: ParsedPackCell[] = openGridIdx.map((gi, k) => {
+    const poly = fullVoronoi.cellPolygon(packPoints.length + k);
+    let geometry: string | null = null;
+    if (poly && poly.length >= 4) {
+      const ring = poly.map(([vx, vy]) => [rn1(vx), rn1(vy)]);
+      const first = ring[0]!;
+      const last = ring[ring.length - 1]!;
+      if (first[0] !== last[0] || first[1] !== last[1]) ring.push([first[0]!, first[1]!]);
+      geometry = JSON.stringify({ type: "Polygon", coordinates: [ring] });
+    }
+    const pt = gridPoints[gi]!;
+    return {
+      i: packPoints.length + k, p: [pt[0], pt[1]], biome: 0, burg: 0, conf: 0, culture: 0, flux: 0, pop: 0, river: 0,
+      suitability: 0, state: 0, religion: 0, market: 0, elevation: gridHeights[gi] ?? 0, baseTemp: gridTemps[gi] ?? 15,
+      featureId: gridFeatures[gi] ?? 0, cellType: gridT[gi] ?? -3, geometry,
+    };
+  });
+
   return {
     mapPath,
     version,
@@ -253,5 +291,7 @@ export function parseAzgaarMap(explicitPath?: string): ParsedAzgaarMap {
     markets: markets.filter((m) => m && typeof m === "object"),
     deals: Array.isArray(deals) ? deals : [],
     cells,
+    openOcean,
+    winds: Array.isArray(settings?.climate?.winds) ? settings.climate.winds.map(Number) : [225, 45, 225, 315, 135, 315],
   };
 }

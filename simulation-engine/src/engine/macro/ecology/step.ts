@@ -2,6 +2,44 @@ import { DAYS_PER_WEEK } from "../../canon/calendar.js";
 import { hashSeed } from "../../rng.js";
 import type { Delta } from "../../deltas/types.js";
 import type { EcologyBurgRow, EcologyCellRow, EcologySnapshot } from "./load.js";
+import {
+  buildAdjacency,
+  computeMarineGeography,
+  marinePlantCap,
+  OSTRAKA_WINDS,
+  stepNutrients,
+  type MarineCellIn,
+  type MarineGeography,
+} from "../../marine/geography.js";
+
+/** The sea's static shape (neighbours, currents, runoff), built once per process for a given set of cells. */
+let marineCache: { key: string; cells: MarineCellIn[]; adj: number[][]; geo: MarineGeography } | null = null;
+function marineShape(all: EcologyCellRow[]) {
+  const key = `${all.length}:${all[0]?.id}:${all[all.length - 1]?.id}`;
+  if (marineCache && marineCache.key === key) return marineCache;
+  const cells: MarineCellIn[] = all.map((c) => ({
+    id: c.id, x: c.center_x, y: c.center_y, elevation: c.elevation ?? 50, temp: c.base_temp ?? 15, riverId: c.river_id ?? 0, flux: c.flux ?? 0,
+  }));
+  const adj = buildAdjacency(cells);
+  const mapHeight = Math.max(1, ...cells.map((c) => c.y));
+  marineCache = { key, cells, adj, geo: computeMarineGeography(cells, adj, { mapHeight, winds: OSTRAKA_WINDS }) };
+  return marineCache;
+}
+
+/**
+ * One week of the sea's nutrients (marine/geography.ts): returns each water cell's new nutrients, or null when
+ * the sea has not been set up (db/marineSetup.ts) in this world.
+ */
+export function stepMarineNutrients(all: EcologyCellRow[]): Map<number, number> | null {
+  if (!all.some((c) => c.marine_zone !== null && c.marine_zone !== undefined)) return null;
+  const shape = marineShape(all);
+  const nut = new Float32Array(all.length);
+  for (let i = 0; i < all.length; i++) nut[i] = all[i]!.eco_nutrients ?? 0;
+  const next = stepNutrients(shape.cells, shape.adj, shape.geo, nut);
+  const out = new Map<number, number>();
+  for (let i = 0; i < all.length; i++) if (all[i]!.marine_zone != null) out.set(all[i]!.id, Math.round(next[i]! * 10) / 10);
+  return out;
+}
 
 export interface EcologyStepContext {
   random: () => number;
@@ -143,14 +181,27 @@ export function stepEcology(snap: EcologySnapshot, ctx: EcologyStepContext): Del
   const scaledGrowth = plantGrowthDelta * intervalDays;
   const blightDecay = 1.2 * intervalDays;
 
+  // The sea: nutrients move once a week, and they cap the plankton, kelp and reef a water cell can carry.
+  const nutrients = tick % DAYS_PER_WEEK === 0 ? stepMarineNutrients(snap.cells) : null;
+  if (nutrients) {
+    // Only cells whose nutrients moved are written: a settled sea changes little from week to week.
+    const before = new Map(snap.cells.map((c) => [c.id, c.eco_nutrients ?? 0]));
+    const ids = Array.from(nutrients.keys())
+      .filter((id) => Math.abs(nutrients.get(id)! - before.get(id)!) >= 0.1)
+      .sort((a, b) => a - b);
+    if (ids.length > 0) deltas.push({ kind: "marine.setNutrients", cellIds: ids, nutrients: ids.map((id) => nutrients.get(id)!) });
+  }
+
   for (const c of cells) {
     const prevPlants = c.eco_plants;
     const prevPrey = c.eco_prey;
     const prevPred = c.eco_predators;
+    const plantCap =
+      c.marine_zone != null ? Math.min(c.eco_max, marinePlantCap(nutrients?.get(c.id) ?? c.eco_nutrients ?? 0, c.marine_zone)) : c.eco_max;
 
     const nextPlants =
       c.eco_blight < 40.0
-        ? Math.min(c.eco_max, Math.max(2.0, c.eco_plants + scaledGrowth))
+        ? Math.min(plantCap, Math.max(2.0, c.eco_plants + scaledGrowth))
         : Math.max(1.0, c.eco_plants - blightDecay);
 
     // Note: in the single SQL UPDATE, CASE expressions read the old row values of eco_plants/eco_prey.
@@ -376,19 +427,19 @@ export function stepEcology(snap: EcologySnapshot, ctx: EcologyStepContext): Del
     }
   }
 
-  // Emit consolidated cell.set per mutated cell
-  for (const cellId of Array.from(dirtyCells).sort((a, b) => a - b)) {
-    const c = cellMap.get(cellId)!;
+  // One bulk update for every changed cell: near every cell changes each week, and one cell.set apiece made
+  // the write the slowest part of the day once the open sea was added.
+  const changed = Array.from(dirtyCells).sort((a, b) => a - b);
+  if (changed.length > 0) {
+    const pick = (f: (c: EcologyCellRow) => number) => changed.map((id) => f(cellMap.get(id)!));
     deltas.push({
-      kind: "cell.set",
-      cellId,
-      fields: {
-        eco_plants: c.eco_plants,
-        eco_prey: c.eco_prey,
-        eco_predators: c.eco_predators,
-        eco_apex: c.eco_apex,
-        eco_blight: c.eco_blight,
-      },
+      kind: "ecology.setCells",
+      cellIds: changed,
+      plants: pick((c) => c.eco_plants),
+      prey: pick((c) => c.eco_prey),
+      predators: pick((c) => c.eco_predators),
+      apex: pick((c) => c.eco_apex),
+      blight: pick((c) => c.eco_blight),
     });
   }
 

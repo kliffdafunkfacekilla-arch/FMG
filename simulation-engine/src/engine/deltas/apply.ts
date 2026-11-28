@@ -178,6 +178,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const burgMilAdjusts: Array<Extract<Delta, { kind: "burg.militaryAdjust" }>> = [];
   const infraAdjusts: Array<Extract<Delta, { kind: "infrastructure.adjust" }>> = [];
   const plotCreates: Array<Extract<Delta, { kind: "regionalPlot.create" }>> = [];
+  const nutrientSets: Array<Extract<Delta, { kind: "marine.setNutrients" }>> = [];
+  const ecologySets: Array<Extract<Delta, { kind: "ecology.setCells" }>> = [];
   const overlayAdds: Array<Extract<Delta, { kind: "overlay.add" }>> = [];
   const standingAdjusts: Array<Extract<Delta, { kind: "standing.adjust" }>> = [];
   const endWarFactions = new Set<number>();
@@ -420,6 +422,12 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
         break;
       case "regionalPlot.create":
         plotCreates.push(d);
+        break;
+      case "marine.setNutrients":
+        nutrientSets.push(d);
+        break;
+      case "ecology.setCells":
+        ecologySets.push(d);
         break;
       case "overlay.add":
         overlayAdds.push(d);
@@ -2319,6 +2327,28 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       ]
     );
     counts.sim_active_projects = (counts.sim_active_projects || 0) + (res.rowCount || activeProjectCreates.length);
+  }
+
+  // 36b. ecology.setCells (the week's plants, prey, predators, apex and blight, one bulk update)
+  for (const d of ecologySets) {
+    if (d.cellIds.length === 0) continue;
+    const res = await db.query(
+      `UPDATE sim_cells c SET eco_plants = u.pl, eco_prey = u.pr, eco_predators = u.pd, eco_apex = u.ap, eco_blight = u.bl
+       FROM unnest($1::int[], $2::real[], $3::real[], $4::real[], $5::real[], $6::real[]) AS u(id, pl, pr, pd, ap, bl)
+       WHERE c.id = u.id`,
+      [d.cellIds, d.plants, d.prey, d.predators, d.apex, d.blight]
+    );
+    counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
+  }
+
+  // 37a. marine.setNutrients (the sea's weekly nutrients, one bulk update)
+  for (const d of nutrientSets) {
+    if (d.cellIds.length === 0) continue;
+    const res = await db.query(
+      `UPDATE sim_cells c SET eco_nutrients = u.v FROM unnest($1::int[], $2::real[]) AS u(id, v) WHERE c.id = u.id`,
+      [d.cellIds, d.nutrients]
+    );
+    counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
   }
 
   // 37b. regionalPlot.create (one row per built regional cell; a cell already built on keeps its plot)
