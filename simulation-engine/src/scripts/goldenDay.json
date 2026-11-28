@@ -2,10 +2,10 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T08:49:01.588Z",
-  "note": "population balance: feeders supply their city from stores, leavers migrate to towns with food, Compass embargoes end by decision (give in / revolt)",
+  "recordedAt": "2026-11-28T09:52:39.414Z",
+  "note": "granaries hold 100 days of food (was 25), so summer surplus carries towns through the Cropfade-Dimfreeze lean stretch",
   "fingerprint": {
-    "burgs": "d2478c85f8fe51308416841b13961a9e",
+    "burgs": "968d789c7d85c205ef50347cf6e7a749",
     "cells": "cb62f2755fad84a6adf608ce24c95e5b",
     "agents": "67118b93e342258a3ca4d6072949cd4e",
     "people": "3625808954b355b3cce30126f2fb2521",

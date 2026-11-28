@@ -10,8 +10,10 @@
  * 3. A Compass embargo ends by decision: a starving, angry town's mayor gives in (settles, corruption reset);
  *    a greedy mayor of a fed town holds out; a town in revolt drives the Compass out, and the Compass stays out
  *    until the town is calm.
+ * 4. A granary holds a lean stretch's worth of food (GRANARY_DAYS); only the excess above it rots. At 25 days the
+ *    summer surplus rotted before autumn and up to 185 towns starved in Dimfreeze.
  */
-import { applyFoodAndTributeFlows, FEEDER_HAUL_SHARE } from "../engine/macro/burgOperations/food.js";
+import { applyFoodAndTributeFlows, applyGranaryAndCirculationCaps, FEEDER_HAUL_SHARE, GRANARY_DAYS } from "../engine/macro/burgOperations/food.js";
 import { settleMigrants, MIGRANT_FOOD_DAYS } from "../engine/macro/burgOperations/step.js";
 import type { BurgUpdateRecord, WorkingBurg } from "../engine/macro/burgOperations/types.js";
 import { stepParagons, EMBARGO_SETTLED_CORRUPTION, type ParagonsSnapshot } from "../engine/macro/paragons/step.js";
@@ -108,6 +110,15 @@ function main() {
   const calm = stepParagons(snap({ unrest: 10, food: 0, traits: ["GREEDY"], corruption: 99, tags: ["#CompassExpelled"] }), { random: quiet });
   check(removes(calm, "#CompassExpelled"), "once the town is calm the Compass may return");
   console.log("3. Embargoes end by decision: the hungry give in, the greedy hold out, a revolt drives the Compass out... PASSED");
+
+  // 4. Granaries hold a winter's worth. `eats` is what the town eats in a day.
+  check(GRANARY_DAYS >= 96, `a granary must outlast the 96-day Dimfreeze, holds ${GRANARY_DAYS} days`);
+  const eats = 1000;
+  const kept = applyGranaryAndCirculationCaps(eats * GRANARY_DAYS, 0, eats).newFood;
+  check(kept === eats * GRANARY_DAYS, `a full granary (${eats * GRANARY_DAYS}) should not rot, kept ${kept}`);
+  const over = applyGranaryAndCirculationCaps(eats * GRANARY_DAYS + 1000, 0, eats).newFood;
+  check(over === eats * GRANARY_DAYS + 900, `only the excess above the cap rots (10% of it a day), kept ${over}`);
+  console.log(`4. A granary holds ${GRANARY_DAYS} days of food; only the excess rots... PASSED`);
 
   console.log("\nALL POPULATION BALANCE TESTS PASSED");
 }

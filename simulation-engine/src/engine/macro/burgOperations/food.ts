@@ -6,6 +6,8 @@ export const GRAIN_PER_WEALTH = 25;
 export const SUBSISTENCE_BASE = 4000;
 /** Extra subsistence rations a day per level of FARM infrastructure. */
 export const SUBSISTENCE_PER_FARM = 150;
+/** Days of a town's own food its granaries hold before the excess starts to rot (10% of it a day). */
+export const GRANARY_DAYS = 100;
 /** Share of a feeder town's spare stores its city may draw in one day. */
 export const FEEDER_HAUL_SHARE = 0.25;
 
@@ -241,7 +243,9 @@ export function applyGranaryAndCirculationCaps(
   let newFood = Math.floor(Math.max(0, food));
   let newWealth = Math.floor(Math.max(0, wealth));
 
-  const maxGranary = Math.max(1200, pop * 25);
+  // A granary holds a lean stretch's worth (Cropfade into Dimfreeze is 192 days of short harvests). At 25 days
+  // the summer surplus rotted before autumn, stores were empty by mid-winter and up to 185 towns starved.
+  const maxGranary = Math.max(1200, pop * GRANARY_DAYS);
   if (newFood > maxGranary) {
     newFood -= Math.floor((newFood - maxGranary) * 0.1);
   }
