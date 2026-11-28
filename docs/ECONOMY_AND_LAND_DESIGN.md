@@ -257,16 +257,62 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
 | Town tiers | **Built (step 4).** A church makes a village; church, granary and school a town; and a theatre a city. The old 20-day tier projects no longer start. Every town began with the civic buildings its tier implied, so none fell a tier | Metropolis |
 | Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it; underwater towns |
 | Soldiers | **Built (step 5),** in `burgOperations/soldiers.ts`. A town keeps 1% of its people under arms in peace and 3% at war (outposts none), training 12 a day from its own people when it has 10+ days of food (arms, or coin it can spare) and disbanding surplus in peace. Soldiers live in barracks (240 each) or take homes; the town feeds them and pays 1/120 coin a soldier a day. Garrisons are now saved each day, and deserters from a hungry garrison or an unpaid regiment go home to their towns. At war, every 12 days the faction levies half of each garrison above its last 12 into its smallest regiment until its regiments hold 3% of its people; in peace, a tenth of any army above 1% comes home every 12 days | Regiments coming home after a war; soldiers' own trades and skills |
+| Knowledge | **Built (step 6),** in `macro/knowledge/`. Factions earn knowledge points (never lost) from growth, towns' new tiers, battles, sieges, wars survived, disasters survived, schools, trade with wiser factions, and theft from wiser rivals (§10). Points set a level 1–10 in the three canon tiers; each level gives a small boon (battle strength, tools, building yield, stores, markets, builders, and archers, riders, mages and airships), and every faction has a signature boon at 3, 6 and 9 | Arms forged from rarer materials; the level shown in the observer |
 
 ---
 
-## 10. Later: tech, items and units (not designed yet)
+## 10. Knowledge: tech, items and units (decided 2026-11-28)
 
-- The aim is for a town's size and buildings to feed its **faction's tech level**. A higher tech level lets the faction make and use **better items and units**.
-- The canon's aether-tech tiers (I Charms, II Instruments, III Cores; `world/Canon/10`) are the obvious ladder.
-- This waits until workers, buildings and land work.
+A faction's **knowledge** stands for its better training and experience: small edges over its rivals, not a leap to new technology.
 
----
+**Earning knowledge.** Points are **never lost**. They come from what the faction lives through:
+
+| Source | Points | When |
+|---|---|---|
+| Growth | 5 for each population first reached: 5k, 10k, 25k, 50k, 100k, 200k, 400k, 800k | Every 12 days |
+| Towns reaching a tier | village 1, town 3, city 6, each the first time the town reaches it while the faction holds it | Every 12 days |
+| Battles | the winner 2, the loser 1 | Each battle |
+| Sieges | taking a defended town 4, plus a tenth of the gap to a wiser defender (up to 25); the defender 1. An undefended town teaches nothing | Each siege |
+| Wars | 8 for a war the faction came through | When it ends |
+| Disasters survived | 0.25 for each town that lived through a famine, chaos storm, blizzard, fire or collapse (up to 1.5) | Every 12 days |
+| Schools | 0.1 a school (up to 1) | Every 12 days |
+| Trade | with a wiser faction it traded with 3+ times: 2% of the gap (up to 0.5 a partner, 1 in all) | Every 12 days |
+| Theft | a 15% chance against each wiser rival at war or cold war: 5% of the gap (up to 10); the rival loses nothing | Every 12 days |
+
+- The repeating sources (battles, sieges, disasters, schools, trade, theft) **slow as a faction climbs**: they are divided by 1 + level/4. Growth, tiers, wars and the conquest gap pay the same at every level. Otherwise, in a world thousands of days old, every faction would sit at level 10.
+- The first reckoning counts the tiers a faction's towns had already reached, so old kingdoms start ahead. A town gained later starts at the tier it had then; conquest pays its own way.
+
+**Levels.** Points set a level from 1 to 10, grouped in the canon's aether-tech tiers (`world/Canon/10`):
+
+| Level | Points | Tier | Common boon |
+|---|---|---|---|
+| 1 | 10 | I Charms | Drilled Levies: +3% battle strength |
+| 2 | 30 | I Charms | Fletchers' Craft: towns can train archers |
+| 3 | 60 | I Charms | Charm-shot: arms of tier I, +3% battle strength. **Signature boon** |
+| 4 | 100 | II Instruments | Jitter-rig Stores: granaries hold 15% more; towns can train riders |
+| 5 | 160 | II Instruments | Tuned Tools: +5% hand gathering and building yield; towns with a school can train battle-mages |
+| 6 | 240 | II Instruments | Resonant Arms: arms of tier II, +4% battle strength. **Signature ×2** |
+| 7 | 340 | III Cores | Forge-cores: +5% building yield, +1 builder's work on each project |
+| 8 | 470 | III Cores | Lamp-grids and Skiffs: +10% market coin; cities can build airships |
+| 9 | 630 | III Cores | Core Tools: +5% hand gathering. **Signature ×3** |
+| 10 | 850 | III Cores | Core Arms: arms of tier III, +5% battle strength |
+
+**Signature boons.** Every faction has one, drawn from its people's life and struggles. It is granted at level 3 and grows at 6 and 9. For example:
+- Heartland: Amber-Grain Granaries (stores);
+- Iron Caldera: Blast-Furnace Rolling (works);
+- Sump-Kin and the Reliance: more learned from disasters;
+- Scute Confederacy: fewer soldiers lost;
+- Dust-Husk Riders: riders from level 1;
+- Avian Empire: market coin and airships from level 5.
+
+The full list is in `macro/knowledge/rules.ts`.
+
+**Unit kinds.** A town trains each new worker of soldiers as the unlocked kind furthest below its share of the garrison: archers 25%, riders 15%, mages 5%, airships 5%, and foot soldiers otherwise.
+- It trains a kind only while it holds 5 days of that kind's supplies (`health.ts` feeds them daily): wood or ropes for archers, horses or tack for riders, incense or candles for mages, sails or dragonstone for airships.
+- Mages need a school, and airships a city.
+- A town keeps its own unit names: the map's garrisons already have `archers` and `cavalry`, which count as archers and riders.
+
+**Not yet:** forging arms of a tier from rarer materials (dragonstone, primes), and showing a faction's level and boons in the observer.
 
 ## 11. Decisions (answered 2026-11-28)
 

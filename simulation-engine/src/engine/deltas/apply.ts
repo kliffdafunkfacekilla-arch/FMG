@@ -181,6 +181,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const nutrientSets: Array<Extract<Delta, { kind: "marine.setNutrients" }>> = [];
   const ecologySets: Array<Extract<Delta, { kind: "ecology.setCells" }>> = [];
   const projectCreates: Array<Extract<Delta, { kind: "buildProject.create" }>> = [];
+  const knowledgeAdds = new Map<number, { points: number; log: string | null }>();
   const projectProgress: Array<Extract<Delta, { kind: "buildProject.progress" }>> = [];
   const overlayAdds: Array<Extract<Delta, { kind: "overlay.add" }>> = [];
   const standingAdjusts: Array<Extract<Delta, { kind: "standing.adjust" }>> = [];
@@ -434,6 +435,13 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       case "buildProject.create":
         projectCreates.push(d);
         break;
+      case "faction.knowledge": {
+        const k = knowledgeAdds.get(d.factionId) || { points: 0, log: null };
+        k.points += Math.max(0, d.points);
+        if (d.log !== undefined) k.log = JSON.stringify(d.log);
+        knowledgeAdds.set(d.factionId, k);
+        break;
+      }
       case "buildProject.progress":
         projectProgress.push(d);
         break;
@@ -2368,6 +2376,20 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       [d.cellIds, d.plants, d.prey, d.predators, d.apex, d.blight]
     );
     counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
+  }
+
+  // 36z. faction.knowledge (points only ever added; the log replaced when given)
+  if (knowledgeAdds.size > 0) {
+    const ids = Array.from(knowledgeAdds.keys()).sort((a, b) => a - b);
+    const res = await db.query(
+      `UPDATE sim_factions f SET
+         knowledge_points = COALESCE(f.knowledge_points, 0) + u.p,
+         knowledge_log = COALESCE(u.l, f.knowledge_log)
+       FROM unnest($1::int[], $2::real[], $3::jsonb[]) AS u(id, p, l)
+       WHERE f.id = u.id`,
+      [ids, ids.map((id) => knowledgeAdds.get(id)!.points), ids.map((id) => knowledgeAdds.get(id)!.log)]
+    );
+    counts.sim_factions = (counts.sim_factions || 0) + (res.rowCount || 0);
   }
 
   // 37a. marine.setNutrients (the sea's weekly nutrients, one bulk update)

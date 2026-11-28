@@ -1,3 +1,4 @@
+import { loadFactionKnowledge } from "../knowledge/load.js";
 import { DAYS_PER_WEEK, isYearEnd } from "../../canon/calendar.js";
 import { loadCellTagMap } from "../../cellTags.js";
 import type { Db } from "../../deltas/types.js";
@@ -297,6 +298,7 @@ export async function prepareAndLoadBurgOperations(
     droughtCellIds,
     infrastructure,
     activeProjects,
+    factionKnowledge: await loadFactionKnowledge(client),
     factionsAtWar: (await client.query(
       `SELECT faction_a_id AS f FROM sim_diplomacy WHERE status = 'WAR' UNION SELECT faction_b_id FROM sim_diplomacy WHERE status = 'WAR'`
     )).rows.map((r: any) => Number(r.f)),

@@ -98,13 +98,16 @@ export function gather(opts: {
   stocks: WildStocks;
   biome: number;
   isFarm: boolean;
+  /** Knowledge boons (macro/knowledge): better tools by hand, better-run buildings. */
+  toolBoost?: number;
+  worksBoost?: number;
 }): GatherResult {
   const { goodKey, covered, uncovered, perWorker, stocks } = opts;
   const stock = stockFor(goodKey);
   const level = stock === "PLANTS" ? stocks.plants : stock === "PREY" ? stocks.prey : stock === "SEA" ? (stocks.seaPrey ?? stocks.prey) : 50;
   const handFactor = stock === "GROUND" ? 1 : wildYieldFactor(level);
-  const handYield = uncovered * perWorker * handFactor;
-  const buildingYield = covered * 2 * perWorker;
+  const handYield = uncovered * perWorker * handFactor * (1 + (opts.toolBoost ?? 0));
+  const buildingYield = covered * 2 * perWorker * (1 + (opts.worksBoost ?? 0));
   const yieldAmt = Math.floor(buildingYield + handYield);
 
   const extras: Array<{ good: string; amount: number }> = [];

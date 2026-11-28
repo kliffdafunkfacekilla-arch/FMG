@@ -7,6 +7,7 @@
  * faction's regiments on campaign are fed and paid by the faction (factions/step.ts).
  */
 import { WORKER_SIZE } from "./housing.js";
+import type { UnitKind } from "../knowledge/rules.js";
 
 /** Soldiers one barracks houses (20 workers). */
 export const SOLDIERS_PER_BARRACKS = 240;
@@ -95,4 +96,60 @@ export function soldiersNeedingHomes(soldiers: number, barracks: number): number
 /** Barracks a town has before this rule: enough for its garrison. */
 export function startingBarracks(soldiers: number): number {
   return soldiers > 0 ? Math.ceil(soldiers / SOLDIERS_PER_BARRACKS) : 0;
+}
+
+/** Share of a garrison each unlocked kind aims for; the rest are foot soldiers. */
+export const UNIT_SHARE: Record<UnitKind, number> = { ranged: 0.25, mounted: 0.15, mage: 0.05, airship: 0.05 };
+/** The goods each kind lives on (health.ts eats them daily); a town trains a kind only with them in store. */
+export const UNIT_SUPPLY: Record<UnitKind, string[]> = {
+  ranged: ["arms", "wood", "leather", "ropes"],
+  mounted: ["horses", "camels", "tack", "leather"],
+  mage: ["aether_clear", "incense", "wine", "candles"],
+  airship: ["aether_skiffs", "sails", "ropes", "tar", "dragonstone"],
+};
+/** The names towns already give each kind (the map's garrisons have archers and cavalry); the first is used when a town has none. */
+export const UNIT_NAMES: Record<UnitKind, string[]> = {
+  ranged: ["ranged", "archers"],
+  mounted: ["mounted", "cavalry"],
+  mage: ["mage"],
+  airship: ["airship"],
+};
+/** Days of supplies a town must hold for the kind (soldiers of it after training) before it trains them. */
+export const UNIT_SUPPLY_DAYS = 5;
+
+/**
+ * What a new worker of soldiers trains as: the unlocked kind (macro/knowledge) furthest below its share of the
+ * garrison, if the town holds its supplies (mages need a school, airships a city); otherwise foot soldiers.
+ */
+export function trainedKind(opts: {
+  military: Record<string, number>;
+  units: UnitKind[];
+  inventory: Record<string, number>;
+  urbanTier: number;
+  hasSchool: boolean;
+}): string {
+  const total = soldierCount(opts.military) + WORKER_SIZE;
+  let best: string | null = null;
+  let bestGap = WORKER_SIZE - 1e-9;
+  for (const u of opts.units) {
+    if (u === "mage" && !opts.hasSchool) continue;
+    if (u === "airship" && opts.urbanTier < 4) continue;
+    const names = UNIT_NAMES[u];
+    const have = names.reduce((s, k) => s + Math.max(0, Number(opts.military[k]) || 0), 0);
+    const gap = total * UNIT_SHARE[u] - have;
+    if (gap < bestGap) continue;
+    const supply = UNIT_SUPPLY[u].reduce((s, k) => s + Math.max(0, Number(opts.inventory[k]) || 0), 0);
+    if (supply < (have + WORKER_SIZE) * UNIT_SUPPLY_DAYS) continue;
+    best = names.find((k) => k in opts.military) ?? names[0]!;
+    bestGap = gap;
+  }
+  return best ?? footKey(opts.military);
+}
+
+/** The unit a town disbands from in peace: its largest. */
+export function disbandKind(military: Record<string, number>): string {
+  let key = footKey(military);
+  let most = Number(military[key]) || 0;
+  for (const [k, v] of Object.entries(military)) if ((Number(v) || 0) > most) { key = k; most = Number(v) || 0; }
+  return key;
 }

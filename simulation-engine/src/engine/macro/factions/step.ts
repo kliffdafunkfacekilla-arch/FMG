@@ -1,4 +1,14 @@
 import { footKey, soldierCount } from "../burgOperations/soldiers.js";
+import {
+  BATTLE_LOSS_POINTS,
+  BATTLE_WIN_POINTS,
+  boonsFor,
+  combatPower,
+  conquestPoints,
+  knowledgeLevel,
+  SIEGE_POINTS,
+  steadyFactor,
+} from "../knowledge/rules.js";
 
 /** Days between war levies, and the soldiers a town always keeps. */
 const LEVY_INTERVAL_DAYS = 12;
@@ -788,12 +798,22 @@ export function stepFactionPlanning(
         unrest: 2,
       });
 
+      // Knowledge makes better soldiers (macro/knowledge): drill, aether-tech arms, and a people's own edge.
+      // Counted before the battle (resolveCombat cuts the loser's forces in place).
+      const defendersBefore = Object.values(defenderForces).reduce((t: number, v) => t + (Number(v) || 0), 0);
+      const knowOf = (id: number) => Number(snap.factions.find((x: any) => Number(x.id) === id)?.knowledge_points) || 0;
+      const aBoons = boonsFor(knowledgeLevel(knowOf(aggressorId)), aggressorId);
+      const dBoons = boonsFor(knowledgeLevel(knowOf(defenderId)), defenderId);
       const result = resolveCombat(strikeForce, defenderForces, {
         attackerName: aggState.name,
         defenderName: defState.name,
         tick: snap.tick,
         defenderFortifications: extractBurgCivicFlags(targetBurg),
         random,
+        attackerPower: combatPower(aBoons),
+        defenderPower: combatPower(dBoons),
+        attackerCasualtyCut: aBoons.casualties,
+        defenderCasualtyCut: dBoons.casualties,
       });
 
       if ((result as any).evadedClash) {
@@ -846,6 +866,22 @@ export function stepFactionPlanning(
 
       let defRemaining = 0;
       for (const count of Object.values(result.defenderForces)) defRemaining += Number(count) || 0;
+
+      // Every battle teaches both sides; a siege won teaches more, and taking a wiser faction's town more still.
+      // Battles recur, so like the other steady lessons they teach less as a faction climbs.
+      const aSteady = steadyFactor(knowledgeLevel(knowOf(aggressorId)));
+      const dSteady = steadyFactor(knowledgeLevel(knowOf(defenderId)));
+      const pts = (n: number, f: number) => Math.round(n * f * 1000) / 1000;
+      if (defendersBefore < 12) {
+        // Taking an undefended town teaches nothing.
+      } else if (defRemaining <= 0) {
+        deltas.push({ kind: "faction.knowledge", factionId: aggressorId, points: pts(SIEGE_POINTS, aSteady) + conquestPoints(knowOf(aggressorId), knowOf(defenderId)) });
+        deltas.push({ kind: "faction.knowledge", factionId: defenderId, points: pts(BATTLE_LOSS_POINTS, dSteady) });
+      } else {
+        const aWon = result.winner === "ATTACKER";
+        deltas.push({ kind: "faction.knowledge", factionId: aggressorId, points: pts(aWon ? BATTLE_WIN_POINTS : BATTLE_LOSS_POINTS, aSteady) });
+        deltas.push({ kind: "faction.knowledge", factionId: defenderId, points: pts(aWon ? BATTLE_LOSS_POINTS : BATTLE_WIN_POINTS, dSteady) });
+      }
 
       if (defRemaining <= 0) {
         const lootedGold = Math.floor((targetBurg.wealth || 0) * 0.50);

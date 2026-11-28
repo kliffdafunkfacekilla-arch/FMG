@@ -56,6 +56,7 @@ const KNOWN_KINDS = new Set<string>([
   "burg.createSatellite",
   "paragon.setCorruption",
   "faction.update",
+  "faction.knowledge",
   "factionUnit.update",
   "diplomacy.upsert",
   "fringeLair.update",
@@ -745,6 +746,13 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         else factionIds.add(d.factionId);
         break;
       }
+      case "faction.knowledge": {
+        const err = finiteOrReject([["factionId", d.factionId], ["points", d.points]]);
+        if (err) structuralErrors.set(i, err);
+        else if (d.points < 0) structuralErrors.set(i, "faction.knowledge cannot take knowledge away");
+        else factionIds.add(d.factionId);
+        break;
+      }
       case "factionUnit.update": {
         const err = finiteOrReject([
           ["unitId", d.unitId],
@@ -1128,6 +1136,11 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         break;
 
       case "diplomacy.endWars":
+        if (!validFactions.has(d.factionId)) { rejected.push({ delta: d, reason: `Unknown factionId ${d.factionId}` }); break; }
+        ok.push(d);
+        break;
+
+      case "faction.knowledge":
         if (!validFactions.has(d.factionId)) { rejected.push({ delta: d, reason: `Unknown factionId ${d.factionId}` }); break; }
         ok.push(d);
         break;

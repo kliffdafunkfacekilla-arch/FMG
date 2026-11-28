@@ -137,6 +137,8 @@ export interface BurgOperationsSnapshot {
   activeProjects: BurgActiveProjectSnap[];
   /** Factions now at war (sim_diplomacy), whose towns keep larger garrisons. */
   factionsAtWar?: number[];
+  /** Knowledge points of each faction (macro/knowledge); its boons help its towns. */
+  factionKnowledge?: Record<number, number>;
   /** Buildings under construction (sim_build_projects). */
   buildProjects?: Array<{ id: number; burgId: number; building: string; count: number; workRemaining: number }>;
   outlaws: BurgOutlawSnap[];

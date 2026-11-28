@@ -181,6 +181,9 @@ export function runPrimaryProduction(opts: {
   stocks?: WildStocks | undefined;
   /** The town's cell biome, for the wild goods hand gatherers find. */
   biome?: number | undefined;
+  /** Its faction's knowledge boons for tools (by hand) and works (in buildings). */
+  toolBoost?: number | undefined;
+  worksBoost?: number | undefined;
 }): {
   foodProduced: number;
   wealthDelta: number;
@@ -290,6 +293,8 @@ export function runPrimaryProduction(opts: {
         stocks,
         biome: opts.biome ?? 0,
         isFarm: reqInfra === "FARM",
+        toolBoost: opts.toolBoost ?? 0,
+        worksBoost: opts.worksBoost ?? 0,
       });
       const yieldAmt = g.yieldAmt;
       if (yieldAmt > 0) {

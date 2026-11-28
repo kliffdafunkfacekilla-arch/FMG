@@ -36,13 +36,15 @@ import {
 } from "./housing.js";
 import { econPop } from "./types.js";
 import {
-  footKey,
+  disbandKind,
   garrisonDay,
   garrisonTarget,
   soldierCount,
   soldiersNeedingHomes,
   startingBarracks,
+  trainedKind,
 } from "./soldiers.js";
+import { boonsFor, knowledgeLevel, type Boons } from "../knowledge/rules.js";
 
 /** A garrison as stored (JSON text or object), with lower-case unit names. */
 function parseMilitary(raw: unknown): Record<string, number> {
@@ -290,6 +292,16 @@ export function stepBurgOperations(
   const workforceDirtyBurgs = new Set<number>();
   const infraBuilds = new Map<string, InfraBuildSpec>();
   const factionsAtWar = new Set<number>(snap.factionsAtWar || []);
+  // Each faction's knowledge boons (macro/knowledge), worked out once per faction.
+  const boonCache = new Map<number, Boons>();
+  const boonsOf = (fid: number): Boons => {
+    let b = boonCache.get(fid);
+    if (!b) {
+      b = boonsFor(knowledgeLevel(Number(snap.factionKnowledge?.[fid]) || 0), fid);
+      boonCache.set(fid, b);
+    }
+    return b;
+  };
   const projectsByBurg = new Map<number, Project[]>();
   for (const p of snap.buildProjects || []) {
     if (!projectsByBurg.has(p.burgId)) projectsByBurg.set(p.burgId, []);
@@ -354,7 +366,15 @@ export function stepBurgOperations(
     if (!CIVIC_TYPES.some((k) => bInfra.has(k))) {
       for (const [k, n] of Object.entries(startingCivic(burg.urbanTier, housing.workers))) addInfra(k, n || 0);
     }
-    const civic = civicEffects(bInfra, housing.workers, burg.unrest || 0, burg.workforce);
+    const kb = boonsOf(burg.factionId || 0);
+    const civicBase = civicEffects(bInfra, housing.workers, burg.unrest || 0, burg.workforce);
+    // Knowledge: jitter-rig stores, wider alms, richer markets.
+    const civic = {
+      ...civicBase,
+      granaryDays: civicBase.granaryDays * (1 + kb.stores),
+      charity: Math.min(0.95, civicBase.charity * (1 + kb.charity)),
+      marketWealth: civicBase.marketWealth * (1 + kb.market),
+    };
     // Beggars hold no job: the town works with its housed share of every trade.
     const profMap = employedWorkforce(burg.workforce, housing.workers > 0 ? housing.housed / housing.workers : 1);
     if (process.env.TICK_PROFILE === "1") {
@@ -387,6 +407,8 @@ export function stepBurgOperations(
       inventory,
       stocks: { plants: burg.cellPlants ?? 50, prey: burg.cellPrey ?? 50, seaPrey: burg.seaPrey },
       biome: burg.cellBiome ?? burg.biome ?? 0,
+      toolBoost: kb.tools,
+      worksBoost: kb.works,
     });
     // Hand gathering drains the wild: the town cell's plants and prey, and the nearest sea's fish.
     const addDrain = (m: Map<number, number>, cellId: number | null | undefined, v: number) => {
@@ -474,7 +496,7 @@ export function stepBurgOperations(
     for (const [prof, c] of profMap) if (BUILDER_PROFESSIONS.has(prof)) builders += c.records;
     const projects = projectsByBurg.get(burg.burgId) || [];
     const stillOpen: Project[] = [];
-    for (const r of progressProjects(projects, buildCapacity(builders))) {
+    for (const r of progressProjects(projects, buildCapacity(builders) + kb.builders)) {
       projectProgress.push({ id: r.project.id, workRemaining: r.done ? 0 : Math.round(r.workRemaining * 100) / 100 });
       if (!r.done) { stillOpen.push({ ...r.project, workRemaining: r.workRemaining }); continue; }
       addInfra(r.project.building, r.project.count);
@@ -536,7 +558,7 @@ export function stepBurgOperations(
       factionId,
       profMap,
       craftedSlots,
-      workEfficiency,
+      workEfficiency: workEfficiency * (1 + kb.works),
       totalActiveRecords,
       goodsById,
       goodKeyById,
@@ -595,15 +617,17 @@ export function stepBurgOperations(
       wealth: burg.wealth || 0,
       dailyNeed: econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned }),
     });
-    const fk = footKey(military);
     if (gd.trained > 0) {
-      military[fk] = (military[fk] || 0) + gd.trained;
+      // A faction's knowledge unlocks archers, riders, battle-mages and airships beside its foot soldiers.
+      const kind = trainedKind({ military, units: kb.units, inventory, urbanTier: burg.urbanTier, hasSchool: (bInfra.get("SCHOOL") || 0) > 0 });
+      military[kind] = (military[kind] || 0) + gd.trained;
       popNullDelta -= gd.trained;
       cohortRetireReqs.push({ burgId: burg.burgId, people: gd.trained });
       workforceDirtyBurgs.add(burg.burgId);
     }
     if (gd.disbanded > 0) {
-      military[fk] = Math.max(0, (military[fk] || 0) - gd.disbanded);
+      const dk = disbandKind(military);
+      military[dk] = Math.max(0, (military[dk] || 0) - gd.disbanded);
       burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + gd.disbanded;
     }
     if (gd.armsUsed > 0) inventory.arms = Math.max(0, (inventory.arms || 0) - gd.armsUsed);

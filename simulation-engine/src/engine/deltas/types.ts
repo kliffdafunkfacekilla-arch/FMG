@@ -522,6 +522,13 @@ export type Delta =
       fiscalEconomy?: Record<string, any> | undefined;
     }
   | {
+      /** Knowledge earned (added, never taken away) and, when given, the faction's milestone log (macro/knowledge). */
+      kind: "faction.knowledge";
+      factionId: number;
+      points: number;
+      log?: Record<string, any> | undefined;
+    }
+  | {
       kind: "factionUnit.update";
       unitId: number;
       count: number;

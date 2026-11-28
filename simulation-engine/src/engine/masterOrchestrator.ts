@@ -22,6 +22,9 @@ import { loadGrindCanyon } from "./macro/grindCanyon/load.js";
 import { stepGrindCanyon } from "./macro/grindCanyon/step.js";
 import { runBurgExpansionAgent } from "./agents/burgExpansionAgent";
 import { loadRegionalPlots } from "./macro/regionalPlots/load.js";
+import { loadKnowledge } from "./macro/knowledge/load.js";
+import { stepKnowledge } from "./macro/knowledge/step.js";
+import { KNOWLEDGE_INTERVAL_DAYS } from "./macro/knowledge/rules.js";
 import { stepRegionalPlots } from "./macro/regionalPlots/step.js";
 import { runInterFactionTradeEngine } from "./economy/interFactionTradeEngine";
 import { runTrophicEcologyAgent } from "./agents/trophicEcologyAgent";
@@ -255,6 +258,13 @@ async function runTick(): Promise<TickResult> {
                 for (const d of out.deltas) emit(d);
             });
             await step('trade', () => runInterFactionTradeEngine(client, tick, loreDate));
+            // Every 12 days each faction earns knowledge from what it lived through (macro/knowledge).
+            if (tick % KNOWLEDGE_INTERVAL_DAYS === 0) {
+                await step('knowledge', async (emit) => {
+                    const snap = await loadKnowledge(client, tick, loreDate);
+                    for (const d of stepKnowledge(snap).deltas) emit(d);
+                });
+            }
             await step('market', async () => {
                 const snap = await loadMarket(client, tick);
                 const out = stepMarket(snap);
