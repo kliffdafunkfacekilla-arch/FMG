@@ -2,15 +2,15 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T00:18:06.886Z",
-  "note": "canon: no humans; Human cohorts and people moved into their towns own peoples",
+  "recordedAt": "2026-11-28T04:28:56.493Z",
+  "note": "names: the naming sheet wired in (65 peoples, letter-pattern generator, reserved canon names); new names draw differently",
   "fingerprint": {
     "burgs": "7b4365ef3acf74a113953f6ad4442d76",
     "cells": "cb62f2755fad84a6adf608ce24c95e5b",
     "agents": "0302487b167f71c9ff4103680356f2e2",
-    "people": "11e46d8f401d031fd06cacaea1060c5d",
-    "events": "a47daa038a23789a719e17da03c64450",
-    "shipments": "5dc0551b865eb98e01c9eee331e89ea6",
+    "people": "3625808954b355b3cce30126f2fb2521",
+    "events": "e6e0d0e6d25a9954618658a387c3063a",
+    "shipments": "73b43823b37d1acbb22ae3e839acd4f4",
     "cohorts": "ab05ffa47c8ce92f00ffde3ab73abe70",
     "scheduled": ""
   }

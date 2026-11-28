@@ -299,7 +299,8 @@ export function stepLives(snap: LivesSnapshot, random: () => number = Math.rando
       cohort.count -= 1;
       let book = snap.nameBooks.get(burgId);
       if (!book) snap.nameBooks.set(burgId, (book = new NameBook(people.map((p) => p.name))));
-      const name = book.make(n.species, random, familyName(random() < 0.5 ? n.name : s.name));
+      // The child is of n's people, so only a parent of that people can pass on the family part.
+      const name = book.make(n.species, random, familyName(random() < 0.5 || s.species !== n.species ? n.name : s.name));
       plan.births.push({ burgId, homeCellId: n.homeCellId, name, species: n.species, cohort, parentIds: [n.citizenId, s.citizenId] });
       life(n, "child_born", `Welcomed a child, ${name}.`);
       life(s, "child_born", `Welcomed a child, ${name}.`);

@@ -107,8 +107,10 @@ async function main() {
   await run("No source file uses a retired dragon name", () => {
     // dist/scripts/testChaosFlows.js -> ../../src
     const srcDir = path.resolve(__dirname, "..", "..", "src");
-    // Only files whose job is to find retired names may contain them: this test and the data repair.
+    // Only files whose job is to find retired names may contain them: this test, the data repair, and the list
+    // that stops generated names from using them.
     const allowed = new Set(["testChaosFlows.ts", "repairStaleCanonData.ts"].map(f => path.join(srcDir, "scripts", f)));
+    allowed.add(path.join(srcDir, "engine", "canon", "reservedNames.ts"));
     const pattern = new RegExp(`\\b(${RETIRED_NAMES.join("|")})\\b`);
     const hits: string[] = [];
     const walk = (dir: string) => {

@@ -1,4 +1,5 @@
 import type { Delta } from "../../deltas/types.js";
+import { mandateLinkName } from "../../names/peoples.js";
 import { findNearestGrovePure, stepTowardCellPure, type CellPoint, type GroveCoord } from "../shared/agentNav.js";
 import { recruitMandatePersona } from "../shared/personas.js";
 
@@ -110,9 +111,11 @@ export function buildMandateRecruitDeltas(
       });
     }
 
+    // Taking the chain, a Null gives up their birth name and becomes a link (naming sheet: the Mandate).
+    const link = mandateLinkName(random);
     deltas.push({
       kind: "agent.create",
-      name: `Inquisitor ${c.citizenName} (${c.profession})`,
+      name: `${link} (${c.profession})`,
       citizenName: c.citizenName,
       profession: c.profession,
       species: c.species,
@@ -136,7 +139,7 @@ export function buildMandateRecruitDeltas(
         kind: "event.log",
         tick,
         type: "CHAIN_WARBAND_FORGED",
-        message: `Fanatical Nulls outside ${burg.name} banded together under ${c.citizenName}, a ${c.temper.toLowerCase()} former ${c.profession.toLowerCase()}, forging a chapter of the Mandate of the Chain.`,
+        message: `Fanatical Nulls outside ${burg.name} banded together under ${link}, once ${c.citizenName}, a ${c.temper.toLowerCase()} former ${c.profession.toLowerCase()}, forging a chapter of the Mandate of the Chain.`,
         tier: "MINOR",
         burgId: burg.burgId,
         loreDate,

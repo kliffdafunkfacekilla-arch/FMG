@@ -260,9 +260,10 @@ export async function prerenderWorldPopulation() {
     const burgsRes = await client.query(`
       SELECT b.burg_id, b.name, b.cell_id, b.urban_tier, b.is_capital, b.port,
              b.species_demographics, b.wealth, b.resource_profile, b.production,
-             c.faction_id, c.river_id
+             c.faction_id, c.river_id, cu.name AS culture_name
       FROM sim_burg_economy b
       LEFT JOIN sim_cells c ON c.id = b.cell_id
+      LEFT JOIN sim_cultures cu ON cu.id = b.culture_id
       ORDER BY b.wealth DESC, b.burg_id ASC
     `);
 
@@ -408,7 +409,7 @@ export async function prerenderWorldPopulation() {
 
       const burgCitizens: { name: string; species: string; profession: string }[] = [];
       // Every name in a town is its own (engine/names): no two neighbours share one.
-      const nameBook = new NameBook();
+      const nameBook = new NameBook([], { town: burg.name || undefined, culture: burg.culture_name || undefined });
 
       // 1. Generate Adults grounded in this burg's real economic & logistics roles
       for (let a = 0; a < adultRecordCount; a++) {
