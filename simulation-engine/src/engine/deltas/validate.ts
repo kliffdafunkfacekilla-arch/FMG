@@ -1040,7 +1040,8 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         if (f.urban_tier !== undefined) f.urban_tier = Math.max(0, Math.round(f.urban_tier));
         if (f.occupation_ticks !== undefined) f.occupation_ticks = Math.max(0, Math.round(f.occupation_ticks));
         if (f.resistance_strength !== undefined) f.resistance_strength = Math.max(0, Math.round(f.resistance_strength));
-        if (f.record_unit !== undefined) f.record_unit = clamp(Math.round(f.record_unit), 3, 40);
+        // One record is always one worker of 12 people (docs/ECONOMY_AND_LAND_DESIGN.md §3.1).
+        if (f.record_unit !== undefined) f.record_unit = 12;
         ok.push({ kind: "burg.set", burgId: d.burgId, fields: f });
         break;
       }

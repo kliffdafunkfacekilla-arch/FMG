@@ -829,7 +829,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
              + (CASE WHEN v.popa_act AND NOT v.popa_set AND v.popa_delta < 0 THEN LEAST(COALESCE(b.pop_attuned, 0), -v.popa_delta) ELSE 0 END) AS next_dp,
            v.wf_clr AS wf_clr,
            v.wf_empty AS wf_empty,
-           CASE WHEN v.ru_set THEN LEAST(40, GREATEST(3, v.ru_val)) ELSE b.record_unit END AS next_ru
+           CASE WHEN v.ru_set THEN 12 ELSE b.record_unit END AS next_ru
          FROM v
          JOIN sim_burg_economy b ON b.burg_id = v.burg_id
        )

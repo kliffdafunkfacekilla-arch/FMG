@@ -341,7 +341,7 @@ async function main() {
   await applyDeltas(v8.ok, pool);
 
   const bAfter8 = (await pool.query(`SELECT record_unit, workforce FROM sim_burg_economy WHERE burg_id = $1`, [b1])).rows[0];
-  assert.equal(Number(bAfter8.record_unit), 40, "record_unit should clamp to 40");
+  assert.equal(Number(bAfter8.record_unit), 12, "record_unit is always 12 (one worker is 12 people)");
   assert.deepEqual(bAfter8.workforce, {}, "workforce_empty must set {} jsonb");
 
   const agAfter8 = (

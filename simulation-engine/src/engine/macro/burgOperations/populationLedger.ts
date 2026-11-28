@@ -7,6 +7,7 @@ import {
   type WorkingBurg,
 } from "./types.js";
 import { DEFAULT_SPECIES } from "../../canon/species.js";
+import { WORKER_SIZE } from "./housing.js";
 
 /**
  * Profiling only (TICK_PROFILE=1): the day's population flows summed over every burg, so a tool can see
@@ -29,6 +30,9 @@ export const popFlowTally = {
   noBirthByFood: 0,
   noBirthByHealth: 0,
   noBirthByUnrest: 0,
+  /** Workers (12 people each) and those without a home, summed over towns. */
+  workers: 0,
+  beggars: 0,
 };
 export function resetPopFlowTally(): void {
   for (const k of Object.keys(popFlowTally) as (keyof typeof popFlowTally)[]) popFlowTally[k] = 0;
@@ -41,7 +45,9 @@ export function recordLedger(
   livingRecords: number
 ): RecordLedger {
   const total = Math.max(0, popNull) + Math.max(0, popAttuned);
-  const unit = livingRecords > 0 ? Math.min(40, Math.max(3, Math.round(total / livingRecords))) : 12;
+  // One record is one worker: always 12 people (docs/ECONOMY_AND_LAND_DESIGN.md §3.1).
+  void livingRecords;
+  const unit = WORKER_SIZE;
   const attunedShare = total > 0 ? Math.max(0, popAttuned) / total : 0.5;
   return { unit, attunedShare };
 }
@@ -52,7 +58,7 @@ export function ledgerForBurg(burg: WorkingBurg): RecordLedger {
   const popAttuned = Math.max(0, Number(burg.popAttuned) || 0);
   const total = popNull + popAttuned;
   return {
-    unit: Math.min(40, Math.max(3, Number(burg.recordUnit) || 12)),
+    unit: WORKER_SIZE,
     attunedShare: total > 0 ? popAttuned / total : 0.5,
   };
 }

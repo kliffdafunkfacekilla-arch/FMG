@@ -23,6 +23,17 @@ import {
   runPrimaryProduction,
   runWorkshopAndSpecialtyCrafting,
 } from "./production.js";
+import {
+  assessHousing,
+  beggarPressure,
+  BUILDER_PROFESSIONS,
+  employedWorkforce,
+  hasAnyHomes,
+  planHomeBuilds,
+  ROUGH_HUT_ECO_DAMAGE,
+  startingHomes,
+  WORKER_SIZE,
+} from "./housing.js";
 import { econPop } from "./types.js";
 import type {
   ActiveProjectCreateSpec,
@@ -265,7 +276,33 @@ export function stepBurgOperations(
     const ledger = ledgerForBurg(burg);
     let departedDead = 0;
     let departedLeft = 0;
-    const profMap = burg.workforce;
+    const bInfra = new Map(burgInfraMap.get(burg.burgId) || new Map<string, number>());
+    const addInfra = (type: string, inc: number) => {
+      if (inc <= 0) return;
+      const k = `${burg.burgId}:${type}`;
+      const existing = infraBuilds.get(k);
+      if (existing) existing.inc += inc;
+      else infraBuilds.set(k, { burgId: burg.burgId, cellId: burg.cellId, type, inc });
+      bInfra.set(type, (bInfra.get(type) || 0) + inc);
+    };
+
+    // Homes and beggars (housing.ts). A town with no homes yet starts with room for its workers.
+    if (!hasAnyHomes(bInfra)) {
+      const start = startingHomes({
+        totalPop,
+        urbanTier: burg.urbanTier,
+        profMap: burg.workforce,
+        farmLevel: bInfra.get("FARM") || 0,
+      });
+      addInfra(start.type, start.count);
+    }
+    const housing = assessHousing({ totalPop, infra: bInfra, profMap: burg.workforce });
+    // Beggars hold no job: the town works with its housed share of every trade.
+    const profMap = employedWorkforce(burg.workforce, housing.workers > 0 ? housing.housed / housing.workers : 1);
+    if (process.env.TICK_PROFILE === "1") {
+      popFlowTally.workers += housing.workers;
+      popFlowTally.beggars += housing.beggars;
+    }
     const { wCivil, wSec, wSoc, craftedCount, totalActiveRecords, fullBlocks } =
       computeWorkforceSummary(profMap);
 
@@ -274,7 +311,6 @@ export function stepBurgOperations(
     const chaosIntensity = chaosIntensityMap.get(burg.cellId) || 0;
     const workEfficiency = computeWorkEfficiency(burg, chaosIntensity);
     const { primarySlots, craftedSlots } = parseResourceProfile(burg, goodKeyById);
-    const bInfra = burgInfraMap.get(burg.burgId) || new Map<string, number>();
 
     const primaryRes = runPrimaryProduction({
       burg,
@@ -369,6 +405,23 @@ export function stepBurgOperations(
       ecoMaxReductions,
     });
 
+    let builders = 0;
+    for (const [prof, c] of profMap) if (BUILDER_PROFESSIONS.has(prof)) builders += c.records;
+    const homeBuilds = planHomeBuilds({ housing, urbanTier: burg.urbanTier, builders, inventory });
+    for (const [type, n] of homeBuilds) addInfra(type, n);
+    if (homeBuilds.rough && burg.cellId) {
+      cellEcoDeltas.set(burg.cellId, (cellEcoDeltas.get(burg.cellId) || 0) + homeBuilds.rough * ROUGH_HUT_ECO_DAMAGE);
+    }
+    if (housing.beggarShare >= 0.1 && (tick + burg.burgId) % 30 === 0) {
+      events.push({
+        tick,
+        type: "BEGGARS_IN_STREETS",
+        message: `${housing.beggars * WORKER_SIZE} people in ${burg.name} have no home and beg in the streets; the town lacks the timber and stone to house them.`,
+        tier: "MINOR",
+        burgId: burg.burgId,
+      });
+    }
+
     runWorkshopAndSpecialtyCrafting({
       burg,
       tick,
@@ -438,8 +491,9 @@ export function stepBurgOperations(
     let newFood = capped.newFood;
     const newWealth = capped.newWealth;
     const newHealth = Math.floor(Math.min(100, Math.max(0, (burg.health || 100) + maintRes.healthDelta)));
-    const newUnrest = Math.floor(Math.min(100, Math.max(0, (burg.unrest || 0) + maintRes.unrestDelta)));
-    const newCrime = Math.floor(Math.min(100, Math.max(0, (burg.crimeRate || 0) + remedyRes.crimeDelta)));
+    const beggarRes = beggarPressure(housing.beggarShare);
+    const newUnrest = Math.floor(Math.min(100, Math.max(0, (burg.unrest || 0) + maintRes.unrestDelta + beggarRes.unrestDelta)));
+    const newCrime = Math.floor(Math.min(100, Math.max(0, (burg.crimeRate || 0) + remedyRes.crimeDelta + beggarRes.crimeDelta)));
 
     const crisisRes = evaluateCivicAndCrisisEvents({
       burg,

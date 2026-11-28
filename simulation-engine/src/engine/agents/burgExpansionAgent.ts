@@ -36,8 +36,8 @@ export async function settleSatellite(
   const pt = parentTotals.get(parent.burg_id);
   if (!pt || pt.people <= 0) return 0;
 
-  const econRes = await client.query(`SELECT COALESCE(record_unit, 12)::int AS unit FROM sim_burg_economy WHERE burg_id = $1 LIMIT 1`, [parent.burg_id]);
-  const perRecord = Math.min(40, Math.max(3, Number(econRes.rows[0]?.unit || 8.5)));
+  // One record is one worker: always 12 people.
+  const perRecord = 12;
 
   const { movedPeople } = await transferCohortsBetweenBurgs(
     client,

@@ -1,0 +1,306 @@
+# Economy and Land Design (draft for review)
+
+**Status:** a draft. Step 1 (workers, homes, beggars) is built; §9 says what else exists.
+**Source:** the author's own description, given in conversation on 2026-11-28.
+**How to read it:** anything marked *(proposed)* is a filler number or rule from the engine side, to be confirmed or replaced. Everything else is the author's design restated.
+
+---
+
+## 1. The idea in one paragraph
+
+The whole economy is built from **workers**. Every 12 people in a town are one worker, a single person the sim tracks. A worker needs a home and does one job:
+- gathering from the land,
+- keeping the town up,
+- making goods,
+- soldiering, trading, preaching or entertaining.
+
+Every job has its buildings. Buildings are raised over time from three kinds of material.
+
+A town grows outward across its region in rings: a city in the middle, then farms and work sites, then outposts, villages and hamlets. How big a town is, and what it has built, later sets how advanced its faction is. That in turn decides what items and units the faction can make (§10).
+
+---
+
+## 2. Scale
+
+| Level | What it is | Size on an Earth-sized globe |
+|---|---|---|
+| **Global map** | The whole planet, pole to pole | about 510 million km² |
+| **Global cell** | One cell of the global map, and one **region** | about 8,800 km² on average, roughly 94 km across |
+| **Regional map** | A global cell opened up as a 100 × 100 grid | 10,000 regional cells |
+| **Regional cell** | The micro map, the player's view. It holds one farm, one town or one district of a city | about 0.9 km², roughly 940 m across (about 217 acres) |
+
+**Distances inside a region** *(for reference)*
+- The centre to the edge is about 47 km.
+- About 5 km is an hour's walk.
+- About 10–15 km is a day's round trip to market.
+
+**The map counts as the whole globe.** `world/Ostraka_full.map` was generated at Azgaar "map size 81.5%" (73° N to 73° S), but by decision (§11.7) it is treated as spanning pole to pole. The engine never reads latitude, so no sim change is needed.
+
+---
+
+## 3. Workers
+
+### 3.1 The unit
+- **12 people = 1 worker.** The worker is an NPC.
+- **The unit is fixed at 12 everywhere**, from a hamlet to the largest city.
+- *Today's world for scale:* about 2.7 million people, so about 225,000 workers.
+
+### 3.2 Jobs
+A worker does one job at a time.
+
+| Job | What the worker does | Buildings that go with it |
+|---|---|---|
+| **Gatherer: harvester** | Gathers plants from a regional cell | none (by hand), or a farm, orchard or lumber camp |
+| **Gatherer: hunter** | Takes prey or predators from a regional cell | none (by hand), or a ranch or herd farm |
+| **Gatherer: wood, stone, ore** | Cuts, quarries or mines | none (roughing it), or a lumber camp, quarry or mine |
+| **Maintenance** | Keeps the town's buildings and condition up | (town upkeep) |
+| **Producer** | Turns resources into goods | workshops, forges, mills *(proposed list)* |
+| **Soldier** | Trains, then serves | barracks *(proposed)* |
+| **Merchant** | Trades between towns | market, warehouse *(proposed)* |
+| **Priest** | Serves the faith | church |
+| **Entertainer** | Serves the town's spirits | theatre |
+
+Every job is useful, and each one draws on the same pool of workers. A town that trains soldiers has fewer gatherers to feed itself.
+
+### 3.3 Homes and beggars
+- **Every worker needs a home**: a hut, a shack or better.
+- **A farm counts as a home** for the workers who run it.
+- **If a town has too few homes, the workers left over become beggars.**
+  - *(proposed)* A beggar does no job, eats from charity or the granary, and adds a little crime and unrest.
+  - *(proposed)* A beggar takes the first job and home that open up.
+
+---
+
+## 4. Gathering and ecology
+
+### 4.1 Gathering by hand
+- A worker can take **food** from a regional cell as a **hunter** (prey, predators) or a **harvester** (plants).
+- Plants, prey and predators can be food, or **a resource of another kind**: hides, bone, fibre, dyes, reagents and so on.
+- **Each biome has its own animals and its own resources.**
+- Gathering by hand **strains the ecology** of the cell being worked.
+
+### 4.2 Farms
+- A farm **produces at least twice as much food** as gathering by hand, **with very little ecological damage**.
+- A farm can raise **plants or animals**, for either food or another resource.
+- **A farm unlocks an extra product** that gathering by hand can't give. For example:
+  - milk from cattle,
+  - riding horses from horses,
+  - *(proposed)* wool from sheep, eggs from fowl, silk from silkworm groves.
+
+### 4.3 Wood, stone and ore
+- These work the same way. Workers can rough it by hand.
+- A **dedicated building** (lumber camp, quarry, mine) **raises output and reduces ecological damage**.
+
+### 4.4 Yields *(proposed, to tune)*
+
+| | Output per worker | Damage to the cell |
+|---|---|---|
+| By hand | 1× | 1× |
+| With a building | 2× or more | 0.2× |
+
+Damaged cells recover slowly. A town that wears out the cells near it has to build farms or work farther out.
+
+---
+
+## 5. Buildings
+
+### 5.1 Materials
+Every building is raised over time from a mix of three material classes.
+
+| Class | What it is | Biome stand-ins *(proposed)* |
+|---|---|---|
+| **A** | Wood or the like | timber, bamboo, reed, bone, mud-brick |
+| **B** | Stone or the like | stone, clay, marble, coral |
+| **C** | Metals and gems | iron, bronze, copper, gems, dragonstone fittings |
+
+Each project takes its own mix of A, B and C. A desert town and a forest town can follow the same recipe, using whatever counts as A and B where they live.
+
+### 5.2 Kinds of building
+- **Homes:** hut, shack, house *(proposed: better homes hold more workers)*.
+- **Resource:** farms (plants or animals), ranch, lumber camp, quarry, mine.
+- **Production:** workshops and forges that turn resources into goods.
+- **Civic:** these change the town's condition (health, unrest, crime, food security, skills).
+  - **Church:** faith and calm.
+  - **Granary:** holds food through the lean seasons.
+  - **Theatre:** spirits and unrest.
+  - **School:** skills and, later, tech.
+- **Military:** barracks and training ground *(proposed)*.
+- **Trade:** market and warehouse *(proposed)*.
+
+### 5.3 Example recipes *(proposed: the ratios and times are fillers)*
+
+| Building | A | B | C | Worker-days to build |
+|---|---|---|---|---|
+| Hut | 3 | 1 | 0 | 5 |
+| Farm | 4 | 1 | 0 | 10 |
+| Lumber camp | 3 | 1 | 1 | 10 |
+| Quarry | 2 | 2 | 1 | 15 |
+| Mine | 2 | 2 | 2 | 20 |
+| Granary | 3 | 3 | 0 | 20 |
+| Church | 2 | 6 | 2 | 40 |
+| Theatre | 4 | 4 | 1 | 30 |
+| School | 3 | 3 | 1 | 30 |
+| Barracks | 3 | 4 | 2 | 25 |
+| Forge | 1 | 4 | 3 | 25 |
+
+---
+
+## 6. How the land develops
+
+### 6.1 The rings
+Development spreads out from the main town across its regional map:
+
+1. **The main town (burg)** in the centre, made of districts. Each district is one regional cell.
+2. **Farms, camps, quarries and mines** around it.
+3. **A ring of larger outposts (towns)**, each a hub for the buildings beyond it.
+4. **A ring of villages**, with more buildings past them.
+5. **Hamlets**, if the land has to be worked farther out still.
+
+The result is the land of a fantasy civilisation: a city in the middle, surrounded by farms and workings, then towns, villages and hamlets.
+
+### 6.2 Where a new building goes *(proposed rule)*
+- A building goes on the free regional cell with the lowest cost. The cost is its distance from the nearest hub, plus how badly the land suits it:
+  - farms want good soil and water,
+  - quarries want hills,
+  - mines want ore,
+  - lumber camps want forest.
+- **When the closest good land is full, the best place is a new outpost farther out.** It becomes the next hub, then villages and hamlets follow.
+- So the rings form on their own and follow rivers, coasts and terrain rather than perfect circles.
+
+### 6.3 What a regional cell holds
+- **Rural cells** hold one thing: a farm, ranch, camp, quarry or mine.
+- **Settlement cells** (a hamlet, a village, or a district of a town or city) hold many buildings: homes, civic buildings and workshops.
+  - *(proposed)* A settlement cell has a building limit that rises with the settlement's size.
+
+### 6.4 Storage
+- The world has about 380 million regional land cells.
+- **Only cells with something built on them are saved.**
+- All other wilderness is regenerated from the map seed when someone views it.
+- The database grows with the civilisation, not with the planet.
+
+---
+
+## 7. Oceans: land in reverse
+
+### 7.1 The design
+Ocean cells work like land cells, turned upside down, so that aquatic life (and aquatic peoples) can be simulated with the same ecology and the same gathering as on land.
+
+| On land | In the ocean |
+|---|---|
+| Height | **Depth.** Shallow shelf is the lowland, deep sea is the highland. |
+| Mountains | **Deep-sea trenches** |
+| Wind | **Currents.** Currents pull **nutrients from the coasts out to sea.** |
+| Rain and moisture | **Nutrients**, from river runoff at the coast and upwelling from the deep |
+| Rivers | **Upwelling flows**, running from the trenches up onto the coastal shelves |
+| Land biomes | **Ocean biomes**, chosen from depth, temperature and nutrients |
+| Plants, prey, predators | Kelp and plankton, grazing fish, ocean predators, with the same ecology |
+| Hunting, harvesting, farms | Fishing, harvesting kelp and shellfish, and sea farms *(proposed: kelp beds, oyster and fish pens)* |
+
+### 7.2 Ocean biomes (from the earlier build)
+
+| Biome | Where it forms |
+|---|---|
+| **Shallow Reef** | Shallow shelf, warm water (18 °C or more), rich in nutrients |
+| **Kelp Forest** | Shallow or middle depth, cool water, rich in nutrients |
+| **Marine** | Shallow shelf, otherwise |
+| **Pelagic Zone** | Middle depth, open water |
+| **Abyssal Plain** | Deep sea |
+| **Oceanic Trench** | The deepest cells: the ocean's mountains |
+| **Frozen Ocean** | Any depth, below 0 °C |
+| **Chaos Water** | Water touched by the chaos flows |
+
+How much life a cell can carry depends on its nutrients, so reefs and kelp at the coasts and upwellings are rich, and the open deep is poor.
+
+### 7.3 What happened to it
+- It **was built**, in the earlier front-end version of the project (2026-08-09 to 08-19):
+  - surface currents driven by the wind, turned to run along coastlines,
+  - upwelling routed from the trenches up to the coastal shelves,
+  - river runoff feeding nutrients into the sea at river mouths, then spreading,
+  - marine plankton, kelp, grazers and carnivores, with carrying capacity set by nutrients,
+  - the ocean biomes above.
+- It **was deleted on 2026-09-29** (commit `cf09bca`), when the new simulation engine replaced the old front-end. Nothing ocean-specific was carried over.
+- **The code can still be recovered from git:** commit `a4db965`, under `public/assets/simulation/` (`climate/marine-simulator.ts`, `biomes/biomes-generator.ts`, `ecology/ecology-simulator.ts`, and the tests in `climate/marine.test.ts`).
+- **The live world today:** all 20,273 water cells are one biome, "Marine". They carry the same plant, prey and predator numbers as land, and the ecology step treats them exactly like land. There are no currents, depth biomes or nutrients.
+
+### 7.4 Ocean regions *(proposed)*
+- An ocean global cell opens into a 100 × 100 regional map, the same as land.
+- Its cells hold fishing grounds, kelp beds, reefs, sea farms and, for aquatic peoples, settlements and districts.
+- Coastal towns work both the land cells and the sea cells beside them.
+
+---
+
+## 8. How it fits together in a day *(proposed order)*
+
+1. **Workers fill jobs.** Homeless workers become beggars, and idle workers go where the town needs them.
+2. **Gatherers and buildings produce.** Each worked regional cell's ecology is strained.
+3. **Producers turn resources into goods.**
+4. **Everyone eats.** Granaries store food and lose the excess to rot.
+5. **Maintenance keeps buildings up.** Buildings without upkeep decay.
+6. **Builders advance projects**, using A/B/C materials and worker-days.
+7. **Civic buildings change the town's condition.**
+8. **People are born and die.** Every 12 people make or unmake a worker.
+
+---
+
+## 9. What exists in the code today
+
+| Piece | In the code now | Gap |
+|---|---|---|
+| Workers | **Built (step 1).** One record is one worker of 12 people in every town (`WORKER_SIZE`) | Give each record one job (today a record keeps the profession it was born with) |
+| Homes, beggars | **Built (step 1),** in `burgOperations/housing.ts`. Huts (1 worker), houses (2), tenements (4) are `sim_infrastructure` rows; a farm level houses up to 10 farm workers. Towns start housed, build from A/B/C stores (1 a day + 1 per 5 builders), and rough out 1 hut a day from the land when they have beggars and no materials (2 eco damage). Beggars do no job and add crime/unrest | Church/granary feeding beggars (step 4); home sizes tuned |
+| Gathering, ecology | Each global cell has plants, prey, predators and resources (`eco_*`). Production strains them, and FARM/CAMP/MINE/QUARRY reduce the strain | Hunter vs harvester; per-biome species and resources; ecology per regional cell; the extra farm products |
+| Buildings | `sim_infrastructure`: town, global cell, type (FARM/CAMP/MINE/QUARRY), level. Built automatically from wood and wealth | Civic, production, military and trade buildings; A/B/C recipes; build time in worker-days |
+| Placement | none. A building has no position inside the region | Regional-cell positions; the ring growth |
+| Regional map | `RegionalInstance` draws a 100 × 100 view procedurally when you look at it. Nothing is saved | Saved developed cells, drawn from the sim's buildings |
+| Town tiers | Tiers 1–4, reached by 20-day material projects. A higher tier raises output and upkeep | Tiers will come from buildings (§11.3); the tier projects go |
+| Oceans | One water biome. Water cells are treated exactly like land | Depth biomes, currents, nutrients, upwelling and marine life (§7); recover the old code from git |
+| Soldiers | Five fixed unit types counted by headcount. The daily tick never raises new troops | Training from workers, and barracks |
+
+---
+
+## 10. Later: tech, items and units (not designed yet)
+
+- The aim is for a town's size and buildings to feed its **faction's tech level**. A higher tech level lets the faction make and use **better items and units**.
+- The canon's aether-tech tiers (I Charms, II Instruments, III Cores; `world/Canon/10`) are the obvious ladder.
+- This waits until workers, buildings and land work.
+
+---
+
+## 11. Decisions (answered 2026-11-28)
+
+These override anything marked *(proposed)* earlier in this document.
+
+1. **Home size grows with the home.** A hut holds 1 worker, a house 2, a city tenement 4 *(the exact numbers are proposed)*. Better homes cost more materials.
+2. **A farm starts with 1 worker.** Upgrading it takes more workers and produces more. The farm is also the home of the workers who run it.
+3. **Town tiers come from buildings.** A town's tier (Hamlet, Village, Town, City) is worked out from its homes and civic buildings, for example "a village has 10 or more homes and a church" *(thresholds proposed)*. The current 20-day tier projects go away.
+4. **Beggars:**
+   - each beggar adds a little crime and unrest;
+   - a church or granary can feed them, at a cost to its stores;
+   - beggars fill the first job and home that open up.
+5. **Soldiers:**
+   - **in barracks**, the town feeds and pays them;
+   - **on campaign, in camps**, their faction feeds and pays them.
+6. **Settlers can found towns.** Migrants and outcasts can found brand-new towns in empty regions. Wild regions are not locked until an outpost reaches them.
+7. **The map stays as it is, and counts as the whole globe.** `Ostraka_full.map` is treated as spanning pole to pole, so every size in §2 holds without regenerating.
+   - The engine never reads the map's latitude, so nothing in the sim changes.
+   - Climate is already stored per cell, so the coldest rows simply act as the poles.
+8. **Ocean depth comes from the map's heights below 20**, as in the earlier build: 19 is the shallow shelf, near 0 is a trench.
+9. **Work at sea includes all four:**
+   - **fishing and hunting** by boat and diver, which strains the cell like hunting on land;
+   - **sea farms** (kelp beds, oyster and fish pens), with higher yield, low damage and extra products such as pearls;
+   - **diving and salvage**: pearls, coral, sunken wrecks and deep-sea ores from the trenches;
+   - **underwater towns**: aquatic peoples build towns, homes and districts under the sea, growing in rings like land towns.
+
+---
+
+## 12. Suggested build order *(proposed)*
+
+1. **Workers fixed at 12, each with one job; homes and beggars.** Everything else counts on this.
+2. **Saved regional cells and placement.** The ring growth, using the existing four building types.
+3. **Gathering by hand vs buildings,** with ecology per regional cell and per-biome resources.
+   **Oceans come back here:** depth biomes, currents, nutrients and marine life, recovered from the earlier build.
+4. **A/B/C recipes and build time** for every building, then the civic buildings and their effects.
+5. **Soldiers trained from workers,** then merchants, priests and entertainers with their buildings.
+6. **Faction tech from towns,** then better items and units.
+
+Each step lands with its own tests, and the world keeps running between steps.

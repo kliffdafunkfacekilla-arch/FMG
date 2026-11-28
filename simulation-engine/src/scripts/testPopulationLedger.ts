@@ -19,12 +19,13 @@ function check(cond: unknown, msg: string): asserts cond {
 
 async function main() {
   await migrate(pool);
+  // One record is one worker: always 12 people, whatever the town's size (docs/ECONOMY_AND_LAND_DESIGN.md §3.1).
   const l = recordLedger(6786, 7774, 1594);
-  check(l.unit === 9, `14,560 people over 1,594 records should be 9 per record, got ${l.unit}`);
+  check(l.unit === 12, `a record is always 12 people, got ${l.unit}`);
   check(Math.abs(l.attunedShare - 7774 / 14560) < 1e-9, "attuned share is not the burg's real mix");
-  check(recordLedger(90, 18, 0).unit === 12, "a burg without records should fall back to 12 per record");
-  check(recordLedger(100000, 0, 10).unit === 40 && recordLedger(5, 0, 100).unit === 3, "unit not clamped to 3..40");
-  console.log("1. A record stands for the burg's own density (14,560 people / 1,594 records = 9)... PASSED");
+  check(recordLedger(90, 18, 0).unit === 12, "a burg without records is 12 per record");
+  check(recordLedger(100000, 0, 10).unit === 12 && recordLedger(5, 0, 100).unit === 12, "big and tiny towns are 12 per record too");
+  console.log("1. A record is one worker of 12 people in every town... PASSED");
 
   for (const [unit, share] of [[9, 0.534], [12, 0.5], [3, 0.9], [40, 0.01]] as const) {
     const s = splitByShare(unit, share);
@@ -42,7 +43,7 @@ async function main() {
            ) AS living_people
     FROM sim_burg_economy b WHERE b.parent_burg_id IS NULL AND b.pop_null > 1000 ORDER BY b.burg_id LIMIT 1`)).rows[0];
   check(burg && Number(burg.living_people) > 500, "no burg with living population to test with");
-  const unit = Math.min(40, Math.max(3, Number(burg.unit || 12)));
+  const unit = 12;
   await pool.query(`UPDATE sim_burg_economy SET pop_departure_pool = $1 WHERE burg_id = $2`, [unit * 3 + 1, burg.burg_id]);
   const cohBefore = Number((await pool.query(`SELECT COALESCE(SUM(count), 0)::int n FROM population_cohorts WHERE burg_id = $1 AND allegiance = 'CIVILIAN'`, [burg.burg_id])).rows[0].n);
   const demoBefore = Number((await pool.query(`SELECT COALESCE(SUM(COALESCE(unit_size, 1)), 0)::int n FROM population_demographics WHERE settlement_id = $1 AND allegiance_status = 'CIVILIAN'`, [burg.burg_id])).rows[0].n);

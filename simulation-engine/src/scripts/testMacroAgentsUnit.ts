@@ -2116,8 +2116,8 @@ function testBurgOperationsUnit() {
         unrest: 0,
         popNull: 180,
         popAttuned: 20,
-        popGrowthPool: 9.995, // net of births and natural deaths for 200 people crosses one 10-person unit
-        recordUnit: 10,
+        popGrowthPool: 11.995, // net of births and natural deaths for 200 people crosses one 12-person worker
+        recordUnit: 12,
         speciesDemographics: JSON.stringify({ "Wolf-Kin": 1 }),
       }),
       makeBurg({
@@ -2126,8 +2126,8 @@ function testBurgOperationsUnit() {
         food: 5000,
         popNull: 50,
         popAttuned: 50,
-        popDeparturePool: 21,
-        recordUnit: 10,
+        popDeparturePool: 25,
+        recordUnit: 12,
       }),
       makeBurg({
         burgId: 7,
@@ -2213,11 +2213,11 @@ function testBurgOperationsUnit() {
   // 5. Population ledger: growth unit, departure retirement & famine wipeout
   assert.equal(out.cohortGrowthOps.length, 1);
   assert.equal(out.cohortGrowthOps[0]!.burgId, 5);
-  assert.equal(out.cohortGrowthOps[0]!.delta, 10);
+  assert.equal(out.cohortGrowthOps[0]!.delta, 12);
   const b5Set = out.deltas.find((d) => d.kind === "burg.set" && d.burgId === 5) as any;
-  assert.ok(b5Set && b5Set.fields.pop_null === 189 && b5Set.fields.pop_attuned === 21 && b5Set.fields.clear_workforce === true);
+  assert.ok(b5Set && b5Set.fields.pop_null === 191 && b5Set.fields.pop_attuned === 21 && b5Set.fields.clear_workforce === true);
 
-  assert.ok(out.cohortRetireReqs.some((r) => r.burgId === 6 && r.people === 20));
+  assert.ok(out.cohortRetireReqs.some((r) => r.burgId === 6 && r.people === 24));
   const b6Set = out.deltas.find((d) => d.kind === "burg.set" && d.burgId === 6) as any;
   assert.ok(b6Set && b6Set.fields.pop_departure_pool === 1 && b6Set.fields.clear_workforce === true);
 
