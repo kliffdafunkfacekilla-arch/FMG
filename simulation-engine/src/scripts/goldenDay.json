@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T04:28:56.493Z",
-  "note": "names: the naming sheet wired in (65 peoples, letter-pattern generator, reserved canon names); new names draw differently",
+  "recordedAt": "2026-11-28T08:49:01.588Z",
+  "note": "population balance: feeders supply their city from stores, leavers migrate to towns with food, Compass embargoes end by decision (give in / revolt)",
   "fingerprint": {
-    "burgs": "7b4365ef3acf74a113953f6ad4442d76",
+    "burgs": "d2478c85f8fe51308416841b13961a9e",
     "cells": "cb62f2755fad84a6adf608ce24c95e5b",
-    "agents": "0302487b167f71c9ff4103680356f2e2",
+    "agents": "67118b93e342258a3ca4d6072949cd4e",
     "people": "3625808954b355b3cce30126f2fb2521",
-    "events": "e6e0d0e6d25a9954618658a387c3063a",
+    "events": "16786c30dd48bf5ab0b21563b1b268df",
     "shipments": "73b43823b37d1acbb22ae3e839acd4f4",
-    "cohorts": "ab05ffa47c8ce92f00ffde3ab73abe70",
+    "cohorts": "155a17e6f31b08caf740b258bc5f3b56",
     "scheduled": ""
   }
 }

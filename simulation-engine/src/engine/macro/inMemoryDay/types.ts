@@ -79,6 +79,8 @@ export interface InMemoryBurg {
   cellId: number;
   parentBurgId: number | null;
   upstreamBurgId: number | null;
+  x?: number;
+  y?: number;
   settlementType: string | null;
   isCapital: boolean;
   port: boolean;

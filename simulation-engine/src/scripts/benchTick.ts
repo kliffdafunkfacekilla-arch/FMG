@@ -12,6 +12,7 @@ import { isolateTest } from "./testIsolation.js";
 import { migrate } from "../db/migrate.js";
 import { executeMasterTick, TickResult } from "../engine/masterOrchestrator.js";
 import { worldFingerprint } from "./tickFingerprint.js";
+import { popFlowTally, resetPopFlowTally } from "../engine/macro/burgOperations/populationLedger.js";
 
 async function main() {
   // Before the first savepoint: a migration applied inside a run would be rolled back with it
@@ -23,7 +24,11 @@ async function main() {
   const prints: Record<string, string>[] = [];
   for (let i = 0; i < runs; i++) {
     await pool.query("SAVEPOINT bench_run");
+    resetPopFlowTally();
     const r = await executeMasterTick();
+    if (process.env.TICK_PROFILE === "1" && i === runs - 1) {
+      console.log("Town population flows (last run): " + Object.entries(popFlowTally).map(([k, v]) => `${k}=${Math.round(v)}`).join(" "));
+    }
     results.push(r);
     prints.push(await worldFingerprint(r.currentTick, baseCitizenId, baseAgentId));
     await pool.query("ROLLBACK TO SAVEPOINT bench_run");
@@ -43,6 +48,16 @@ async function main() {
     console.log("\nSlowest statements (last run):");
     for (const k of Object.keys(last.timings).sort((x, y) => (last.timings[y] || 0) - (last.timings[x] || 0)).slice(0, 8)) {
       for (const s of (last.profile[k] || []).slice(0, 3)) console.log(`  ${k.padEnd(18)} ${String(s.ms).padStart(5)} ms ${String(s.calls).padStart(5)}x  ${s.sql}`);
+    }
+  }
+
+  if (last.popByStep) {
+    console.log("\nTown population change per step (all runs, then the average per day):");
+    const steps = new Set(results.flatMap(r => Object.keys(r.popByStep || {})));
+    const rows = [...steps].map(k => ({ k, per: results.map(r => r.popByStep?.[k] || 0) }));
+    rows.sort((a, b) => a.per.reduce((s, v) => s + v, 0) - b.per.reduce((s, v) => s + v, 0));
+    for (const { k, per } of rows) {
+      console.log(`  ${k.padEnd(22)} ${per.map(v => String(v).padStart(7)).join(" ")}   avg ${Math.round(per.reduce((s, v) => s + v, 0) / per.length)}`);
     }
   }
 

@@ -236,6 +236,7 @@ export async function prepareAndLoadBurgOperations(
         b.upstream_burg_id !== null && b.upstream_burg_id !== undefined
           ? Number(b.upstream_burg_id)
           : null,
+      ...(b.x != null && b.y != null ? { x: Number(b.x), y: Number(b.y) } : {}),
       food: Number(b.food) || 0,
       wealth: Number(b.wealth) || 0,
       health: b.health !== null && b.health !== undefined ? Number(b.health) : 100,

@@ -8,6 +8,32 @@ import {
 } from "./types.js";
 import { DEFAULT_SPECIES } from "../../canon/species.js";
 
+/**
+ * Profiling only (TICK_PROFILE=1): the day's population flows summed over every burg, so a tool can see
+ * what grows or shrinks the world. Reset it before a tick; it never changes the simulation.
+ */
+export const popFlowTally = {
+  births: 0,
+  naturalDeaths: 0,
+  starvation: 0,
+  /** Losses that arrive already folded into pop_null: bandits, refugees, riots, executions. */
+  otherLosses: 0,
+  departedLeft: 0,
+  departedDead: 0,
+  /** Leavers settled in another town today (they join its population tomorrow). */
+  migrated: 0,
+  /** Leavers no town could feed. */
+  lostOnRoad: 0,
+  /** People living in towns where births were blocked today (no food, health < 40 or unrest >= 70). */
+  popInNoBirthTowns: 0,
+  noBirthByFood: 0,
+  noBirthByHealth: 0,
+  noBirthByUnrest: 0,
+};
+export function resetPopFlowTally(): void {
+  for (const k of Object.keys(popFlowTally) as (keyof typeof popFlowTally)[]) popFlowTally[k] = 0;
+}
+
 /** Calibrates people per citizen record and attuned share for a burg. */
 export function recordLedger(
   popNull: number,
@@ -142,6 +168,22 @@ export function stepBurgPopulationLedger(opts: {
   // Natural deaths (age, illness): about 2% a year at full health, up to 3.2% when health is poor.
   // Without them births were the only flow and only disasters ever removed people.
   const naturalDeaths = (pop * 0.02 * (1.6 - Math.min(100, Math.max(0, newHealth)) / 100)) / DAYS_PER_YEAR;
+
+  if (process.env.TICK_PROFILE === "1") {
+    const t = popFlowTally;
+    t.births += births;
+    t.naturalDeaths += naturalDeaths;
+    t.starvation += starvationDeaths || 0;
+    t.otherLosses += Math.max(0, -opts.popNullDelta);
+    t.departedLeft += departedLeft;
+    t.departedDead += departedDead;
+    if (!(newFood > 0 && newHealth >= 40 && newUnrest < 70)) {
+      t.popInNoBirthTowns += pop;
+      if (!(newFood > 0)) t.noBirthByFood += pop;
+      else if (newHealth < 40) t.noBirthByHealth += pop;
+      else t.noBirthByUnrest += pop;
+    }
+  }
 
   let growthPool = (Number(burg.popGrowthPool) || 0) + (births - (starvationDeaths || 0) - naturalDeaths);
   const grown = splitByShare(ledger.unit, ledger.attunedShare);

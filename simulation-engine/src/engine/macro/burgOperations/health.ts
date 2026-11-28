@@ -21,11 +21,11 @@ function pickShuffledOutlawAndSiphon(
   outlawManpowerDeltas: Map<number, number>,
   delta: number,
   random: () => number
-): void {
-  if (delta <= 0) return;
+): number {
+  if (delta <= 0) return 0;
   const salt = Math.floor(random() * 2147483647);
   const eligible = workingOutlaws.filter((o) => o.manpower < 2500);
-  if (eligible.length === 0) return;
+  if (eligible.length === 0) return 0;
   eligible.sort((a, b) => {
     const ha = fnv1a32(`${a.id}:${salt}`);
     const hb = fnv1a32(`${b.id}:${salt}`);
@@ -38,6 +38,7 @@ function pickShuffledOutlawAndSiphon(
   if (actual > 0) {
     outlawManpowerDeltas.set(picked.id, (outlawManpowerDeltas.get(picked.id) || 0) + actual);
   }
+  return Math.max(0, actual);
 }
 
 export function consumeSpecific(
@@ -393,7 +394,13 @@ export function evaluateCivicAndCrisisEvents(opts: {
   events: BurgEventSpec[];
   tags: BurgTagSpec[];
   random: () => number;
-}): { newFood: number; popNullDelta: number; departedLeft: number } {
+}): {
+  newFood: number;
+  popNullDelta: number;
+  departedLeft: number;
+  /** People who left today and are looking for a new home (not dead, not joined an outlaw band). */
+  migrants: number;
+} {
   const {
     burg,
     tick,
@@ -411,6 +418,7 @@ export function evaluateCivicAndCrisisEvents(opts: {
     random,
   } = opts;
   let { newFood, popNullDelta, departedLeft } = opts;
+  let migrants = 0;
 
   if (starvationDeaths > 0) {
     events.push({
@@ -511,7 +519,9 @@ export function evaluateCivicAndCrisisEvents(opts: {
     popNullDelta -= banditDefectors;
     departedLeft += banditDefectors;
     const siphonedBandits = Math.min(10, banditDefectors);
-    pickShuffledOutlawAndSiphon(workingOutlaws, outlawManpowerDeltas, siphonedBandits, random);
+    const joinedOutlaws = pickShuffledOutlawAndSiphon(workingOutlaws, outlawManpowerDeltas, siphonedBandits, random);
+    // The rest are starving families on the road, not raiders: they go looking for a town with food.
+    migrants += banditDefectors - joinedOutlaws;
 
     const supplyLooted = Math.min(newFood, Math.floor(banditDefectors * 8));
     newFood = Math.max(0, newFood - supplyLooted);
@@ -576,6 +586,7 @@ export function evaluateCivicAndCrisisEvents(opts: {
     const refugees = Math.floor((econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned }) || 100) * 0.85);
     popNullDelta -= refugees;
     departedLeft += refugees;
+    migrants += refugees;
     burg.name = `[Ruin] ${origName}`;
     burg.urbanTier = 0;
     burg.nameChangedToRuin = true;
@@ -639,5 +650,5 @@ export function evaluateCivicAndCrisisEvents(opts: {
     });
   }
 
-  return { newFood, popNullDelta, departedLeft };
+  return { newFood, popNullDelta, departedLeft, migrants };
 }

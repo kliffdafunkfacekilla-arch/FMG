@@ -132,6 +132,7 @@ export const DERIVED_TAGS: readonly string[] = [
   "#CompassBlockaded",
   "#CompassContractor",
   "#CompassEmbargo",
+  "#CompassExpelled",
   "#ConqueredCitizen",
   "#ConsecratedApothecary",
   "#ContrabandContact",

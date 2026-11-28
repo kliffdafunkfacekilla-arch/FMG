@@ -34,6 +34,15 @@ export interface ParagonsSnapshot {
   cellTagsByCell: Record<number, string[]>;
 }
 
+/** Unrest at which a town under a Compass embargo may revolt and drive the Compass out. */
+export const EMBARGO_REVOLT_UNREST = 90;
+/** Daily chance that such a revolt forces the Compass to withdraw. */
+export const EMBARGO_REVOLT_CHANCE = 0.02;
+/** A mayor who settles with the Compass is left at this corruption (the kickback ring is broken). */
+export const EMBARGO_SETTLED_CORRUPTION = 40;
+/** A town that expelled the Compass is open to a new embargo once its unrest falls below this. */
+export const EMBARGO_RETURN_UNREST = 40;
+
 function getParagonTraitNames(traitsRaw: unknown): string[] {
   const list: string[] = [];
   if (!traitsRaw) return list;
@@ -144,6 +153,26 @@ export function stepParagons(
 
     const myParagons = paragonsByBurg.get(burg.burgId) || [];
 
+    // A Compass embargo is pressure, not a sentence: it ends when the town gives in (a mayor's decision,
+    // below) or when the Compass is forced out. A town in open revolt burns the Compass's counting houses.
+    const isCompassEmbargoed = sectorTags.some((t) => t.includes("CompassEmbargo"));
+    let embargoLifted = false;
+    // Driven out, the Compass stays out until the town is calm again; then it may return to a corrupt mayor.
+    if (sectorTags.some((t) => t.includes("CompassExpelled")) && (burg.unrest || 0) < EMBARGO_RETURN_UNREST) {
+      removeEnvTags(cellId, ["#CompassExpelled"]);
+    }
+    if (isCompassEmbargoed && (burg.unrest || 0) >= EMBARGO_REVOLT_UNREST && random() < EMBARGO_REVOLT_CHANCE) {
+      embargoLifted = true;
+      removeEnvTags(cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
+      addEnvTags(cellId, ["#CompassExpelled"]);
+      pendingEvents.push({
+        burgId: burg.burgId,
+        type: "COMPASS_EMBARGO_BROKEN",
+        tier: "MAJOR",
+        msg: `🔥 EMBARGO BROKEN: Starving crowds in ${burg.name} stormed the Gilded Compass counting houses and drove its factors from the docks. The Compass has withdrawn its embargo rather than lose the city outright.`,
+      });
+    }
+
     for (const p of myParagons) {
       if ((snap.tick + p.id * 5) % 14 !== 0) continue;
 
@@ -205,7 +234,7 @@ export function stepParagons(
         paragonScoreUpdates.set(p.id, workingScore);
       }
 
-      if (workingScore >= 65 && !sectorTags.some((t) => t.includes("CompassEmbargo"))) {
+      if (workingScore >= 65 && !sectorTags.some((t) => t.includes("CompassEmbargo") || t.includes("CompassExpelled"))) {
         addEnvTags(cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
         pendingEvents.push({
           burgId: burg.burgId,
@@ -356,6 +385,28 @@ export function stepParagons(
             id: "MAYOR_TOLERATE_SHADOW_WAREHOUSE",
             utility: u,
             biasReason: "under-the-table kickbacks from cartel factors in exchange for warehouse permits",
+          });
+        }
+
+        if (isCompassEmbargoed && !embargoLifted) {
+          // Giving in: settle the Compass's notes and end the kickbacks. Hunger and anger push a mayor to it;
+          // greed, spite and a ledger too dirty to open hold them back.
+          let u = 15;
+          if (isFamine) u += 45;
+          else if (isFoodShortage) u += 20;
+          if (isCriticalUnrest) u += 30;
+          else if (isHighUnrest) u += 12;
+          if ((burg.health || 100) < 40) u += 15;
+          if (isCompassionate) u += 25;
+          if (isStoic || isScholarly) u += 10;
+          if (isGreedy) u -= 35;
+          if (isVengeful) u -= 30;
+          if (isParanoid) u -= 10;
+          if (corruption > 80) u -= 15;
+          options.push({
+            id: "MAYOR_SETTLE_COMPASS_EMBARGO",
+            utility: u,
+            biasReason: "the hunger in the streets outweighing the shame of opening the city ledgers",
           });
         }
 
@@ -565,7 +616,7 @@ export function stepParagons(
             tagCitizens(burg.burgId, ["#CartelCollaborator", "#BribedDockClerk"], "COMPLICIT", `Facilitating uninspected warehouse transfers under Mayor ${p.name}'s blind eye.`, "%trader%", 3);
             addEnvTags(cellId, ["#CartelInfiltration"]);
 
-            if (nextScore >= 65 && !sectorTags.some((t) => t.includes("CompassEmbargo"))) {
+            if (nextScore >= 65 && !sectorTags.some((t) => t.includes("CompassEmbargo") || t.includes("CompassExpelled"))) {
               addEnvTags(cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
               pendingEvents.push({
                 burgId: burg.burgId,
@@ -574,6 +625,27 @@ export function stepParagons(
                 msg: `⚖️ GILDED COMPASS TRADE EMBARGO: Outraged by municipal embezzlement, extortionate kickbacks, and unpaid mercantile notes by Mayor ${p.name}, the Gilded Compass has declared a punitive trade embargo on ${burg.name}! Commercial shipping and grain imports are frozen until debts are settled.`,
               });
             }
+            break;
+          }
+          case "MAYOR_SETTLE_COMPASS_EMBARGO": {
+            embargoLifted = true;
+            const settlement = Math.floor((burg.wealth || 0) * 0.5);
+            wealthDelta -= settlement;
+            unrestDelta -= 8;
+            // Settling breaks the whole town's kickback ring, not only the mayor's: any other leader still above
+            // the line would otherwise re-trigger the embargo at their next council.
+            for (const other of myParagons) {
+              const current = paragonScoreUpdates.get(other.id) ?? Number(other.corruptionScore || 0);
+              if (current > EMBARGO_SETTLED_CORRUPTION) paragonScoreUpdates.set(other.id, EMBARGO_SETTLED_CORRUPTION);
+            }
+            paragonScoreUpdates.set(p.id, EMBARGO_SETTLED_CORRUPTION);
+            removeEnvTags(cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
+            pendingEvents.push({
+              burgId: burg.burgId,
+              type: "COMPASS_EMBARGO_LIFTED",
+              tier: "MAJOR",
+              msg: `⚖️ EMBARGO LIFTED: Moved by ${chosen.biasReason}, ${p.title} ${p.name} opened ${burg.name}'s ledgers to the Gilded Compass, paid ${settlement} in settlement and dismissed the clerks who took kickbacks. The Compass has lifted its embargo; grain ships are returning.`,
+            });
             break;
           }
           case "MAYOR_CHARTER_BLOCKADE_RUNNERS": {

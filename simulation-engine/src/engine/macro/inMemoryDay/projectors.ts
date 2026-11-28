@@ -536,6 +536,7 @@ export function prepareAndProjectBurgOperations(
       resistanceStrength: b.resistanceStrength,
       parentBurgId: b.parentBurgId,
       upstreamBurgId: b.upstreamBurgId,
+      ...(b.x !== undefined && b.y !== undefined ? { x: b.x, y: b.y } : {}),
       food: b.food,
       wealth: b.wealth,
       health: b.health,

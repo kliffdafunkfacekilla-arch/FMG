@@ -15,7 +15,7 @@ import {
   evaluateUrbanTierUpgrade,
   planAutoInfrastructureBuilds,
 } from "./infrastructure.js";
-import { ledgerForBurg, stepBurgPopulationLedger } from "./populationLedger.js";
+import { ledgerForBurg, popFlowTally, stepBurgPopulationLedger } from "./populationLedger.js";
 import {
   computeWorkEfficiency,
   computeWorkforceSummary,
@@ -37,6 +37,83 @@ import type {
   WorkingBurg,
   WorkingOutlaw,
 } from "./types.js";
+
+/** Days of food a town must have spare for each newcomer it takes in. */
+export const MIGRANT_FOOD_DAYS = 8;
+
+/**
+ * Settles the day's migrants: each group goes to the nearest town that can feed them (MIGRANT_FOOD_DAYS of
+ * spare food per newcomer, after its own 8-day reserve), spilling over to the next nearest when one fills.
+ * Newcomers join the town's growth pool, which the population ledger turns into residents and cohort records
+ * on its next day, as it does births. Only when no town anywhere can take them do they die on the road.
+ * Mutates `burgUpdates` (pool and nothing else); returns events and counts.
+ */
+export function settleMigrants(
+  emigrants: Array<{ fromBurgId: number; people: number }>,
+  burgUpdates: BurgUpdateRecord[],
+  burgById: Map<number, WorkingBurg>
+): { settled: number; lostOnRoad: number; events: Array<Omit<BurgEventSpec, "tick">> } {
+  const events: Array<Omit<BurgEventSpec, "tick">> = [];
+  let settledTotal = 0;
+  let lostOnRoad = 0;
+  if (emigrants.length === 0) return { settled: 0, lostOnRoad: 0, events };
+
+  const room = new Map<number, number>();
+  for (const u of burgUpdates) {
+    if ((u.popNull || 0) + (u.popAttuned || 0) <= 0) continue;
+    if ((u.name ?? burgById.get(u.burgId)?.name ?? "").startsWith("[Ruin]")) continue;
+    // Same measure as the granary reserve: a town eats econPop rations a day, half a ration per person.
+    const eats = econPop({ popNull: u.popNull, popAttuned: u.popAttuned });
+    const spare = (u.food || 0) - eats * 8;
+    const people = Math.floor(spare / (MIGRANT_FOOD_DAYS * 0.5));
+    if (people > 0) room.set(u.burgId, people);
+  }
+  const updateById = new Map(burgUpdates.map((u) => [u.burgId, u]));
+  const dist2 = (a: WorkingBurg | undefined, b: WorkingBurg | undefined): number =>
+    a?.x !== undefined && a?.y !== undefined && b?.x !== undefined && b?.y !== undefined
+      ? (a.x - b.x) ** 2 + (a.y - b.y) ** 2
+      : Number.POSITIVE_INFINITY;
+
+  for (const { fromBurgId, people } of [...emigrants].sort((a, b) => a.fromBurgId - b.fromBurgId)) {
+    const from = burgById.get(fromBurgId);
+    // Nearest first; towns with no position known sort after, fullest first (then by id, for replay).
+    const targets = [...room.keys()]
+      .filter((id) => id !== fromBurgId)
+      .sort((a, b) => {
+        const da = dist2(from, burgById.get(a));
+        const db = dist2(from, burgById.get(b));
+        if (da !== db) return da - db;
+        return (room.get(b) || 0) - (room.get(a) || 0) || a - b;
+      });
+    let left = people;
+    let mainTarget: number | null = null;
+    for (const id of targets) {
+      if (left <= 0) break;
+      const take = Math.min(left, room.get(id) || 0);
+      if (take <= 0) continue;
+      const u = updateById.get(id)!;
+      u.popGrowthPool = (u.popGrowthPool || 0) + take;
+      room.set(id, (room.get(id) || 0) - take);
+      left -= take;
+      settledTotal += take;
+      if (mainTarget === null) mainTarget = id;
+    }
+    lostOnRoad += left;
+    if (mainTarget !== null && people >= 50) {
+      events.push({
+        type: "FAMINE_MIGRATION",
+        tier: "MINOR",
+        burgId: mainTarget,
+        message: `${people - left} hungry people from ${from?.name ?? `Burg ${fromBurgId}`} arrived in ${burgById.get(mainTarget)?.name ?? `Burg ${mainTarget}`} looking for bread and work.`,
+      });
+    }
+  }
+  if (process.env.TICK_PROFILE === "1") {
+    popFlowTally.migrated += settledTotal;
+    popFlowTally.lostOnRoad += lostOnRoad;
+  }
+  return { settled: settledTotal, lostOnRoad, events };
+}
 
 /**
  * Pure inter-burg daily operations step function (zero DB, zero UI, zero async_hooks).
@@ -69,6 +146,7 @@ export function stepBurgOperations(
       resistanceStrength: b.resistanceStrength,
       parentBurgId: b.parentBurgId,
       upstreamBurgId: b.upstreamBurgId,
+      ...(b.x !== undefined && b.y !== undefined ? { x: b.x, y: b.y } : {}),
       food: b.food,
       origFood: b.food,
       wealth: b.wealth,
@@ -170,6 +248,8 @@ export function stepBurgOperations(
   const cohortRetireReqs: Array<{ burgId: number; people: number }> = [];
   const emptiedFamineBurgs: number[] = [];
   const emptiedRuinedBurgs: number[] = [];
+  // People who left a starving or ruined town today; they are settled elsewhere after every burg is done.
+  const emigrants: Array<{ fromBurgId: number; people: number }> = [];
 
   const { shouldAdvanceAll, activeProjectsSet } = advanceActiveProjects({
     activeProjects: snap.activeProjects,
@@ -383,6 +463,7 @@ export function stepBurgOperations(
     newFood = crisisRes.newFood;
     popNullDelta = crisisRes.popNullDelta;
     departedLeft = crisisRes.departedLeft;
+    if (crisisRes.migrants > 0) emigrants.push({ fromBurgId: burg.burgId, people: crisisRes.migrants });
 
     const popRes = stepBurgPopulationLedger({
       burg,
@@ -465,6 +546,9 @@ export function stepBurgOperations(
     const earnedLater = (burgById.get(u.burgId)?.wealth ?? 0) - (wealthWhenProcessed.get(u.burgId) ?? 0);
     if (earnedLater > 0) u.wealth = Math.max(0, u.wealth + earnedLater);
   }
+
+  const settled = settleMigrants(emigrants, burgUpdates, burgById);
+  for (const e of settled.events) events.push({ ...e, tick });
 
   for (const u of burgUpdates) {
     deltas.push({

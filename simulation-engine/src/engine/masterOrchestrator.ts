@@ -70,6 +70,8 @@ export interface TickResult {
     queries: Record<string, number>;
     /** With TICK_PROFILE=1: the slowest statement shapes per step (total ms, calls). */
     profile?: Record<string, { sql: string; ms: number; calls: number }[]>;
+    /** With TICK_PROFILE=1: how much each step changed the towns' total population (births minus losses). */
+    popByStep?: Record<string, number>;
     totalMs: number;
 }
 
@@ -114,6 +116,10 @@ async function runTick(): Promise<TickResult> {
         return p;
     };
     const failedAgents: TickResult["failedAgents"] = [];
+    const popByStep: Record<string, number> = {};
+    // Profiling only: the raw query keeps this out of the step's query budget.
+    const townPop = async (): Promise<number> =>
+        Number((await rawQuery(`SELECT COALESCE(SUM(COALESCE(pop_null,0) + COALESCE(pop_attuned,0)),0)::bigint AS p FROM sim_burg_economy`)).rows[0].p);
     const timings: Record<string, number> = {};
     const queries: Record<string, number> = {};
     let stepNo = 0;
@@ -129,6 +135,7 @@ async function runTick(): Promise<TickResult> {
         const pending: Delta[] = [];
         const emit: DeltaEmitter = (d: Delta) => { pending.push(d); };
         await rawQuery(`SAVEPOINT ${sp}`);
+        const popBefore = profiling ? await townPop() : 0;
         let thrown: any = null;
         try {
             await fn(emit);
@@ -150,6 +157,10 @@ async function runTick(): Promise<TickResult> {
         }
         timings[name] = Math.round(performance.now() - t0);
         queries[name] = queryCount - queriesBefore;
+        if (profiling) {
+            const change = (await townPop()) - popBefore;
+            if (change !== 0) popByStep[name] = (popByStep[name] || 0) + change;
+        }
     };
 
     try {
@@ -345,6 +356,7 @@ async function runTick(): Promise<TickResult> {
             }
             return {
                 status: failedAgents.length ? "partial" : "success", currentTick: tick, failedAgents, timings, queries, totalMs,
+                popByStep: profiling ? popByStep : undefined,
                 profile: profiling ? [...shapes.values()].reduce((acc: any, s) => { (acc[s.step] ||= []).push({ sql: s.sql, ms: Math.round(s.ms), calls: s.calls }); acc[s.step].sort((a: any, b: any) => b.ms - a.ms); acc[s.step].splice(5); return acc; }, {}) : undefined
             } as TickResult;
         });

@@ -356,6 +356,7 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
       cellId: Number(b.cell_id) || 0,
       parentBurgId: b.parent_burg_id !== null && b.parent_burg_id !== undefined ? Number(b.parent_burg_id) : null,
       upstreamBurgId: b.upstream_burg_id !== null && b.upstream_burg_id !== undefined ? Number(b.upstream_burg_id) : null,
+      ...(b.x != null && b.y != null ? { x: Number(b.x), y: Number(b.y) } : {}),
       settlementType: b.settlement_type ? String(b.settlement_type) : null,
       isCapital: Boolean(b.is_capital),
       port: Boolean(b.port),

@@ -82,6 +82,9 @@ export interface BurgOpSnap {
   resistanceStrength: number;
   parentBurgId: number | null;
   upstreamBurgId: number | null;
+  /** Map position (sim_burg_economy.x / y); used to send migrants to the nearest town with food. */
+  x?: number;
+  y?: number;
   food: number;
   wealth: number;
   health: number;
@@ -147,6 +150,9 @@ export interface WorkingBurg {
   resistanceStrength: number;
   parentBurgId: number | null;
   upstreamBurgId: number | null;
+  /** Map position (sim_burg_economy.x / y); used to send migrants to the nearest town with food. */
+  x?: number;
+  y?: number;
   food: number;
   origFood: number;
   wealth: number;

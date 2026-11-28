@@ -6,6 +6,8 @@ export const GRAIN_PER_WEALTH = 25;
 export const SUBSISTENCE_BASE = 4000;
 /** Extra subsistence rations a day per level of FARM infrastructure. */
 export const SUBSISTENCE_PER_FARM = 150;
+/** Share of a feeder town's spare stores its city may draw in one day. */
+export const FEEDER_HAUL_SHARE = 0.25;
 
 /** Food a granary can spare: anything above eight days of its own needs. */
 function granaryExcess(b: WorkingBurg): number {
@@ -33,6 +35,8 @@ export function applyFoodAndTributeFlows(opts: {
   receivedTribute: { food: number; wealth: number } | undefined;
   marketBought: number;
   subsistence: number;
+  /** Food drawn today from the stores of this town's feeder towns. */
+  feederHauled: number;
 } {
   const {
     burg,
@@ -45,6 +49,7 @@ export function applyFoodAndTributeFlows(opts: {
   } = opts;
   let wealthDelta = opts.wealthDelta;
   let marketBought = 0;
+  let feederHauled = 0;
   let subsistence = 0;
   const pop = econPop(burg);
 
@@ -69,6 +74,18 @@ export function applyFoodAndTributeFlows(opts: {
     if (isTradeBlockaded) {
       wealthDelta = Math.min(0, wealthDelta - 4);
     } else {
+      // Feeder towns supply their city first, from their stores (above their own 8-day reserve), not just
+      // a share of today's surplus. Their granaries used to fill without limit while the city starved.
+      for (const feeder of workingBurgs) {
+        if (deficit <= 0) break;
+        if (feeder.upstreamBurgId !== burg.burgId || feeder.burgId === burg.burgId) continue;
+        const hauled = Math.min(deficit, Math.floor(granaryExcess(feeder) * FEEDER_HAUL_SHARE));
+        if (hauled <= 0) continue;
+        feeder.food = Math.max(0, (feeder.food || 0) - hauled);
+        foodDelta += hauled;
+        deficit -= hauled;
+        feederHauled += hauled;
+      }
       // Relief comes from the faction's fullest granary (any granary for an unaligned town). It used to
       // take the first match only, often already drained, so towns starved beside full stores.
       const hasSurplus = (b: WorkingBurg) =>
@@ -161,7 +178,7 @@ export function applyFoodAndTributeFlows(opts: {
     wealthDelta += receivedTribute.wealth;
   }
 
-  return { foodDelta, wealthDelta, receivedTribute, marketBought, subsistence };
+  return { foodDelta, wealthDelta, receivedTribute, marketBought, subsistence, feederHauled };
 }
 
 /**
