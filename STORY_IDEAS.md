@@ -1,8 +1,8 @@
 # Story ideas: parked designs
 
-**Status: PARKED.** Don't build any of these until steps 1–5 of `STORY_AUDIT.md` work for one burg and one thread (see `AGENT_RULES.md`, "Current focus"). Each idea lists what it depends on, so it's clear when it can be started.
+**Status: PARKED.** The thread loop these build on is done (`testVerticalSlice`); unpark one only when the user picks it (see `AGENT_RULES.md`, "Current focus"). Each idea lists what it depends on, so it's clear when it can be started.
 
-All of them build on **threads** (`sim_threads`, from `STORY_AUDIT.md` step 1).
+All of them build on **threads** (`sim_threads`).
 
 ---
 
@@ -32,7 +32,7 @@ All of them build on **threads** (`sim_threads`, from `STORY_AUDIT.md` step 1).
 - Fidelity never rises without a trace-back.
 - A rumor with zero hops matches the true record exactly.
 
-**Depends on:** threads (STORY_AUDIT step 1); the existing `/teller/rumors`; carrier tags.
+**Depends on:** threads (`sim_threads`); the existing `/teller/rumors`; carrier tags.
 
 ---
 
@@ -82,7 +82,7 @@ All of them build on **threads** (`sim_threads`, from `STORY_AUDIT.md` step 1).
 - Every `want_target_id` exists.
 - No paragon acts against their own line unless a thread records why.
 
-**Depends on:** threads (steps 1–3). This is step 6 of the STORY_AUDIT plan, written out in full here.
+**Depends on:** threads (steps 1–3). The first version is built (`paragonMotives.ts`, `testAutonomousDrama`); this is the fuller design.
 
 ---
 

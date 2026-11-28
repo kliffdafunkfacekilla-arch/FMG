@@ -1,6 +1,6 @@
 # AGENT RULES (read this first, every session)
 
-These rules beat everything else in this repo, including `GEMINI.md`, `SYSTEM_OVERVIEW.md` and `.agents/skills/`. If anything conflicts with them, they win, and you report the conflict.
+These rules beat everything else in this repo, including `SYSTEM_OVERVIEW.md` and `.agents/skills/`. If anything conflicts with them, they win, and you report the conflict.
 
 ## What we are building (one paragraph)
 
@@ -19,9 +19,10 @@ If you can't say which step of the loop a change serves, don't build it. Add it 
    - what you will *not* do.
    Wait for approval.
 2. **One task per session.** Keep changes small. Commit after each working step, with a message that names the loop step.
-3. **Canon and rules live in the Shatterlands folder and are read-only.** Never restate them here; point to them.
-   - Lore: `C:\Users\krazy\Desktop\Shatterlands\Canon\`, starting at `00_Index_and_Precedence.md`.
-   - Rules: `C:\Users\krazy\Desktop\Shatterlands\Rules\BRUTAL_Rulebook_v3.md` (it holds **Draft v5.0**; the file name is historical; §5.0 is the whole combat loop; the engine implements **Draft v5.0** per `RULES_TARGET_v5.0.md`). For the short version, read `Rules\Table_Test_Pack\players\Rules_Digest.md`.
+3. **Canon, rules and the map live in `world/` and are read-only.** Never restate them elsewhere; point to them. `world/` is a copy: the author edits the master copy in the Shatterlands folder, and only then is `world/` refreshed from it.
+   - Lore: `world/Canon/`, starting at `00_Index_and_Precedence.md`.
+   - Rules: `world/Rules/BRUTAL_Rulebook_v3.md` (it holds **Draft v5.0**; the file name is historical; §5.0 is the whole combat loop; the engine implements **Draft v5.0** per `RULES_TARGET_v5.0.md`). For the short version, read `world/Rules/Table_Test_Pack/players/Rules_Digest.md`.
+   - Map: `world/Ostraka_full.map`, the source of the world reset.
    - If the code disagrees with them, the code is wrong.
 4. **The game system is B.R.U.T.A.L., not "Concordia".** It uses a d12 plus a stat against a Guard. Don't add Concordia mechanics, 1d20 rolls or invented stats. Port existing Concordia code to B.R.U.T.A.L. only as a planned task.
 5. **The world is Ostraka, in the Shatterlands.** "Aetheria" is a retired working name, so don't use it in new code or text.
@@ -64,7 +65,7 @@ Widening is allowed again, but every change must:
 3. **Keep the tick reproducible and cheap:** `testTickReplay` passes, including the query budgets, and a day stays under the 1.5 s autoplay interval (`node dist/scripts/benchTick.js 3`). Raise a budget only with a reason in the commit message.
 4. **Prove a new dataset matters:** a system that reads new data gets a test showing it changes an outcome.
 
-**Still parked:** the items in `PARKING_LOT.md` ("Parked Items") and the parked story designs in `STORY_AUDIT.md` ("Still open"). Unpark one at a time, only when the user chooses it, and record the choice here as the new current focus.
+**Still parked:** the items in `PARKING_LOT.md` ("Parked Items") and the parked story designs in `STORY_IDEAS.md`. Unpark one at a time, only when the user chooses it, and record the choice here as the new current focus.
 
 ## Session time policy
 
@@ -75,5 +76,5 @@ Widening is allowed again, but every change must:
 ## Known contradictions to resolve (don't paper over them)
 
 - ~~**Database:**~~ **Resolved 2026-11-11: PostgreSQL is the only database.** The old SQLite file, the sqlite migration scripts and `better-sqlite3` are removed.
-- ~~**Dice:**~~ **Resolved 2026-11-24:** Docs (`SYSTEM_OVERVIEW.md`, `OSTRAKA_SYSTEM_ROADMAP.md`, `player_experience_audit.md`) now specify B.R.U.T.A.L. Draft v5.0 (`d12 + stat` against a Guard, pointing to `BRUTAL_Rulebook_v3.md`), with retired names and dice removed.
-- ~~**Duplication:**~~ **Resolved 2026-11-24:** `GEMINI.md` is trimmed to architecture and rules only and points to `C:\Users\krazy\Desktop\Shatterlands\Canon\` and `Rules\`.
+- ~~**Dice:**~~ **Resolved 2026-11-24:** `SYSTEM_OVERVIEW.md` specifies B.R.U.T.A.L. Draft v5.0 (`d12 + stat` against a Guard, pointing to `BRUTAL_Rulebook_v3.md`), with retired names and dice removed.
+- ~~**Duplication:**~~ **Resolved 2026-11-28:** the duplicate rule files (`GEMINI.md`, `OSTRAKA_SYSTEM_ROADMAP.md`, `STORY_AUDIT.md`, `player_experience_audit.md`) are deleted; this file is the only rule set.

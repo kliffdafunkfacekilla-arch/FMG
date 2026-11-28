@@ -1,7 +1,7 @@
 /**
  * The Ostraka calendar: year, months, seasons and Cruorbus's faces.
  *
- * Canon source (read-only): Shatterlands/Canon/04_Sky_Moons_and_Calendar.md §2 and §5.
+ * Canon source (read-only): world/Canon/04_Sky_Moons_and_Calendar.md §2 and §5.
  * If this file disagrees with canon, this file is wrong (AGENT_RULES rule 3).
  * Every agent reads year length, seasons and moon phases from here; never retype them.
  * testCalendar.ts pins this file to canon and fails on hard-coded copies elsewhere.

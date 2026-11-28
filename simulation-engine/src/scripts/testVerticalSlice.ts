@@ -1,5 +1,5 @@
 /**
- * End-to-End Vertical Slice Certification (Rule 9 / GEMINI.md Current Focus)
+ * End-to-End Vertical Slice Certification (Rule 9 / AGENT_RULES.md "Current focus")
  * =========================================================================
  * Exercises one burg (Burg 1, Excelsis Citadel, Cell 30627), one thread, and one
  * play session through the entire loop inside an isolated rolled-back

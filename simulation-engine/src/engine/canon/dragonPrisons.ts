@@ -1,11 +1,11 @@
 /**
  * The 12 Dragon Prisons on the Ostraka map, and the sink their chaos flows run to.
  *
- * Canon source (read-only, never restate it here): Shatterlands/Canon/06_Dragons_and_the_Prisons.md §2
+ * Canon source (read-only, never restate it here): world/Canon/06_Dragons_and_the_Prisons.md §2
  * (clock, Power, dragon) and Canon/02_The_Twelve_Powers.md. If this table disagrees with canon,
  * this table is wrong (AGENT_RULES rule 3). testChaosFlows.ts pins clock -> dragon -> Power.
  *
- * Coordinates and cell IDs match Shatterlands/Ostraka_full.map (6125 x 2496, 58,091 pack cells).
+ * Coordinates and cell IDs match world/Ostraka_full.map (6125 x 2496, 58,091 pack cells).
  * Tiraton (north pole) and Gavusrix (south pole) sit past the poles, pinned to their nearest polar cells.
  * `clock` doubles as the flow_id in sim_chaos_flows.
  */

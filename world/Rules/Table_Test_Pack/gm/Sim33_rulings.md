@@ -1,0 +1,28 @@
+# Sim 33 rulings (v6 deck heroes vs v5.2 card foes)
+- Same set-up rulings as Sim 32: Harrow (Massive) gives Kestrel and Wick half cover from the roof; Tesh covers Wick only. Persuading the bridge-boys to quit is against their orders, so no roll. Harrow and Wick know the cutthroats' scent from Thornhollow.
+- **Persuasion against a card foe (gap, as in Sim 32):** moot here.
+- **All ranged weapons reach two Zones** (gear cards), so the hand crossbows on the roof reach Zone A with no penalty.
+- **Kestrel's read of Rusk:** a check, Awareness + Keen eyes (Advantage) against 11.
+- **React Effects use the Reaction:** a Ready or intercept and Slip the Weight / Slip the Word can't both happen in one round. Mend the Blow on an ally doesn't use a Reaction.
+- **A Ready can fire a Touch Effect** through the Body beat (§8.2: a Touch Effect may use the Body beat).
+- **Overwatch** is a free shot, not an attack and not a Reaction. Like a Ready, a Minor or worse on a charger stops its Move.
+- **Light armor's first-attack edge** is spent on the first attack on you, even if that attack was already at Disadvantage.
+- **GM shortcut:** I applied each player's declared reducers in order (own first, then a friend's), and asked them to say if they'd have spent them differently.
+- **R1:** Kestrel's Overwatch killed the first bridge-boy on his charge (a Critical); the second broke (1 Nerve card, friend dropped beside). Wick took a Critical, which Living cut to a Major: 2 random Body sides. **They came up as Spirit wards (Body side) and the Living trait (already used).** That Major cost her almost nothing: she rolls her wards on Intuition anyway.
+- **The Push loophole (found by Harrow's player):** if a Pushed card's at-will text kept working, Pushing with an at-will card would cost nothing (Kestrel pushed *Broad*). **Ruled:** a card turned sideways **for a Push** is wholly off (all its text) until the scene ends. A card turned sideways for its **own cooldown** keeps its at-will parts. Kestrel's Broad is off; Harrow's Curious is off.
+- **Doubling a beat** (Mind into a second Body beat) for Push 1, alongside a Readied intercept: legal (the intercept isn't an attack).
+- **Two intercepts on one ally:** Tesh's took Rusk's cut (the first attack on Wick); Harrow's took the next one (Cutthroat B).
+- **Reduced Criticals don't call for a Shock:** Wick's Critical was cut to a Major before it landed.
+- **Rend is optional:** Wick chose not to make Cutthroat B bleed.
+- **Forager on Rusk:** 3 Nerve cards (one is his Command). His weakness: his crew breaks if he falls, and a miss on him in melee draws a Riposte.
+- **Adrenaline Shock:** Kestrel's Minor put Disadvantage on her next roll (her Decay).
+- **R2 sides at random:** Kestrel's Minor hit Mirror-Flash's Body (Reflex) side; it still works on Awareness. **Her Major hit WINGS** (the trait is gone, so she can't fly) **and Camouflage's Body side** (her armor now runs on Willpower 4: Guard 5). This Major really hurt, unlike Wick's in round 1. **How much a wound costs depends on which side it lands on.**
+- **R2 cards:** Wick's aimed Minor took Cutthroat B's blade. Tesh's Glare (a Critical) left Cutthroat A on its Reflex card alone. Harrow's maul (a Critical, natural 12) left Cutthroat B on Might alone. Wide Swing (a Critical, natural 12) killed Cutthroat A. Cutthroat B, down to its last Nerve card, saw A fall beside it and broke.
+- **Riposte fires on any missed melee attack, Touch Effects included.** Effort and Power together are capped by your track's tier (T2), not the Effect's.
+- **Aiming a Composure attack at a Nerve card** (Wick at Rusk's Command): allowed, at Disadvantage, like aiming at a Body card.
+- **A quarter offer** is free talk. It does nothing until a foe is broken; then it's what the foe takes.
+- **Adrenaline after an intercept:** Harrow took a Minor intercepting, so his own maul swing that turn was Advantage (Pack) against Disadvantage: a straight roll.
+- **R3:** Harrow's Minor landed on Wrangler T1's Body side; it still casts on Knowledge, **so the wound was free**. Harrow's maul rolled a third natural 12 (a Critical). Rusk is down to Fortitude and Endurance; his legs and blade hand are gone. Fear turned his Willpower card, so his Mind Guard is now 1 + 2 = 3.
+- **Grapples don't silence a leader:** a held Rusk could still Command.
+- **Grove/Pack** flanking gives Advantage on melee only, not on a ranged Composure Effect.
+- **R4:** Wick's Dissonance turned Rusk's Command card at random, so the crossbows got no Command shot. Kestrel's Minor turned his Fortitude (Guard 3). Tesh's chain, a natural 12 Critical, dropped him: a mortal wound (a leader has 1 round). The crossbows lost all their Nerve and broke.

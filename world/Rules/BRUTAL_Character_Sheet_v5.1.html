@@ -1,0 +1,166 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>B.R.U.T.A.L. Character Sheet v5.1</title>
+<style>
+@page { size: Letter; margin: 0.32in; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: "Georgia", serif; font-size: 8.1pt; color:#1d1a16; line-height:1.22; }
+.top { display:flex; align-items:flex-end; gap:10px; border-bottom:2.5px solid #1d1a16; padding-bottom:3px; margin-bottom:5px; }
+.title { font-size:17pt; font-weight:bold; letter-spacing:2px; white-space:nowrap; }
+.title small { font-size:7.5pt; letter-spacing:0; font-weight:normal; display:block; color:#5a5048; }
+.ids { flex:1; display:grid; grid-template-columns: 1.3fr 1fr 1fr; gap:3px 8px; }
+.f { border-bottom:1px solid #777; font-size:6.5pt; color:#5a5048; height:15px; padding-top:1px; }
+.f.wide { grid-column: span 3; }
+.cols { display:grid; grid-template-columns: 1fr 1fr; gap:7px; }
+.box { border:1.4px solid #1d1a16; border-radius:3px; margin-bottom:6px; padding:3px 5px 4px; }
+h2 { margin:0 0 2px; font-size:8.6pt; text-transform:uppercase; letter-spacing:1px; display:flex; gap:5px; align-items:center; }
+h2 .n { background:#1d1a16; color:#fff; border-radius:50%; width:14px; height:14px; display:inline-flex; align-items:center; justify-content:center; font-size:7.5pt; }
+.hint { font-style:italic; color:#4a4038; font-size:6.8pt; margin:0 0 3px; }
+table { width:100%; border-collapse:collapse; }
+td, th { border:1px solid #9a9088; padding:1px 3px; height:17.5px; vertical-align:middle; }
+th { background:#ece6dc; font-size:6.6pt; text-align:left; font-weight:bold; }
+td.k { font-weight:bold; white-space:nowrap; width:1%; }
+td.s { font-size:6.4pt; color:#5a5048; white-space:nowrap; width:1%; }
+td.num { width:30px; }
+.half { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+.rule { font-size:6.6pt; color:#3a322c; margin-top:2px; }
+.line { border-bottom:1px solid #9a9088; height:17px; }
+.tot { text-align:right; font-weight:bold; }
+.eq { white-space:nowrap; font-size:7.2pt; }
+.blank { display:inline-block; border-bottom:1px solid #555; width:22px; height:11px; vertical-align:bottom; }
+.blank.w { width:34px; }
+.foot { border-top:1.5px solid #1d1a16; margin-top:2px; padding-top:2px; font-size:6.6pt; display:flex; justify-content:space-between; gap:10px; }
+b.c { font-variant: small-caps; }
+</style></head><body>
+
+<div class="top">
+  <div class="title">B.R.U.T.A.L.<small>Character Sheet · Draft v5.1 · fill the numbered boxes in order</small></div>
+  <div class="ids">
+    <div class="f">Name</div><div class="f">People</div><div class="f">Kingdom &amp; feature</div>
+    <div class="f wide">Concept · tell · what you want</div>
+  </div>
+</div>
+
+<div class="cols">
+<!-- LEFT -->
+<div>
+  <div class="box">
+    <h2><span class="n">1</span>Your people</h2>
+    <p class="hint"><b>Quick build:</b> pick a ready-made people (§4.4): copy its rungs, traits and +stats into this box, and its stats into box 2's People column. <b>Custom:</b> take your Kingdom's base (its pair at 5, their counterweights at 2, the rest 3), then pick one option per rung (§4.2); each gives +1 to its stat and a trait (§4.1).</p>
+    <table>
+      <tr><th>Rung</th><th>Raises one of</th><th>Your pick</th><th>Trait</th><th>+1 to</th></tr>
+      <tr><td class="k">Order</td><td class="s">Might · Endurance</td><td></td><td></td><td class="num"></td></tr>
+      <tr><td class="k">Family</td><td class="s">Awareness · Intuition</td><td></td><td></td><td class="num"></td></tr>
+      <tr><td class="k">Genus</td><td class="s">Fortitude · Vitality</td><td></td><td></td><td class="num"></td></tr>
+      <tr><td class="k">Species</td><td class="s">Charm · Willpower</td><td></td><td></td><td class="num"></td></tr>
+      <tr><td class="k">Variant</td><td class="s">Finesse · Reflex</td><td></td><td></td><td class="num"></td></tr>
+      <tr><td class="k">Temperament</td><td class="s">Knowledge · Logic</td><td></td><td></td><td class="num"></td></tr>
+    </table>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">2</span>Stats</h2>
+    <p class="hint">People column totals <b>44</b>. Add the four Life points from box 3: <b>four different stats, none above 6</b>. Final total <b>48</b>.</p>
+    <div class="half">
+      <table>
+        <tr><th>Body</th><th>People</th><th>+1</th><th>Final</th></tr>
+        <tr><td class="k">Might</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Endurance</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Finesse</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Reflex</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Vitality</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Fortitude</td><td></td><td></td><td></td></tr>
+      </table>
+      <table>
+        <tr><th>Mind</th><th>People</th><th>+1</th><th>Final</th></tr>
+        <tr><td class="k">Knowledge</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Logic</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Awareness</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Intuition</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Charm</td><td></td><td></td><td></td></tr>
+        <tr><td class="k">Willpower</td><td></td><td></td><td></td></tr>
+      </table>
+    </div>
+    <div class="rule">Totals: people <span class="blank"></span> (44) + Life <span class="blank"></span> (4) = <span class="blank"></span> (48). &nbsp; Scale: 2 weak · 3 villager · 4 natural · 5 expert · 6 master.</div>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">3</span>Life picks</h2>
+    <p class="hint">Each pick gives a track, its gear and +1 to <b>any</b> stat you like (box 2), not tied to the pick. Callings and the first Power start at <b>T2 (Rank 1)</b>; the Second Power at T1.</p>
+    <table>
+      <tr><th>Pick</th><th>Track</th><th>Comes with</th><th>+1 (any)</th></tr>
+      <tr><td class="k">Upbringing</td><td>Defense Calling:</td><td>Armor: <br>Tag: [ &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; ]</td><td class="num"></td></tr>
+      <tr><td class="k">Training</td><td>Offense Calling:</td><td>Weapon (melee or ranged):</td><td class="num"></td></tr>
+      <tr><td class="k">Power</td><td>☐ Spark: School ☐ Null: Pillar<br>&nbsp;</td><td>Focus (Light, no fee, no slot):</td><td class="num"></td></tr>
+      <tr><td class="k">2nd Power</td><td>Same kind, T1:</td><td class="s">Its Effects cost double</td><td class="num"></td></tr>
+    </table>
+    <div class="rule">A track's stat is fixed: the Calling's stat (§3, Appendix D) or the Power's stat (wheel table). A tier can never exceed its stat.</div>
+  </div>
+
+  <div class="box" style="margin-bottom:0">
+    <h2><span class="n">7</span>Traits &amp; abilities</h2>
+    <p class="hint">Kingdom feature, six rung traits, your tag, Rank 1 of each Calling, a spark's Bolt (T0; Nulls have none), T1 and T2 (Appendix B or C), and the second Power's T1 (costs 1 Focus). <b>Using the cards?</b> Write "see cards".</p>
+    <div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div>
+  </div>
+</div>
+
+<!-- RIGHT -->
+<div>
+  <div class="box">
+    <h2><span class="n">4</span>Gear, jobs &amp; fees</h2>
+    <p class="hint">Weight: <b>Light +1</b> (no fee) · <b>Medium +2</b> (fee 2) · <b>Heavy +3</b> (fee 3). Light Anchors cost 1. Your armor's and weapon's weights are <b>fixed</b> (listed with your pick, §12.2). Weapon uses your Training's stat; armor your Upbringing's. Holding fees: physical gear → Stamina, mental gear → Focus.</p>
+    <table>
+      <tr><th>Job</th><th style="width:38%">Item</th><th style="width:16%">Stat</th><th>Weight</th><th>Value</th><th>Fee</th></tr>
+      <tr><td class="k">Weapon</td><td></td><td></td><td class="s">as listed</td><td></td><td></td></tr>
+      <tr><td class="k">Armor</td><td></td><td></td><td class="s">as listed</td><td></td><td></td></tr>
+      <tr><td class="k">Path</td><td class="s">Power + 2nd Power</td><td></td><td class="s">—</td><td class="s">—</td><td class="s">—</td></tr>
+      <tr><td class="k">Prop</td><td class="s">optional</td><td></td><td class="s">L · M · H</td><td></td><td></td></tr>
+      <tr><td class="k">Anchor</td><td class="s">optional</td><td></td><td class="s">L · M · H</td><td></td><td></td></tr>
+    </table>
+    <div class="rule"><b>Doubling Fee:</b> count the jobs on each stat (a Path counts once per track). First job free; on one stat <b>2 jobs = 1 · 3 = 2 · 4 = 4 · 5 = 6</b>. It goes by the <b>stat's</b> nature, not the gear's: a Body stat → Stamina, a Mind stat → Focus (a Prop on Finesse pays from Stamina).<br>
+    Body fees: gear <span class="blank"></span> + doubling <span class="blank"></span> = <span class="blank w"></span> &nbsp;&nbsp; Mind fees: gear <span class="blank"></span> + doubling <span class="blank"></span> = <span class="blank w"></span></div>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">5</span>Pools &amp; senses</h2>
+    <p class="hint">Senses roll at half (round down): their guard is <b>half + 5</b>. Energy is the day's tokens: never below 4.</p>
+    <table>
+      <tr><th>Pool</th><th>Add</th><th>Max</th><th>Today</th></tr>
+      <tr><td class="k">Health</td><td class="s">Vitality + Fortitude + Intuition <i>(fixed at creation)</i></td><td class="num"></td><td></td></tr>
+      <tr><td class="k">Composure</td><td class="s">Willpower + Awareness + Endurance · last legs at ¼ (round down): <span class="blank"></span></td><td class="num"></td><td></td></tr>
+      <tr><td class="k">Stamina</td><td class="s">Might + Reflex + Charm → energy = max − Body fees</td><td class="num"></td><td></td></tr>
+      <tr><td class="k">Focus</td><td class="s">Logic + Knowledge + Finesse → energy = max − Mind fees</td><td class="num"></td><td></td></tr>
+    </table>
+    <table style="margin-top:3px">
+      <tr><th>Sense</th><th>Add</th><th>Full</th><th>Guard</th></tr>
+      <tr><td class="k">Perception</td><td class="s">Awareness + Intuition + Finesse (declare order)</td><td class="num"></td><td class="num"></td></tr>
+      <tr><td class="k">Speed</td><td class="s">Reflex + Vitality + Logic (act order) · guard = <b>Dodge</b></td><td class="num"></td><td class="num"></td></tr>
+      <tr><td class="k">Stealth</td><td class="s">Knowledge + Charm + Endurance</td><td class="num"></td><td class="num"></td></tr>
+      <tr><td class="k">Balance</td><td class="s">Might + Fortitude + Willpower · guard = <b>Footing</b></td><td class="num"></td><td class="num"></td></tr>
+    </table>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">6</span>Fighting numbers</h2>
+    <table>
+      <tr><td class="k">Attack</td><td class="eq">d12 + weapon stat <span class="blank"></span> + value <span class="blank"></span> = d12 + <span class="blank"></span></td></tr>
+      <tr><td class="k">Defense</td><td class="eq">d12 + armor stat <span class="blank"></span> + value <span class="blank"></span> = d12 + <span class="blank"></span> &nbsp; <b>Guard</b> <span class="blank"></span></td></tr>
+      <tr><td class="k">Mind defense</td><td class="eq">d12 + Anchor stat <span class="blank"></span> + value <span class="blank"></span> (none: bare Willpower) &nbsp; <b>Guard</b> <span class="blank"></span></td></tr>
+      <tr><td class="k">Social attack</td><td class="eq">d12 + Prop stat <span class="blank"></span> + value <span class="blank"></span> = d12 + <span class="blank"></span></td></tr>
+      <tr><td class="k">Casting</td><td class="eq">d12 + Power stat <span class="blank"></span> &nbsp;·&nbsp; 2nd Power stat <span class="blank"></span></td></tr>
+    </table>
+    <div class="rule">Guard is the same sum without the die. <b>Light armor:</b> the first attack on you each round is at Disadvantage, and <i>Roll With It</i> (1 Stamina: a Minor becomes a Graze). <b>Medium:</b> a miss on you gives you Advantage on that foe. <b>Heavy:</b> the first attack on you has Advantage unless you didn't Move (§12.1).</div>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">8</span>Kit, coin &amp; marks</h2>
+    <div class="rule">Free: field kit · rope · your focus · <b>12 silver</b> to spend (prices §3). Supplies, injuries, Growth Bars and Stars:</div>
+    <div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div><div class="line"></div>
+  </div>
+
+  <div class="foot" style="border:1.4px solid #1d1a16;border-radius:3px;padding:3px 5px;display:block">
+    <b>At the table:</b> any check is d12 + <b>any stat, if you can say how</b>, against a Difficulty. A Critical that drops you is a <b>mortal wound</b>: one round, and <b>Death's Door</b> (d12 + any stat you can say how, vs 10) makes it three.
+  </div>
+</div>
+</div>
+
+</body></html>

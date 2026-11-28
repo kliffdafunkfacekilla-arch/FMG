@@ -1,0 +1,28 @@
+# Sim 34 rulings (v6 heroes with the wound and Push fixes, vs a Veteran and four Rank-and-file)
+- **Push with Scene traits:** a ready card with a Round or Scene ability can pay a Push, traits included (Insulating, Curious). Only at-will cards with no cooldown can't.
+- **Before the fight:** setting down the cart is free. Kestrel may take off without starting the fight; Grell starts it anyway.
+- **Overwatch** triggers on a foe stepping out of the reeds (leaving cover).
+- **Guardian covers anyone next to Tesh,** Rusk on the cart included. Planted before the fight counts as not having Moved, if Tesh stays put.
+- **No Persuasion** against Grell or the stoats: it's against their orders. The standoff is part of the fight's scene, so Wick's Forager is spent. It revealed Grell's tucked *Set Against Charge* (a free strike on anyone who moves into his reach).
+- **A Ready is your one Reaction** (no Calculated Guard or Slip the same round). Mend on an ally doesn't use the Reaction.
+- **Aloft** over the cart, Kestrel is out of melee reach and not adjacent to anyone on the ground, so Mirror-Flash is for her only. A Ward's target is chosen when it fires.
+- **A conditional Mind beat** ("Mend if an ally is hit, else Dissonance") is allowed.
+- **Several Readies on one trigger** all fire, in Speed order (lowest first doesn't matter; all before the trigger's attack).
+- **Hitting a stabilized downed creature** (Rusk) restarts the dying count, less the usual rounds: Graze or Minor −1, Major −2, Critical kills. *(The Sim 31 open question, ruled here.)*
+- **GM shortcut:** Harrow didn't name his reducers, so I applied Insulating to Grell's Minor. Players choose their own sides now.
+- **R1:** Harrow's Readied maul (a natural 12 Critical) and Tesh's Readied chain (a Major) dropped Cutthroat 1. Wide Swing (a Minor) and Kestrel's arrow from the high ground (a Major) left Grell on Endurance 7 and Finesse 5. His Guard collapsed to 3 (ringmail runs on Might), but his halberd (Endurance) still hits at +10. Cutthroat 3's Major on Rusk was Mended to a Minor: Rusk is dying again, at 5 rounds.
+- **Pack** needs an ally adjacent to the foe; a shot from above doesn't count.
+- **Stabilizing** takes a beat (Body or Mind) and Push 2. Only one stabilizer is needed: Wick acted first, so Tesh's Push wasn't spent.
+- **A Ward that's sideways** straightens at your turn, which is after faster foes have struck.
+- **Clash after a Ready:** Tesh's Readied chain tied Cutthroat 3 (0). The Clash went to Tesh, 15 against 8. Ruled: the Clash winner lands the hit at the Clash margin (7, a Major) with its riders (Wrap).
+- **Linked Rings (the Reckoner) worked twice:** Grell (Might 1 after his arms card turned) and Cutthroat 4 failed their Might checks and dropped their weapons when they missed Harrow.
+- **No cascade without a leader:** Grell was a Veteran, so his fall broke only the stoat beside him (Cutthroat 4). Cutthroat 2 fought on alone with 2 Nerve cards (the Sim 32 "crew gone" gap again).
+- **R2:** Kestrel's shot from the high ground (a Critical) dropped Grell: a Veteran's mortal wound, 1 round. Tesh's Clash-win Major turned Cutthroat 3's last Nerve card (fear from a Major), so he broke before he could strike at Rusk. That roll was a Critical on a helpless man and would have killed him. Wick's second Readied Dissonance came too late to matter.
+- **Beat order is yours:** Mind, then Move, then Body is fine. **Only ready cards can pay a Push.**
+- **Landing** loses the high ground; a flier can take off again with a Move.
+- **A chain wrapped round a grappled foe** can't strike a second foe unless you let go.
+- **Leaving engagement draws a parting strike** (Wick, moving from Cutthroat 2 to Grell).
+- **Push can run dry:** Wick declared a stabilize (Push 2), but her wounds and Pushes had left her one ready Round/Scene card (the Hunch), so she couldn't pay. Harrow stabilized Grell instead. *This is the Push fix working: a hero spends out.*
+- **R3:** Cutthroat 2's cut and parting strike on Wick (a Major and a Critical) were Mended and Lived down to a Minor and a Major: 3 Body sides. Harrow's maul (a Critical) left Cutthroat 2 on one Body card and one Nerve card.
+- **R4:** Harrow's Readied maul only Grazed Cutthroat 2. The stoat's last cut gave Wick a Minor (she's on 6 of 11 Body sides). Wick's Dissonance (a Minor to his Composure) turned his last Nerve card: he broke and sat down in the reeds. Fight over. Kestrel's shot wasn't needed.
+- **When a Push is paid:** at resolution, only if the action that needs it happens (Tesh's unspent stabilize stayed ready). Players asked for this to be written down.

@@ -25,7 +25,7 @@ const CANON_ROSTER: [number, string, string][] = [
 // Canon/02 "Old dragon names": retired, must not appear.
 const RETIRED_NAMES = ["Aurgenas", "Tyrustis", "Metrion", "Termhill", "Opecten", "Igni", "Kyras", "Vrak", "Isolde"];
 
-// Ostraka map extent (Shatterlands/Ostraka_full.map header width / height).
+// Ostraka map extent (world/Ostraka_full.map header width / height).
 const MAP_W = OSTRAKA_MAP_WIDTH;
 const MAP_H = OSTRAKA_MAP_HEIGHT;
 

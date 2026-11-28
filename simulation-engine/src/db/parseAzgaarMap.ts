@@ -4,7 +4,7 @@
  * Pure TypeScript parser for Azgaar Fantasy Map Generator `.map` save files
  * (tested on `Ostraka_full.map`, Azgaar v1.158.0, 6125 x 2496).
  *
- * Strictly read-only: reads from Shatterlands/Ostraka_full.map (Rule 3) and
+ * Strictly read-only: reads from world/Ostraka_full.map (Rule 3) and
  * reconstructs the exact 58,091-cell `pack` Voronoi graph using Azgaar's
  * `reGraph()` rules with zero cell drift.
  */
@@ -27,7 +27,10 @@ const { Delaunay } = require("d3-delaunay") as {
 
 export const OSTRAKA_MAP_CANDIDATES = [
   process.env.OSTRAKA_MAP_PATH || "",
-  "C:/Users/krazy/Desktop/Shatterlands/Ostraka_full.map",
+  // The project copy in the repo root world/ folder (from dist/db or src/db, or either cwd).
+  path.resolve(__dirname, "../../../world/Ostraka_full.map"),
+  path.resolve(process.cwd(), "world/Ostraka_full.map"),
+  path.resolve(process.cwd(), "../world/Ostraka_full.map"),
   path.resolve(__dirname, "../../data/Ostraka_full.map"),
   path.resolve(process.cwd(), "simulation-engine/data/Ostraka_full.map"),
 ].filter(Boolean);

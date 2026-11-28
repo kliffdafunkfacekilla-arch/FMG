@@ -2,7 +2,7 @@
  * NPC MIND PURE ENGINE (OSTRAKA NPC COGNITION)
  * ====================================================
  * A pure, deterministic evaluation function governing individual NPC cognition.
- * Adheres strictly to GEMINI.md rules:
+ * Adheres strictly to AGENT_RULES.md:
  * - Pure functions: Zero DOM, Zero direct DB calls, deterministic output.
  * - Structure of Arrays & typed records for CPU cache friendliness.
  * - Double quotes and semicolons throughout.

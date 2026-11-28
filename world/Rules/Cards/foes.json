@@ -1,0 +1,1047 @@
+[
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 3",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 3** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 4",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 4** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 5",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 5** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 6",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 6** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 7",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 7** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Might 8",
+  "type": "Body card · arms · Health",
+  "body": [
+   "**Might 8** for every roll that uses Might.",
+   "**Face-down (arms):** Might counts as 1 (or its best other face-up Might card). It can't wield a Heavy or two-handed weapon.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 3",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 3** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 4",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 4** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 5",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 5** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 6",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 6** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 7",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 7** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Endurance 8",
+  "type": "Body card · back · Health",
+  "body": [
+   "**Endurance 8** for every roll that uses Endurance.",
+   "**Face-down (back):** Endurance counts as 1 (or its best other face-up Endurance card). It can't charge, carry or grapple.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 3",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 3** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 4",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 4** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 5",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 5** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 6",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 6** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 7",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 7** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Finesse 8",
+  "type": "Body card · hands · Health",
+  "body": [
+   "**Finesse 8** for every roll that uses Finesse.",
+   "**Face-down (hands):** Finesse counts as 1 (or its best other face-up Finesse card). Fine work fails, and it can't Parry.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 3",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 3** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 4",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 4** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 5",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 5** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 6",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 6** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 7",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 7** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Reflex 8",
+  "type": "Body card · legs, wings or fins · Health",
+  "body": [
+   "**Reflex 8** for every roll that uses Reflex.",
+   "**Face-down (legs, wings or fins):** Reflex counts as 1 (or its best other face-up Reflex card). Half Move. A flier falls; a swimmer drifts.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 3",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 3** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 4",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 4** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 5",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 5** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 6",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 6** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 7",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 7** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Vitality 8",
+  "type": "Body card · blood · Health",
+  "body": [
+   "**Vitality 8** for every roll that uses Vitality.",
+   "**Face-down (blood):** Vitality counts as 1 (or its best other face-up Vitality card). It tires: no Flurry, and no doubled beats.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 3",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 3** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 4",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 4** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 5",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 5** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 6",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 6** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 7",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 7** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Body",
+  "name": "Fortitude 8",
+  "type": "Body card · hide · Health",
+  "body": [
+   "**Fortitude 8** for every roll that uses Fortitude.",
+   "**Face-down (hide):** Fortitude counts as 1 (or its best other face-up Fortitude card). Its natural armor (a hide or shell) loses its value.",
+   "*A body injury turns Body cards: Minor 1, Major 2, Critical 3.*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 3",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 3** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 4",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 4** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 5",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 5** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 6",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 6** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 7",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 7** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Willpower 8",
+  "type": "Nerve card · will · Composure",
+  "body": [
+   "**Willpower 8** for every roll that uses Willpower.",
+   "**Face-down (will):** Willpower counts as 1 (or its best other face-up Willpower card). It can't resist a command or a threat: Composure attacks on it have Advantage.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 3",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 3** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 4",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 4** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 5",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 5** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 6",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 6** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 7",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 7** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Charm 8",
+  "type": "Nerve card · voice · Composure",
+  "body": [
+   "**Charm 8** for every roll that uses Charm.",
+   "**Face-down (voice):** Charm counts as 1 (or its best other face-up Charm card). No orders, no parley, no calling for help.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 3",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 3** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 4",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 4** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 5",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 5** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 6",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 6** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 7",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 7** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Awareness 8",
+  "type": "Nerve card · eyes · Composure",
+  "body": [
+   "**Awareness 8** for every roll that uses Awareness.",
+   "**Face-down (eyes):** Awareness counts as 1 (or its best other face-up Awareness card). [BLINDED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 3",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 3** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 4",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 4** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 5",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 5** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 6",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 6** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 7",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 7** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Intuition 8",
+  "type": "Nerve card · gut · Composure",
+  "body": [
+   "**Intuition 8** for every roll that uses Intuition.",
+   "**Face-down (gut):** Intuition counts as 1 (or its best other face-up Intuition card). It can be surprised and flanked, and takes no Reactions.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 3",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 3** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 4",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 4** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 5",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 5** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 6",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 6** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 7",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 7** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Logic 8",
+  "type": "Nerve card · plan · Composure",
+  "body": [
+   "**Logic 8** for every roll that uses Logic.",
+   "**Face-down (plan):** Logic counts as 1 (or its best other face-up Logic card). [ENRAGED]: it goes for the nearest foe.",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 3",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 3** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "3"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 4",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 4** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "4"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 5",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 5** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "5"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 6",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 6** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "6"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 7",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 7** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "7"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Nerve",
+  "name": "Knowledge 8",
+  "type": "Nerve card · head · Composure",
+  "body": [
+   "**Knowledge 8** for every roll that uses Knowledge.",
+   "**Face-down (head):** Knowledge counts as 1 (or its best other face-up Knowledge card). [CONFUSED].",
+   "**Tucked here:** ____________ *(a Calling, Power or trait card; it goes when this card turns)*"
+  ],
+  "src": "§13.2",
+  "big": "8"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Mook",
+  "type": "Rank card",
+  "body": [
+   "**1 Body · 1 Nerve · values 3–4 · no Anchor**",
+   "Out on any Minor or worse.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Hireling",
+  "type": "Rank card",
+  "body": [
+   "**2 Body · 1 Nerve · values 3–5 · Light Anchor (+1)**",
+   "Its leader going down turns all its Nerve cards.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Rank-and-file",
+  "type": "Rank card",
+  "body": [
+   "**4 Body · 2 Nerve · values 4–6 · Light Anchor (+1)**",
+   "The party's equal, one for one. Its leader going down turns all its Nerve cards.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Veteran",
+  "type": "Rank card",
+  "body": [
+   "**5 Body · 3 Nerve · values 5–7 · Medium Anchor (+2)**",
+   "Keeps its nerve when its leader falls.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Leader",
+  "type": "Rank card",
+  "body": [
+   "**5 Body · 3 Nerve · values 5–7 · Medium Anchor (+2)**",
+   "One Nerve card is a **Command** (always visible). When it goes down, its Hirelings and Rank-and-file lose all their Nerve.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Rank",
+  "name": "Monster",
+  "type": "Rank card",
+  "body": [
+   "**6–10 Body · 2 Nerve · values 6–8 · Heavy Anchor (+3)**",
+   "One Body card per size step past a person. Uses the Gear deck for jaws and hide.",
+   "**Wounds:** body injuries turn Body cards, Composure injuries turn Nerve cards (Minor 1, Major 2, Critical 3). **Fear** turns 1 Nerve: a Major on it, a friend beside it drops, fire, magic or a monster.",
+   "**No Body cards:** down. **No Nerve cards:** it breaks and runs or yields.",
+   "**Aim:** at Disadvantage, a named card turns first."
+  ],
+  "src": "§13.2, §5.10"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Sworn",
+  "name": "Sworn",
+  "type": "Nerve card · fanatic",
+  "body": [
+   "Fear never turns this foe's Nerve cards, and it **never breaks**: it fights until it's down.",
+   "Composure injuries still turn its other Nerve cards and take their tucked tricks. This card is turned last.",
+   "*The zealous, the oath-bound, a cornered beast.*"
+  ],
+  "src": "§13.2"
+ },
+ {
+  "deck": "Foe",
+  "kind": "Command",
+  "name": "Command",
+  "type": "Nerve card · leader · always visible",
+  "body": [
+   "Once a round, as its Mind beat, one ally in earshot takes a free Move or a free strike.",
+   "While it's face-up, its side's Hirelings and Rank-and-file keep their nerve.",
+   "**When this foe goes down, breaks, flees or yields:** they lose all their Nerve cards.",
+   "*Needs a voice: face-down Charm (voice) silences it.*"
+  ],
+  "src": "§13.2, §5.10"
+ }
+]

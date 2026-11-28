@@ -1,0 +1,26 @@
+# Sim 32 rulings
+- **Persuasion on card foes (gap):** §6.3 uses the target's current Composure as the Difficulty, but card foes have no Composure. Ruling: work it out from its cards like a hero's (Willpower + Awareness + Endurance, uncarded stats from the lowest face-up card). Bridge-boy: 3 + 3 + 4 = 10. Moot here: asking them to quit is against their orders, which Persuasion can't win (§6.3).
+- **Harrow's threat:** roleplay (no Focus spent), no roll.
+- **Forager on Rusk:** revealed his hidden Nerve card: Logic 5 (plan), tucked *Riposte* (a miss on him in melee earns a free strike).
+- **Scent-Memory:** Harrow and Wick know the two cutthroats' scent from the Thornhollow barn.
+- **Body as cover:** Harrow (Massive) gives Kestrel and Wick half cover from the roof; Tesh (one size bigger than Wick, not than Kestrel) only Wick.
+- **Command's free strike** is extra (a Technique's free strike isn't your one attack, §5).
+- **Kestrel's Aim before the fight:** drawing a bead on a man counts as drawing; she may hold a Ready instead.
+- **Command timing (gap, my card):** Rusk held his Command like a React (his Mind beat, his one Reaction) and fired it after a cutthroat's attack. Ruled legal; the card should say so.
+- **Speed ties:** higher Reflex goes first (bridge-boy Reflex 4 by the uncarded rule, Kestrel 3).
+- **Wide Swing / Overwatch** are Offense Technique free strikes: not Reactions. Ready + Wide Swing in one round is fine; Ready + Brace isn't (both Reactions).
+- **Choosing which attack gets your active defense:** you choose as each attack comes ("any reactions?"); a declaration is a plan, not a lock.
+- **One own reduction a hit:** Kestrel's Oiled feathers *or* Roll With It on one hit, not both; Wick's Mend the Blow is the friend's.
+- **R1 card results:** Harrow's Ready maul on a bridge-boy: Critical (mook, dies). Its partner, beside it, lost its 1 Nerve card to fear and broke. Kestrel's Major on the aiming crossbow turned both its Body cards: down. Its partner lost its 1 Nerve card and broke. **Every Hireling and Mook was out of the fight in round 1.**
+- **Critical in sight:** a Shock only when a friend takes it, not your own blow.
+- **Aiming at gear:** Wick aimed at Cutthroat B's blade. Her Major turned the blade card first (disarmed) and one Body card. Ruled: the aimed card counts as one of the cards the injury turns.
+- **Bleeding on a card foe (gap):** Rend left Cutthroat B [BLEEDING], but a card foe has no tokens to lose. It died before it mattered; the rule needs an answer (e.g. a Bleed turns one Body card at the end of its next turn unless it spends a beat binding it).
+- **Shield-Kin after the Glare:** off from Tesh's attack until his next turn starts, so in round 3 the cutthroats (Speed 14) act before it's back.
+- **High ground:** a flier aloft has the high ground (§5.7): Kestrel's shot at Rusk had Advantage.
+- **Retarget when your target drops:** Harrow's maul went to Cutthroat A when B was already down.
+- **R2 card results:** Kestrel's Minor on Rusk turned his **Finesse 7** card at random: his blade now swings at d12 + 1 + 2. **One Minor took 6 points off the leader's attack.** Cutthroat B: Wick's aimed Major (blade + Reflex), Tesh's Glare Minor (Fortitude: its Guard fell from 6 to 3), then Wick's Pile On at Guard 3 was a Critical: dead.
+- **Kestrel's missed Disadvantage (my error, caught by the player):** her round-2 Minor put Disadvantage on her next roll, which cancelled the high ground. Her first die was 10 anyway, so the result stood.
+- **Second School T1 Strike cost:** Wick's Dissonance costs 1 F (§8.1), not 2.
+- **Field kit mid-fight:** stabilizes the down and stops a Bleed; it doesn't patch a Minor in the fight.
+- **A broken crew doesn't shake the leader (gap):** Rusk lost every follower and kept all three Nerve cards. Nothing in the fear list covers "your crew is gone".
+- **R3 card results:** Wick's Dissonance (Major Composure) turned Cutthroat A's last Nerve card: he broke and ran on Kestrel's word. Rusk: Kestrel's Minor (Endurance), Tesh's Glare Major (2 cards), Harrow's maul Critical: down, a mortal wound (leader: 1 round).

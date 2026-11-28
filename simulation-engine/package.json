@@ -26,6 +26,7 @@
   "dependencies": {
     "cors": "^2.8.6",
     "csv-parser": "^3.2.1",
+    "d3-delaunay": "^6.0.4",
     "dotenv": "^18.0.2",
     "express": "^5.2.1",
     "pg": "^8.23.0",

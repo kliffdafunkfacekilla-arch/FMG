@@ -3,7 +3,7 @@
 This document tracks ideas, feature requests, or candidate refactors that do **not** serve the current vertical slice loop:
 > **tick → trouble (a thread) → hook reaches the party → players act → B.R.U.T.A.L. resolves → consequences written back → tick**
 
-Per **Rule 1** of `GEMINI.md`:
+Per **Rule 1** of `AGENT_RULES.md`:
 *"If you can't say which step of the loop a change serves, don't build it. Add it to `PARKING_LOT.md` instead."*
 
 ---

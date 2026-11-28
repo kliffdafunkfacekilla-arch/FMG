@@ -1,0 +1,664 @@
+{
+ "Harrow": {
+  "people": "bear-kin (Mammal) · Null",
+  "stats": {
+   "Might": 6,
+   "Endurance": 2,
+   "Finesse": 4,
+   "Reflex": 3,
+   "Vitality": 4,
+   "Fortitude": 5,
+   "Knowledge": 6,
+   "Logic": 2,
+   "Awareness": 3,
+   "Intuition": 5,
+   "Charm": 4,
+   "Willpower": 4
+  },
+  "feature": [
+   "Hearth-Kin",
+   "Once per scene, Advantage on a check to help an ally in your Zone."
+  ],
+  "cards": [
+   {
+    "name": "Massive",
+    "kind": "Trait",
+    "pair": [
+     "Might"
+    ],
+    "cost": "1 Might",
+    "cd": "At will",
+    "text": "2×2 spaces. Advantage to shove, and to hold your ground against anything smaller."
+   },
+   {
+    "name": "Insulating (thick fur)",
+    "kind": "Trait",
+    "pair": [
+     "Fortitude"
+    ],
+    "cost": "1 Fortitude",
+    "cd": "Scene",
+    "text": "Once per scene, an injury on you drops one tier. Cold, wet and wind never harm you."
+   },
+   {
+    "name": "Claws",
+    "kind": "Trait",
+    "pair": [
+     "Finesse"
+    ],
+    "cost": "1 Finesse",
+    "cd": "At will",
+    "text": "A Light natural weapon you never drop (d12 + Finesse + 1)."
+   },
+   {
+    "name": "Nose and tongue",
+    "kind": "Trait",
+    "pair": [
+     "Intuition"
+    ],
+    "cost": "1 Intuition",
+    "cd": "At will",
+    "text": "Track by scent; know any creature you've smelled. Nothing that passed in the last hour surprises you."
+   },
+   {
+    "name": "Pack",
+    "kind": "Trait",
+    "pair": [
+     "Charm"
+    ],
+    "cost": "1 Charm",
+    "cd": "At will",
+    "text": "A foe an ally is engaging counts as flanked for you (Advantage). Advantage when you Help."
+   },
+   {
+    "name": "Curious",
+    "kind": "Trait",
+    "pair": [
+     "Knowledge"
+    ],
+    "cost": "1 Knowledge",
+    "cd": "Scene",
+    "text": "Once per scene, Advantage on a check to learn, recall or investigate."
+   },
+   {
+    "name": "Maul",
+    "kind": "Weapon (melee)",
+    "pair": [
+     "Might",
+     "Charm"
+    ],
+    "cost": "1 Might + 1 Charm + 6 general (half each side) = 8",
+    "cd": "At will",
+    "text": "Heavy +3. Attack d12 + Might **or** Charm + 3. **Weighty:** a hit knocks the target [OFF-BALANCE]. Can't Flurry or Parry."
+   },
+   {
+    "name": "The Breaker, Rank 1",
+    "kind": "Offense Calling",
+    "pair": [
+     "Might",
+     "Charm"
+    ],
+    "cost": "1 Might + 1 Charm + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Follow-Through** (at will): a maul hit also pushes the target 1 space. **Heave** (at will): Advantage to lift, shove, break. **Wide Swing** (Scene): after you hit, a free strike at a different foe in reach (not a Reaction)."
+   },
+   {
+    "name": "Chainmail",
+    "kind": "Armor",
+    "pair": [
+     "Fortitude",
+     "Logic"
+    ],
+    "cost": "1 Fortitude + 1 Logic + 4 general (half each side) = 6",
+    "cd": "At will",
+    "text": "Medium +2. Defense d12 + Fortitude **or** Logic + 2 (Guard 7 with Fortitude). **Medium armor:** when an attack misses you, your next attack on that foe has Advantage."
+   },
+   {
+    "name": "The Reckoner, Rank 1",
+    "kind": "Defense Calling",
+    "pair": [
+     "Fortitude",
+     "Logic"
+    ],
+    "cost": "1 Fortitude + 1 Logic + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Linked Rings** (at will): in chainmail, a blade that misses you is caught; the attacker drops it unless it wins a Might check. **Detached** (at will): Advantage to spot a lie or a trick. **Calculated Guard** (Scene, a Reaction): against a foe who attacked you last round, roll an active defense even if you've used yours."
+   },
+   {
+    "name": "Wrangler T1: Leverage",
+    "kind": "Power (Null Pillar of Mass)",
+    "pair": [
+     "Might",
+     "Knowledge"
+    ],
+    "cost": "1 Might + 1 Knowledge + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Touch. Cast d12 + Might **or** Knowledge. Grapple and throw, ignoring size: an injury, and a push of 1 space. *You're inert to Mass and Ordo (their grip rolls at your Advantage; shake off their statuses); weak to Anumis (+1 tier).*"
+   },
+   {
+    "name": "Wrangler T2: Slip the Weight",
+    "kind": "Power (Null Pillar of Mass)",
+    "pair": [
+     "Might",
+     "Knowledge"
+    ],
+    "cost": "1 Might + 1 Knowledge + 4 general (half each side) = 6",
+    "cd": "Round",
+    "text": "React (your Mind beat). Slip a Mass Effect aimed at you (opposed roll). Against any other attack on you, its injury is 1 tier lower."
+   },
+   {
+    "name": "Medic T1: Pressure Point",
+    "kind": "Power (second Pillar: Vita)",
+    "pair": [
+     "Vitality",
+     "Charm"
+    ],
+    "cost": "1 Vitality + 1 Charm + 3 general (half each side) = 5",
+    "cd": "At will",
+    "text": "Touch. Cast d12 + Vitality **or** Charm. Strike the nerve: an injury, and [WEAKENED]."
+   }
+  ]
+ },
+ "Kestrel": {
+  "people": "falcon-kin (Avian) · spark",
+  "stats": {
+   "Might": 4,
+   "Endurance": 3,
+   "Finesse": 6,
+   "Reflex": 4,
+   "Vitality": 4,
+   "Fortitude": 3,
+   "Knowledge": 3,
+   "Logic": 4,
+   "Awareness": 6,
+   "Intuition": 3,
+   "Charm": 4,
+   "Willpower": 4
+  },
+  "feature": [
+   "The Truth Geas",
+   "You cannot lie (technical truths allowed). Advantage on defense against the whispers."
+  ],
+  "cards": [
+   {
+    "name": "Broad",
+    "kind": "Trait",
+    "pair": [
+     "Might"
+    ],
+    "cost": "1 Might",
+    "cd": "At will",
+    "text": "Advantage on Balance and against shoves. Carry a downed ally at full Move."
+   },
+   {
+    "name": "Slick (oiled feathers)",
+    "kind": "Trait",
+    "pair": [
+     "Vitality"
+    ],
+    "cost": "1 Vitality",
+    "cd": "Scene",
+    "text": "Once per scene, an injury on you drops one tier. Advantage to escape any grapple."
+   },
+   {
+    "name": "Wings",
+    "kind": "Trait",
+    "pair": [
+     "Reflex"
+    ],
+    "cost": "1 Reflex",
+    "cd": "At will",
+    "text": "You fly at your Move. Aloft, you have the high ground (Advantage) on those below."
+   },
+   {
+    "name": "Keen eyes",
+    "kind": "Trait",
+    "pair": [
+     "Awareness"
+    ],
+    "cost": "1 Awareness",
+    "cd": "At will",
+    "text": "Read faces and detail at long range; see in dim light. Nothing in your line of sight surprises you."
+   },
+   {
+    "name": "Sentinel",
+    "kind": "Trait",
+    "pair": [
+     "Willpower"
+    ],
+    "cost": "1 Willpower",
+    "cd": "At will",
+    "text": "You're never surprised. Advantage on watches and lookouts."
+   },
+   {
+    "name": "Cunning",
+    "kind": "Trait",
+    "pair": [
+     "Logic"
+    ],
+    "cost": "1 Logic",
+    "cd": "Scene",
+    "text": "Once per scene, in a Clash, see your foe's stance before you pick yours."
+   },
+   {
+    "name": "Longbow",
+    "kind": "Weapon (ranged)",
+    "pair": [
+     "Might",
+     "Awareness"
+    ],
+    "cost": "1 Might + 1 Awareness + 4 general (half each side) = 6",
+    "cd": "At will",
+    "text": "Medium +2, two Zones. Attack d12 + Awareness **or** Might + 2. **Balanced:** after a miss or a Graze, Advantage on your next shot at that foe. **Keep Your Distance:** Push 1 to leave engagement with no parting strike."
+   },
+   {
+    "name": "The Hunter, Rank 1",
+    "kind": "Offense Calling",
+    "pair": [
+     "Might",
+     "Awareness"
+    ],
+    "cost": "1 Might + 1 Awareness + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Hook** (at will): a hook hit pulls 1 space. **Tracker** (at will): Advantage to track and find the [HIDDEN]. **Overwatch** (Scene): when a foe in your sight leaves cover or charges, shoot it (not a Reaction)."
+   },
+   {
+    "name": "Camouflage",
+    "kind": "Armor",
+    "pair": [
+     "Finesse",
+     "Willpower"
+    ],
+    "cost": "1 Finesse + 1 Willpower + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Light +1. Defense d12 + Finesse **or** Willpower + 1 (Guard 7 with Finesse). **Light armor:** the first attack on you each round is at Disadvantage. **Roll With It:** once a round, Push 1 to make a Minor on you a Graze."
+   },
+   {
+    "name": "The Shade, Rank 1",
+    "kind": "Defense Calling",
+    "pair": [
+     "Finesse",
+     "Willpower"
+    ],
+    "cost": "1 Finesse + 1 Willpower + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Blend** (at will): while [HIDDEN] in camouflage, a miss doesn't reveal you. **Blend In** (at will): Advantage to hide in natural cover. **Sidestep** (Scene, a Reaction): after an attack on you, take a free Move."
+   },
+   {
+    "name": "Lux Bolt",
+    "kind": "Power (School of Lux)",
+    "pair": [
+     "Reflex",
+     "Awareness"
+    ],
+    "cost": "1 Reflex + 1 Awareness + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Ranged (two Zones). Cast d12 + Awareness **or** Reflex. Radiant injury; on a hit **Dazzled** (its next attack at Disadvantage). Silent: if hidden, you stay hidden."
+   },
+   {
+    "name": "Lux T1: Light-Lance",
+    "kind": "Power (School of Lux)",
+    "pair": [
+     "Reflex",
+     "Awareness"
+    ],
+    "cost": "1 Reflex + 1 Awareness + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Ranged. Radiant injury, and the target can't hide or take cover until its next turn."
+   },
+   {
+    "name": "Lux T2: Mirror-Flash",
+    "kind": "Power (School of Lux)",
+    "pair": [
+     "Reflex",
+     "Awareness"
+    ],
+    "cost": "1 Reflex + 1 Awareness + 4 general (half each side) = 6",
+    "cd": "Round",
+    "text": "React (your Mind beat; uses your Reaction). When an attack or Effect hits you or an adjacent ally, its injury is 1 tier lower."
+   },
+   {
+    "name": "Omen T1: Decay",
+    "kind": "Power (second School: Omen)",
+    "pair": [
+     "Finesse",
+     "Intuition"
+    ],
+    "cost": "1 Finesse + 1 Intuition + 3 general (half each side) = 5",
+    "cd": "At will",
+    "text": "Touch. Cast d12 + Finesse **or** Intuition. Necrotic injury, and [WEAKENED] on a Minor or worse."
+   }
+  ]
+ },
+ "Tesh": {
+  "people": "monitor-kin (Reptile) · Null",
+  "stats": {
+   "Might": 4,
+   "Endurance": 4,
+   "Finesse": 4,
+   "Reflex": 3,
+   "Vitality": 3,
+   "Fortitude": 6,
+   "Knowledge": 3,
+   "Logic": 4,
+   "Awareness": 4,
+   "Intuition": 5,
+   "Charm": 2,
+   "Willpower": 6
+  },
+  "feature": [
+   "Cold Blood",
+   "Ignore one [FATIGUED] or [STIFF] each scene."
+  ],
+  "cards": [
+   {
+    "name": "Powerful",
+    "kind": "Trait",
+    "pair": [
+     "Might"
+    ],
+    "cost": "1 Might",
+    "cd": "At will",
+    "text": "Advantage to lift, break and force. Your shoves push 2 spaces."
+   },
+   {
+    "name": "Armored (shell and scutes)",
+    "kind": "Trait",
+    "pair": [
+     "Fortitude"
+    ],
+    "cost": "1 Fortitude",
+    "cd": "Scene",
+    "text": "Once per scene, an injury on you drops one tier. Falling debris and blasts are only a Graze."
+   },
+   {
+    "name": "Climber's claws",
+    "kind": "Trait",
+    "pair": [
+     "Finesse"
+    ],
+    "cost": "1 Finesse",
+    "cd": "At will",
+    "text": "Climb at full Move; you can't fall from anything you could climb."
+   },
+   {
+    "name": "Nose and tongue",
+    "kind": "Trait",
+    "pair": [
+     "Intuition"
+    ],
+    "cost": "1 Intuition",
+    "cd": "At will",
+    "text": "Track by scent; know any creature you've tasted on the air. Nothing that passed in the last hour surprises you."
+   },
+   {
+    "name": "Guardian (Shield-Kin)",
+    "kind": "Trait",
+    "pair": [
+     "Willpower"
+    ],
+    "cost": "1 Willpower",
+    "cd": "At will",
+    "text": "Attacks on an ally next to you roll with Disadvantage while you haven't attacked on your own turn (a counter-strike, a Ready or an intercept doesn't break it)."
+   },
+   {
+    "name": "Wary",
+    "kind": "Trait",
+    "pair": [
+     "Logic"
+    ],
+    "cost": "1 Logic",
+    "cd": "Scene",
+    "text": "When surprised, act as normal. Once per scene, ignore one Composure injury."
+   },
+   {
+    "name": "Weighted chain",
+    "kind": "Weapon (melee)",
+    "pair": [
+     "Fortitude",
+     "Knowledge"
+    ],
+    "cost": "1 Fortitude + 1 Knowledge + 4 general (half each side) = 6",
+    "cd": "At will",
+    "text": "Medium +2. Attack d12 + Fortitude **or** Knowledge + 2. **Balanced; Parry:** the first melee attack on you each round is at Disadvantage."
+   },
+   {
+    "name": "The Chain-Fist, Rank 1",
+    "kind": "Offense Calling",
+    "pair": [
+     "Fortitude",
+     "Knowledge"
+    ],
+    "cost": "1 Fortitude + 1 Knowledge + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Wrap** (at will): a chain hit can also grapple. **Iron Knuckles** (at will): Advantage to break or hold bare-handed. **Take One, Give One** (Scene): when you're hit in melee, a free strike at the attacker (not a Reaction)."
+   },
+   {
+    "name": "Reinforced plate & chains",
+    "kind": "Armor",
+    "pair": [
+     "Might",
+     "Willpower"
+    ],
+    "cost": "1 Might + 1 Willpower + 6 general (half each side) = 8",
+    "cd": "At will",
+    "text": "Heavy +3. Defense d12 + Willpower **or** Might + 3 (Guard 9 with Willpower). **Heavy armor:** the first attack on you each round has Advantage, unless you didn't Move this turn."
+   },
+   {
+    "name": "The Penitent, Rank 1",
+    "kind": "Defense Calling",
+    "pair": [
+     "Might",
+     "Willpower"
+    ],
+    "cost": "1 Might + 1 Willpower + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Chains of Faith** (at will): a foe who grapples you is [SHAKEN]. **Steel Nerve** (at will): Advantage to resist pain and temptation. **Endure the Lash** (Scene, a Reaction): against a Composure attack, roll an active defense even if you've used yours."
+   },
+   {
+    "name": "Vanguard T1: The Glare",
+    "kind": "Power (Null Pillar of Lex)",
+    "pair": [
+     "Vitality",
+     "Willpower"
+    ],
+    "cost": "1 Vitality + 1 Willpower + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Touch. Cast d12 + Willpower **or** Vitality. An injury, and the target must attack you on its next turn. *Inert to Lex and Aura; weak to Nexus.*"
+   },
+   {
+    "name": "Vanguard T2: Slip the Word",
+    "kind": "Power (Null Pillar of Lex)",
+    "pair": [
+     "Vitality",
+     "Willpower"
+    ],
+    "cost": "1 Vitality + 1 Willpower + 4 general (half each side) = 6",
+    "cd": "Round",
+    "text": "React (your Mind beat). Slip a Lex Effect aimed at you. Against any other attack on you, its injury is 1 tier lower."
+   },
+   {
+    "name": "Sponge T1: Shoulder",
+    "kind": "Power (second Pillar: Ordo)",
+    "pair": [
+     "Endurance",
+     "Logic"
+    ],
+    "cost": "1 Endurance + 1 Logic + 3 general (half each side) = 5",
+    "cd": "At will",
+    "text": "Touch. Cast d12 + Endurance **or** Logic. Take the blow and give it back: an injury, and the target is pushed 1 space."
+   }
+  ]
+ },
+ "Wick": {
+  "people": "bramble-folk (Plant) · spark",
+  "stats": {
+   "Might": 3,
+   "Endurance": 4,
+   "Finesse": 4,
+   "Reflex": 4,
+   "Vitality": 6,
+   "Fortitude": 3,
+   "Knowledge": 4,
+   "Logic": 3,
+   "Awareness": 3,
+   "Intuition": 5,
+   "Charm": 6,
+   "Willpower": 3
+  },
+  "feature": [
+   "Rooted",
+   "Once per scene, you can't be moved against your will for a round."
+  ],
+  "cards": [
+   {
+    "name": "Small (underfoot)",
+    "kind": "Trait",
+    "pair": [
+     "Endurance"
+    ],
+    "cost": "1 Endurance",
+    "cd": "At will",
+    "text": "Advantage to hide and to slip past a foe. No Heavy weapons."
+   },
+   {
+    "name": "Living (rising sap)",
+    "kind": "Trait",
+    "pair": [
+     "Vitality"
+    ],
+    "cost": "1 Vitality",
+    "cd": "Scene",
+    "text": "Once per scene, an injury on you drops one tier. Advantage against poison and disease."
+   },
+   {
+    "name": "Runner (wind-borne seeds)",
+    "kind": "Trait",
+    "pair": [
+     "Reflex"
+    ],
+    "cost": "1 Reflex",
+    "cd": "Round",
+    "text": "Once a round, a Move covers two Zones of open ground."
+   },
+   {
+    "name": "Nose and tongue",
+    "kind": "Trait",
+    "pair": [
+     "Intuition"
+    ],
+    "cost": "1 Intuition",
+    "cd": "At will",
+    "text": "Track by scent; know any creature you've smelled. Nothing that passed in the last hour surprises you."
+   },
+   {
+    "name": "Grove (Pack)",
+    "kind": "Trait",
+    "pair": [
+     "Charm"
+    ],
+    "cost": "1 Charm",
+    "cd": "At will",
+    "text": "A foe an ally is engaging counts as flanked for you (Advantage). Advantage when you Help."
+   },
+   {
+    "name": "Forager",
+    "kind": "Trait",
+    "pair": [
+     "Knowledge"
+    ],
+    "cost": "1 Knowledge",
+    "cd": "Scene",
+    "text": "Once per scene, ask the GM one card or weakness of a foe you can see."
+   },
+   {
+    "name": "Thorn-knuckles",
+    "kind": "Weapon (melee)",
+    "pair": [
+     "Vitality",
+     "Intuition"
+    ],
+    "cost": "1 Vitality + 1 Intuition + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Light +1. Attack d12 + Vitality **or** Intuition + 1. **Flurry:** a second strike if the first hits, for Push 1."
+   },
+   {
+    "name": "The Ravager, Rank 1",
+    "kind": "Offense Calling",
+    "pair": [
+     "Vitality",
+     "Intuition"
+    ],
+    "cost": "1 Vitality + 1 Intuition + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Rend** (at will): a knuckle hit of Minor or worse leaves the target [BLEEDING]. **Blood Scent** (at will): Advantage to track by blood. **Pile On** (Scene): when an ally hits a foe next to you, a free strike at it (not a Reaction)."
+   },
+   {
+    "name": "Spirit wards & charms",
+    "kind": "Armor",
+    "pair": [
+     "Endurance",
+     "Intuition"
+    ],
+    "cost": "1 Endurance + 1 Intuition + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Light +1. Defense d12 + Intuition **or** Endurance + 1 (Guard 6 with Intuition). **Light armor:** the first attack on you each round is at Disadvantage. **Roll With It:** once a round, Push 1 to make a Minor on you a Graze."
+   },
+   {
+    "name": "The Hunch, Rank 1",
+    "kind": "Defense Calling",
+    "pair": [
+     "Endurance",
+     "Intuition"
+    ],
+    "cost": "1 Endurance + 1 Intuition + 4 general (half each side) = 6",
+    "cd": "Scene",
+    "text": "**Charm-Bag** (at will): attacks you didn't see coming never gain Advantage on you. **Gut Feel** (at will): Advantage to sense a lie or an ambush. **Flinch** (Scene, a Reaction): against an attack you didn't see coming, roll an active defense even if you've used yours."
+   },
+   {
+    "name": "Vita Bolt",
+    "kind": "Power (School of Vita)",
+    "pair": [
+     "Vitality",
+     "Charm"
+    ],
+    "cost": "1 Vitality + 1 Charm + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Ranged (two Zones). Cast d12 + Vitality **or** Charm. Poison injury; on a hit [WEAKENED]. Silent."
+   },
+   {
+    "name": "Vita T1: Bio-Shock",
+    "kind": "Power (School of Vita)",
+    "pair": [
+     "Vitality",
+     "Charm"
+    ],
+    "cost": "1 Vitality + 1 Charm + 2 general (half each side) = 4",
+    "cd": "At will",
+    "text": "Touch. Poison injury, and [WEAKENED] on a Minor or worse."
+   },
+   {
+    "name": "Vita T2: Mend the Blow",
+    "kind": "Power (School of Vita)",
+    "pair": [
+     "Vitality",
+     "Charm"
+    ],
+    "cost": "1 Vitality + 1 Charm + 4 general (half each side) = 6",
+    "cd": "Round",
+    "text": "React (your Mind beat). When an attack or Effect hits you or an adjacent ally, its injury is 1 tier lower. On an ally it doesn't use your Reaction."
+   },
+   {
+    "name": "Aura T1: Dissonance",
+    "kind": "Power (second School: Aura)",
+    "pair": [
+     "Fortitude",
+     "Charm"
+    ],
+    "cost": "1 Fortitude + 1 Charm + 3 general (half each side) = 5",
+    "cd": "At will",
+    "text": "Ranged. Cast d12 + Charm **or** Fortitude against Mind defense. Spirit injury to Composure, and [SHAKEN] on a Minor or worse."
+   }
+  ]
+ }
+}

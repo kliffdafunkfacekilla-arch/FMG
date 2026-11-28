@@ -2,10 +2,10 @@
  * CANONICAL ITEM & COMMODITY SYSTEMIC MATRIX
  * 
  * Source of Truth:
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\10_Dragonstone_Aether-tech_and_Economy.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\11_Airships_Sky_Travel_and_Aerotime.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\12_Factions_and_Organisations.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\14_Bestiary_and_Flora.md
+ *  - world\Canon\10_Dragonstone_Aether-tech_and_Economy.md
+ *  - world\Canon\11_Airships_Sky_Travel_and_Aerotime.md
+ *  - world\Canon\12_Factions_and_Organisations.md
+ *  - world\Canon\14_Bestiary_and_Flora.md
  *  - simulation-engine\data\Holgaland.json
  * 
  * Governs the unscripted, deterministic systemic effects and trade-offs of authentic

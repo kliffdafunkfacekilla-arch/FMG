@@ -2,12 +2,12 @@
  * FACTION ECONOMIC SPECIALTIES & CANONICAL SIGNATURE COMMODITIES
  *
  * Source of Truth:
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\08_Peoples_and_Kingdoms.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\10_Dragonstone_Aether-tech_and_Economy.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\12_Factions_and_Organisations.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\14_Bestiary_and_Flora.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Canon\World_Overview.md
- *  - C:\Users\krazy\Desktop\Shatterlands\Ostraka_full.map (states 29..54 & goods 1..71)
+ *  - world\Canon\08_Peoples_and_Kingdoms.md
+ *  - world\Canon\10_Dragonstone_Aether-tech_and_Economy.md
+ *  - world\Canon\12_Factions_and_Organisations.md
+ *  - world\Canon\14_Bestiary_and_Flora.md
+ *  - world\Canon\World_Overview.md
+ *  - world\Ostraka_full.map (states 29..54 & goods 1..71)
  */
 
 import { goodKeyFromName } from "./goodCatalog.js";

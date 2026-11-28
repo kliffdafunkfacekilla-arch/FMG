@@ -7,7 +7,7 @@ description: Master architectural roadmap, file-by-file dependency graph, databa
 
 This skill serves as the permanent architectural roadmap and file-by-file connection map across all subsystems of the Ostraka Simulation Engine, B.R.U.T.A.L. GM Rules Engine, and AI Story Generator.
 
-Refer to the master document: [OSTRAKA_SYSTEM_ROADMAP.md](file:///c:/Users/krazy/Desktop/FMG/OSTRAKA_SYSTEM_ROADMAP.md)
+Refer to the master documents: [AGENT_RULES.md](../../../AGENT_RULES.md), [SYSTEM_OVERVIEW.md](../../../SYSTEM_OVERVIEW.md) and [LIVING_WORLD_ROADMAP.md](../../../LIVING_WORLD_ROADMAP.md)
 
 ---
 
