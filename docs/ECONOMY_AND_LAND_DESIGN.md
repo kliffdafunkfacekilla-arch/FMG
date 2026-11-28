@@ -1,6 +1,6 @@
 # Economy and Land Design (draft for review)
 
-**Status:** a draft. Step 1 (workers, homes, beggars) is built; §9 says what else exists.
+**Status:** a draft. Steps 1 (workers, homes, beggars) and 2 (buildings placed in rings on the regional map) are built; §9 says what else exists.
 **Source:** the author's own description, given in conversation on 2026-11-28.
 **How to read it:** anything marked *(proposed)* is a filler number or rule from the engine side, to be confirmed or replaced. Everything else is the author's design restated.
 
@@ -250,8 +250,8 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
 | Homes, beggars | **Built (step 1),** in `burgOperations/housing.ts`. Huts (1 worker), houses (2), tenements (4) are `sim_infrastructure` rows; a farm level houses up to 10 farm workers. Towns start housed, build from A/B/C stores (1 a day + 1 per 5 builders), and rough out 1 hut a day from the land when they have beggars and no materials (2 eco damage). Beggars do no job and add crime/unrest | Church/granary feeding beggars (step 4); home sizes tuned |
 | Gathering, ecology | Each global cell has plants, prey, predators and resources (`eco_*`). Production strains them, and FARM/CAMP/MINE/QUARRY reduce the strain | Hunter vs harvester; per-biome species and resources; ecology per regional cell; the extra farm products |
 | Buildings | `sim_infrastructure`: town, global cell, type (FARM/CAMP/MINE/QUARRY), level. Built automatically from wood and wealth | Civic, production, military and trade buildings; A/B/C recipes; build time in worker-days |
-| Placement | none. A building has no position inside the region | Regional-cell positions; the ring growth |
-| Regional map | `RegionalInstance` draws a 100 × 100 view procedurally when you look at it. Nothing is saved | Saved developed cells, drawn from the sim's buildings |
+| Placement | **Built (step 2),** in `macro/regionalPlots/`. Every FARM/CAMP/QUARRY/MINE level and every 100 housed workers (a district) gets a stored plot (`sim_regional_plots`). Districts grow touching outward from the centre; work plots take the closest suitable ground (mines in the hills, quarries off the flats, camps in forest, farms near rivers); an outpost is founded 8 cells out when the nearest good ground is over 10 cells from every hub. Up to 300 new plots a day | Plots when a building is lost; outposts that become villages; regions shared with satellite towns |
+| Regional map | **Built (step 2).** The land comes from one shared generator (`maps/regionTerrain.ts`); the map view draws a town's stored plots instead of an invented layout once it has them. Rivers now come from `sim_cells.river_id` | Drawing farms, camps and mines with their own art |
 | Town tiers | Tiers 1–4, reached by 20-day material projects. A higher tier raises output and upkeep | Tiers will come from buildings (§11.3); the tier projects go |
 | Oceans | One water biome. Water cells are treated exactly like land | Depth biomes, currents, nutrients, upwelling and marine life (§7); recover the old code from git |
 | Soldiers | Five fixed unit types counted by headcount. The daily tick never raises new troops | Training from workers, and barracks |

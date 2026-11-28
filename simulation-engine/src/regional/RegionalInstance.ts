@@ -1,4 +1,5 @@
 import { SimplexNoise } from "./SimplexNoise";
+import { cellHasRiver, generateRegionTerrain, isWaterBiome } from "../engine/maps/regionTerrain.js";
 import { hashSeed, mulberry32 } from "../engine/rng.js";
 
 export interface CellNeighbor {
@@ -44,43 +45,39 @@ export interface RegionalFacility {
 export class RegionalInstance {
   public cellId: number;
   public globalData: any;
-  
+
   public mapData: Uint8Array;
   public biomeMap: Uint8Array;
   public elevationMap: Float32Array;
   public vegetationMap: Float32Array;
   public chaosMap: Float32Array;
   public infraMap: Uint8Array;
-  
+
   public wardMap: Record<number, string> = {};
   public facilities: RegionalFacility[] = [];
   public agents: Array<RegionAgent> = [];
   public w = 100;
   public h = 100;
-  
+
   private agentIdCounter = 0;
 
   constructor(cellId: number, globalData: any) {
     this.cellId = cellId;
     this.globalData = globalData;
     const numCells = this.w * this.h;
-    
+
     this.mapData = new Uint8Array(numCells);
     this.biomeMap = new Uint8Array(numCells);
     this.elevationMap = new Float32Array(numCells);
     this.vegetationMap = new Float32Array(numCells);
     this.chaosMap = new Float32Array(numCells);
     this.infraMap = new Uint8Array(numCells);
-    
+
     this.generate();
     this.spawnAgents();
   }
 
   private generate() {
-    const eleNoise = new SimplexNoise(this.cellId);
-    const vegNoise = new SimplexNoise(this.cellId + 100);
-    const chaosNoise = new SimplexNoise(this.cellId + 200);
-    const blendNoise = new SimplexNoise(this.cellId + 300);
     const roadNoise = new SimplexNoise(this.cellId + 400);
     const burgNoise = new SimplexNoise(this.cellId + 500);
 
@@ -88,122 +85,28 @@ export class RegionalInstance {
     const centerEle = Number(terrain.elevation) || 50;
     const centerBiome = Number(terrain.biome) || 4;
     const neighbors: CellNeighbor[] = this.globalData.neighbors || [];
-
-    // Precalculate virtual neighbor positions on the overland grid periphery
-    // (50, 50) is the center of the 100x100 mesh.
-    // Neighbors are projected at radius 65 (just beyond the 50x50 perimeter)
-    const neighborProjections = neighbors.map((n, idx) => ({
-      ...n,
-      vx: 50 + Math.cos(n.angle) * 65,
-      vy: 50 + Math.sin(n.angle) * 65,
-      noiseOffset: (idx + 1) * 37
-    }));
-
-    const isWaterBiome = (b: number) => [0, 13, 14, 15, 16, 17, 19].includes(b);
-    const isGlobalWater = centerEle < 20 || isWaterBiome(centerBiome);
-
     const features = this.globalData.features || {};
     const routes: string[] = features.routes || [];
-    const hasRiver = routes.some((r: string) => 
-      r.toLowerCase().includes("river") || r.toLowerCase().includes("waterway")
-    );
 
-    // River channel coordinates across Y = 0..99 (ONLY when the global cell actually has an authentic river route)
-    const riverCoords: Set<number> = new Set();
-    if (hasRiver && !isWaterBiome(centerBiome) && centerEle >= 20) {
-      for (let y = 0; y < this.h; y++) {
-        const rX = Math.floor(50 + Math.sin(y * 0.08) * 14 + Math.cos(y * 0.03) * 6);
-        for (let w = -1; w <= 1; w++) {
-          const cx = rX + w;
-          if (cx >= 0 && cx < this.w) {
-            riverCoords.add(y * this.w + cx);
-          }
-        }
-      }
+    // 1. The region's land: shared with the sim's building placement (engine/maps/regionTerrain.ts).
+    const land = generateRegionTerrain({
+      cellId: this.cellId,
+      elevation: centerEle,
+      biome: centerBiome,
+      neighbors,
+      // sim_cells has no cell_features column; river_id is where the map's rivers are stored.
+      hasRiver: cellHasRiver(features) || Number(terrain.river_id) > 0,
+    });
+    this.elevationMap = land.elevation;
+    this.vegetationMap = land.vegetation;
+    this.chaosMap = land.chaos;
+    this.biomeMap = land.biome;
+    this.mapData = land.ground;
+    const riverCoords = land.river;
+    for (const idx of riverCoords) {
+      if (this.mapData[idx] === 3 && !(this.elevationMap[idx]! < 20 || isWaterBiome(this.biomeMap[idx]!))) this.infraMap[idx] = 32;
     }
-
-    // 1. Generate base overland terrain with organic edge biome & elevation blending
-    for (let y = 0; y < this.h; y++) {
-      for (let x = 0; x < this.w; x++) {
-        const idx = y * this.w + x;
-        const nx = x / 50; 
-        const ny = y / 50;
-        
-        const ele = eleNoise.noise2D(nx, ny);
-        const veg = vegNoise.noise2D(nx * 2, ny * 2);
-        const cha = chaosNoise.noise2D(nx * 0.5, ny * 0.5);
-
-        const distCenter = Math.hypot(x - 50, y - 50);
-
-        // Biome competition: center weight dominates interior (distCenter < 25)
-        // blendNoise adds organic, interlocking peninsulas along boundaries
-        const centerNoiseVal = blendNoise.noise2D(x / 16, y / 16) * 14;
-        let maxBiomeWeight = Math.max(0, 50 - distCenter + centerNoiseVal);
-        let winningBiome = centerBiome;
-
-        // Elevation weighted average
-        let totalEleWeight = Math.max(0.1, 55 - distCenter);
-        let sumEle = centerEle * totalEleWeight;
-
-        for (const np of neighborProjections) {
-          const distN = Math.hypot(x - np.vx, y - np.vy);
-
-          // Neighbor biome weight
-          const nNoiseVal = blendNoise.noise2D((x + np.noiseOffset) / 16, (y + np.noiseOffset) / 16) * 14;
-          const nBiomeWeight = Math.max(0, 50 - distN + nNoiseVal);
-          if (nBiomeWeight > maxBiomeWeight) {
-            maxBiomeWeight = nBiomeWeight;
-            winningBiome = np.biome;
-          }
-
-          // Neighbor elevation weight
-          const nEleWeight = Math.max(0, 55 - distN);
-          if (nEleWeight > 0) {
-            sumEle += np.elevation * nEleWeight;
-            totalEleWeight += nEleWeight;
-          }
-        }
-
-        const baseEle = sumEle / totalEleWeight;
-        this.biomeMap[idx] = winningBiome;
-
-        // NO PHANTOM WATER RULE:
-        // Land cells never spawn random water blotches from noise dips.
-        // Water ONLY appears if winning biome is ocean/water, or macro base elevation slopes below 20 into ocean.
-        const hasWaterInfluence = isWaterBiome(centerBiome) || isWaterBiome(winningBiome) || centerEle < 20;
-        if (!hasWaterInfluence && baseEle >= 20) {
-          this.elevationMap[idx] = Math.max(20.5, Math.min(100, baseEle + ele * 10));
-        } else {
-          this.elevationMap[idx] = Math.max(0, Math.min(100, baseEle + ele * 10));
-        }
-
-        this.vegetationMap[idx] = (veg + 1) / 2;
-        this.chaosMap[idx] = (cha + 1) / 2;
-
-        const cellIsOcean = this.elevationMap[idx] < 20 || isWaterBiome(winningBiome);
-
-        if (cellIsOcean) {
-          // Authentic ocean water cell
-          this.mapData[idx] = 3; 
-        } else if (riverCoords.has(idx)) {
-          // Authentic river channel traversing the cell
-          this.mapData[idx] = 3;
-          this.infraMap[idx] = 32;
-        } else {
-          // Authentic land cell matching the blended local biome
-          const localEle = this.elevationMap[idx];
-          if (localEle > 78) {
-            this.mapData[idx] = 8; // High mountain rocky crags
-          } else if (veg > 0.60) {
-            this.mapData[idx] = 2; // Dense forest canopy / thickets
-          } else if (veg > 0.30) {
-            this.mapData[idx] = 1; // Light vegetation / copses
-          } else {
-            this.mapData[idx] = 0; // Open ground of this biome
-          }
-        }
-      }
-    }
+    const isGlobalWater = land.isWaterRegion;
 
     // Organic road tracer helper: paths naturally towards target coordinates following contours and avoiding cliffs/water
     const roadCoords: Set<number> = new Set();
@@ -280,7 +183,7 @@ export class RegionalInstance {
 
       if (landNeighbors.length > 0) {
         // Sort land neighbors by least elevation difference from center
-        const sortedNeighbors = [...landNeighbors].sort((a, b) => 
+        const sortedNeighbors = [...landNeighbors].sort((a, b) =>
           Math.abs(a.elevation - centerEle) - Math.abs(b.elevation - centerEle)
         );
         // Select 2 (or 3 for tier 3) distinct egress passes with angle separation >= 1.0 rad
@@ -311,6 +214,45 @@ export class RegionalInstance {
       for (const rt of roadTargets) {
         drawOrganicRoad(cx, cy, rt.targetX, rt.targetY, tier >= 3 ? 2 : 1, false);
       }
+
+      // The sim's own buildings, placed in rings by regionalPlots, replace the made-up layout below.
+      const storedPlots: Array<{ rx: number; ry: number; kind: string }> = Array.isArray(this.globalData.plots) ? this.globalData.plots : [];
+      if (storedPlots.length > 0) {
+        const label: Record<string, string> = { FARM: "Farmstead", CAMP: "Timber & Hunting Camp", QUARRY: "Stone Quarry", MINE: "Mine", OUTPOST: "Outpost" };
+        for (const p of storedPlots) {
+          if (p.rx < 0 || p.rx >= this.w || p.ry < 0 || p.ry >= this.h) continue;
+          const idx = p.ry * this.w + p.rx;
+          if (p.kind === "DISTRICT") {
+            this.mapData[idx] = 4;
+            this.infraMap[idx] = 1;
+            const d = Math.hypot(p.rx - cx, p.ry - cy);
+            this.wardMap[idx] = d <= 1.5 ? "CITADEL" : roadCoords.has(idx) ? "MARKET" : riverCoords.size > 0 && d <= 4 ? "WATERFRONT" : "RESIDENTIAL";
+            continue;
+          }
+          const code = p.kind === "FARM" ? [9, 48] : p.kind === "CAMP" ? [10, 24] : p.kind === "OUTPOST" ? [12, 6] : [11, 12];
+          this.mapData[idx] = code[0]!;
+          this.infraMap[idx] = code[1]!;
+          this.facilities.push({
+            type: p.kind === "FARM" ? "FARM" : p.kind === "CAMP" ? "LOGGING_CAMP" : p.kind === "OUTPOST" ? "WATCHTOWER" : "MINE",
+            typology: p.kind,
+            name: `${burg.name || "Burg"} ${label[p.kind] || p.kind}`,
+            rx: p.rx,
+            ry: p.ry,
+            workerCount: 12,
+          });
+        }
+        // Outposts are joined to the road network by trails.
+        for (const p of storedPlots) {
+          if (p.kind !== "OUTPOST") continue;
+          let bestRoadIdx = -1;
+          let minRoadDist = Infinity;
+          roadCoords.forEach(rIdx => {
+            const d = Math.hypot((rIdx % this.w) - p.rx, Math.floor(rIdx / this.w) - p.ry);
+            if (d < minRoadDist) { minRoadDist = d; bestRoadIdx = rIdx; }
+          });
+          if (bestRoadIdx !== -1) drawOrganicRoad(p.rx, p.ry, bestRoadIdx % this.w, Math.floor(bestRoadIdx / this.w), 1, true);
+        }
+      } else {
 
       // B. Organic Burg Settlement Footprint (Riverine ribbon, Road ribbon, and contoured sprawl)
       const isPort = Boolean(burg.port);
@@ -354,7 +296,7 @@ export class RegionalInstance {
           // Affinity boosts: strong along roads, strong along water if river/port
           const roadAffinity = minDistToRoad <= 1 ? 2.5 : minDistToRoad <= 2 ? 1.5 : minDistToRoad <= 3 ? 0.8 : 0;
           const waterAffinity = (isRiverine && minDistToWater <= 2) ? 2.2 : (minDistToWater <= 1 ? 1.0 : 0);
-          
+
           // Noise perturbation for organic perimeter
           const noise = burgNoise.noise2D(x * 0.14, y * 0.14) * 1.5 + burgNoise.noise2D(x * 0.28, y * 0.28) * 0.8;
 
@@ -567,7 +509,7 @@ export class RegionalInstance {
       for (const cand of farmCandidates) {
         if (chosenFarms.length >= farmCount) break;
         const tooClose = chosenFarms.some(f => Math.hypot(f.rx - cand.rx, f.ry - cand.ry) < 12) ||
-                         chosenOutposts.some(op => Math.hypot(op.rx - cand.rx, op.ry - cand.ry) < 8);
+          chosenOutposts.some(op => Math.hypot(op.rx - cand.rx, op.ry - cand.ry) < 8);
         if (!tooClose) chosenFarms.push(cand);
       }
 
@@ -577,8 +519,8 @@ export class RegionalInstance {
         const typology = farmTypologies[f % farmTypologies.length];
         const assignedFarmer = assignCitizenWorker(foodWorkers, 'Master Farmer');
         const typologyLabel = typology === "STRASSENDORF" ? "Linear Ribbon Farmstead" :
-                              typology === "VIERKANTHOF" ? "Courtyard Farmstead" :
-                              typology === "RUNDLING" ? "Circular Rundling Croft" : "Homestead Byre";
+          typology === "VIERKANTHOF" ? "Courtyard Farmstead" :
+            typology === "RUNDLING" ? "Circular Rundling Croft" : "Homestead Byre";
         const facilityName = assignedFarmer?.name
           ? `${assignedFarmer.name}'s ${typologyLabel}`
           : `${burg.name || 'Burg'} ${typologyLabel}`;
@@ -644,7 +586,7 @@ export class RegionalInstance {
       for (const cand of loggingCandidates) {
         if (chosenLogging.length >= targetLogging) break;
         const tooClose = chosenLogging.some(l => Math.hypot(l.rx - cand.rx, l.ry - cand.ry) < 16) ||
-                         chosenFarms.some(f => Math.hypot(f.rx - cand.rx, f.ry - cand.ry) < 10);
+          chosenFarms.some(f => Math.hypot(f.rx - cand.rx, f.ry - cand.ry) < 10);
         if (!tooClose) chosenLogging.push(cand);
       }
 
@@ -654,8 +596,8 @@ export class RegionalInstance {
         const typology = loggingTypologies[i % loggingTypologies.length];
         const assignedLogger = assignCitizenWorker(woodWorkers, 'Logging Foreman');
         const typologyLabel = typology === "RIVER_FLUME_SAWMILL" ? "Flume Sawmill" :
-                              typology === "FELLING_STATION" ? "Timber Felling Camp" :
-                              typology === "CHARCOAL_BURNER" ? "Charcoal Burner Mound" : "Canopy Shingle Mill";
+          typology === "FELLING_STATION" ? "Timber Felling Camp" :
+            typology === "CHARCOAL_BURNER" ? "Charcoal Burner Mound" : "Canopy Shingle Mill";
         const facilityName = assignedLogger?.name
           ? `${assignedLogger.name}'s ${typologyLabel}`
           : `${burg.name || 'Burg'} ${typologyLabel}`;
@@ -725,8 +667,8 @@ export class RegionalInstance {
         const typology = mineTypologies[i % mineTypologies.length];
         const assignedMiner = assignCitizenWorker(oreWorkers, 'Quarry Overseer');
         const typologyLabel = typology === "GRANITE_QUARRY" ? "Granite Quarry" :
-                              typology === "DRIFT_ADIT_MINE" ? "Drift Adit Mine" :
-                              typology === "FOUNDRY_SMELTER" ? "Foundry Smelter" : "Alluvial Stream Dig";
+          typology === "DRIFT_ADIT_MINE" ? "Drift Adit Mine" :
+            typology === "FOUNDRY_SMELTER" ? "Foundry Smelter" : "Alluvial Stream Dig";
         const facilityName = assignedMiner?.name
           ? `${assignedMiner.name}'s ${typologyLabel}`
           : `${burg.name || 'Burg'} ${typologyLabel}`;
@@ -762,6 +704,7 @@ export class RegionalInstance {
           citizenProfession: assignedMiner?.profession || 'Quarry Overseer',
           workerCount: assignedMiner?.unit_size || 12
         });
+      }
       }
     }
 
@@ -833,13 +776,8 @@ export class RegionalInstance {
       10: "Tundra",
       11: "Glacier",
       12: "Wetland",
-      13: "Shallow Reef",
-      14: "Kelp Forest",
-      15: "Pelagic Ocean",
-      16: "Abyssal Plain",
-      17: "Oceanic Trench",
-      18: "Chaos Land",
-      19: "Chaos Water"
+      13: "Bridge City",
+      14: "Chaos"
     };
     return names[id] || "Wilderness";
   }
@@ -946,7 +884,7 @@ export class RegionalInstance {
       const predName = eco.predators[i % eco.predators.length] || "Apex Predator";
       spawn("Predator", `${predName} Pack`, "Apex Predator Pack", "#ef4444", 2, 1, -2);
     }
-    
+
     const burg = this.globalData.burg;
     const faction = this.globalData.factionName || "Frontier Sovereignty";
 
@@ -958,8 +896,8 @@ export class RegionalInstance {
 
     const features = this.globalData.features || {};
     const routes: string[] = features.routes || [];
-    const hasHighway = routes.some((r: string) => 
-      r.includes("Highway") || r.includes("Road") || r.includes("Artery") || 
+    const hasHighway = routes.some((r: string) =>
+      r.includes("Highway") || r.includes("Road") || r.includes("Artery") ||
       r.includes("Way") || (r.includes("Route") && !r.includes("Smuggler"))
     );
 
@@ -974,7 +912,7 @@ export class RegionalInstance {
       if (nextRand() < 0.25) spawn("Scholar", "Wandering Naturalist", "Scholar", "#6366f1", 1, 1, 1);
     }
     if (nextRand() < 0.15) spawn("Anomaly", "Eldritch Rift-Entity", "Anomaly", "#ec4899", 1, 1, -2);
-    
+
     // Cultists guard the POI temple
     if (features.poi) {
       spawn("Cultist", "Dragon-Seal Zealot", "Cultist", "#c026d3", 1, 3, -2);
@@ -1139,14 +1077,14 @@ export class RegionalInstance {
     const idx = ry * this.w + rx;
     const localBiomeId = this.biomeMap ? this.biomeMap[idx] : (Number(this.globalData.terrain?.biome) || 4);
     const localBiomeName = this.getBiomeLabel(localBiomeId);
-    
+
     // Sort all agents by distance to current sector coordinate, take top 8 closest
     const nearbyAgents = this.agents
       .map(a => ({ agent: a, dist: Math.hypot(a.rx - rx, a.ry - ry) }))
       .sort((a, b) => a.dist - b.dist)
       .slice(0, 8)
       .map(item => item.agent);
-    
+
     return {
       level_3_seed: `${this.cellId}-${rx}-${ry}`,
       global_context: {

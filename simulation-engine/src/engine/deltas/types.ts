@@ -323,6 +323,16 @@ export type Delta =
       upsert?: boolean | undefined;
     }
   | {
+      /** A building's place on its town's regional map (sim_regional_plots). */
+      kind: "regionalPlot.create";
+      cellId: number;
+      burgId: number;
+      rx: number;
+      ry: number;
+      plotKind: string;
+      tick: number;
+    }
+  | {
       kind: "overlay.add";
       cellId: number;
       rx: number;

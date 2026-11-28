@@ -31,6 +31,7 @@ const KNOWN_KINDS = new Set<string>([
   "paragon.die",
   "burg.militaryAdjust",
   "infrastructure.adjust",
+  "regionalPlot.create",
   "overlay.add",
   "standing.adjust",
   "diplomacy.endWars",
@@ -426,6 +427,19 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         } else {
           burgIds.add(d.burgId);
           if (d.upsert && d.cellId !== undefined) cellIds.add(d.cellId);
+        }
+        break;
+      }
+      case "regionalPlot.create": {
+        const err = finiteOrReject([["cellId", d.cellId], ["burgId", d.burgId], ["rx", d.rx], ["ry", d.ry], ["tick", d.tick]]);
+        if (err) structuralErrors.set(i, err);
+        else if (d.rx < 0 || d.rx > 99 || d.ry < 0 || d.ry > 99 || !Number.isInteger(d.rx) || !Number.isInteger(d.ry))
+          structuralErrors.set(i, `regionalPlot.create at (${d.rx}, ${d.ry}) is outside the 100 x 100 region`);
+        else if (!["DISTRICT", "OUTPOST", "FARM", "CAMP", "QUARRY", "MINE"].includes(d.plotKind))
+          structuralErrors.set(i, `Unknown plot kind ${d.plotKind}`);
+        else {
+          burgIds.add(d.burgId);
+          cellIds.add(d.cellId);
         }
         break;
       }
@@ -1254,6 +1268,18 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
           ...d,
           ...(d.levelDelta !== undefined ? { levelDelta: Math.round(d.levelDelta) } : {}),
         });
+        break;
+
+      case "regionalPlot.create":
+        if (!validBurgs.has(d.burgId)) {
+          rejected.push({ delta: d, reason: `Unknown burgId ${d.burgId}` });
+          break;
+        }
+        if (!validCells.has(d.cellId)) {
+          rejected.push({ delta: d, reason: `Unknown regionalPlot cellId ${d.cellId}` });
+          break;
+        }
+        ok.push(d);
         break;
 
       case "overlay.add":

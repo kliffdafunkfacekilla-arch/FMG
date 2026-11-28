@@ -45,8 +45,13 @@ async function enrichCellChaosTelemetry(cellRow: any) {
 
 
 export async function getOrCreateRegionalInstance(cellId: number): Promise<RegionalInstance | null> {
+  // The town's stored plots (regionalPlots); a cached region whose plots have changed is rebuilt.
+  const plotRes = await pool.query(`SELECT rx, ry, kind FROM sim_regional_plots WHERE cell_id = $1 ORDER BY id`, [cellId]).catch(() => ({ rows: [] as any[] }));
+  const plots = plotRes.rows.map((r: any) => ({ rx: Number(r.rx), ry: Number(r.ry), kind: String(r.kind) }));
   if (activeRegions.has(cellId)) {
-    return activeRegions.get(cellId)!;
+    const cached = activeRegions.get(cellId)!;
+    if ((cached.globalData.plots?.length || 0) === plots.length) return cached;
+    activeRegions.delete(cellId);
   }
 
   const [terrainRes, burgRes, factionRes] = await Promise.all([
@@ -131,7 +136,8 @@ export async function getOrCreateRegionalInstance(cellId: number): Promise<Regio
     isFamine,
     factionName,
     neighbors,
-    citizens
+    citizens,
+    plots
   };
   const instance = new RegionalInstance(cellId, globalData);
   activeRegions.set(cellId, instance);

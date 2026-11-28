@@ -177,6 +177,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const paragonDies: Array<Extract<Delta, { kind: "paragon.die" }>> = [];
   const burgMilAdjusts: Array<Extract<Delta, { kind: "burg.militaryAdjust" }>> = [];
   const infraAdjusts: Array<Extract<Delta, { kind: "infrastructure.adjust" }>> = [];
+  const plotCreates: Array<Extract<Delta, { kind: "regionalPlot.create" }>> = [];
   const overlayAdds: Array<Extract<Delta, { kind: "overlay.add" }>> = [];
   const standingAdjusts: Array<Extract<Delta, { kind: "standing.adjust" }>> = [];
   const endWarFactions = new Set<number>();
@@ -416,6 +417,9 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
         break;
       case "infrastructure.adjust":
         infraAdjusts.push(d);
+        break;
+      case "regionalPlot.create":
+        plotCreates.push(d);
         break;
       case "overlay.add":
         overlayAdds.push(d);
@@ -2317,9 +2321,25 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_active_projects = (counts.sim_active_projects || 0) + (res.rowCount || activeProjectCreates.length);
   }
 
-  // 38. burg.stripRuin (removes infra, lairs, stockpiles for ruined burgs)
+  // 37b. regionalPlot.create (one row per built regional cell; a cell already built on keeps its plot)
+  if (plotCreates.length > 0) {
+    const res = await db.query(
+      `INSERT INTO sim_regional_plots (cell_id, rx, ry, burg_id, kind, created_tick)
+       SELECT * FROM unnest($1::int[], $2::smallint[], $3::smallint[], $4::int[], $5::text[], $6::int[])
+       ON CONFLICT (cell_id, rx, ry) DO NOTHING`,
+      [
+        plotCreates.map((d) => d.cellId), plotCreates.map((d) => d.rx), plotCreates.map((d) => d.ry),
+        plotCreates.map((d) => d.burgId), plotCreates.map((d) => d.plotKind), plotCreates.map((d) => d.tick),
+      ]
+    );
+    counts.sim_regional_plots = (counts.sim_regional_plots || 0) + (res.rowCount || 0);
+  }
+
+  // 38. burg.stripRuin (removes infra, plots, lairs, stockpiles for ruined burgs)
   if (ruinStripBurgIds.size > 0) {
     const stripIds = Array.from(ruinStripBurgIds).sort((a, b) => a - b);
+    const plotRes = await db.query(`DELETE FROM sim_regional_plots WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    counts.sim_regional_plots = (counts.sim_regional_plots || 0) + (plotRes.rowCount || 0);
     const infraRes = await db.query(`DELETE FROM sim_infrastructure WHERE burg_id = ANY($1::int[])`, [stripIds]);
     counts.sim_infrastructure = (counts.sim_infrastructure || 0) + (infraRes.rowCount || 0);
     const lairRes = await db.query(`DELETE FROM sim_fringe_lairs WHERE burg_id = ANY($1::int[])`, [stripIds]);

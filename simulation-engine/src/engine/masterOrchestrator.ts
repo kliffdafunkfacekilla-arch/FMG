@@ -21,6 +21,8 @@ import { runCartelAgent } from "./agents/cartelAgent";
 import { loadGrindCanyon } from "./macro/grindCanyon/load.js";
 import { stepGrindCanyon } from "./macro/grindCanyon/step.js";
 import { runBurgExpansionAgent } from "./agents/burgExpansionAgent";
+import { loadRegionalPlots } from "./macro/regionalPlots/load.js";
+import { stepRegionalPlots } from "./macro/regionalPlots/step.js";
 import { runInterFactionTradeEngine } from "./economy/interFactionTradeEngine";
 import { runTrophicEcologyAgent } from "./agents/trophicEcologyAgent";
 import { loadEcology } from "./macro/ecology/load.js";
@@ -242,6 +244,11 @@ async function runTick(): Promise<TickResult> {
             });
             await step('factionPlanning', () => runFactionPlanningAgent(client, tick, loreDate));
             await step('burgExpansion', () => runBurgExpansionAgent(client, tick, loreDate));
+            // Each town's new buildings get their place on its regional map, in rings around the town.
+            await step('regionalPlots', async (emit) => {
+                const snap = await loadRegionalPlots(client, tick);
+                for (const d of stepRegionalPlots(snap).deltas) emit(d);
+            });
             await step('cultureReligion', async (emit) => {
                 const snap = await loadCultureReligion(client, tick, loreDate);
                 const out = stepCultureReligion(snap);
