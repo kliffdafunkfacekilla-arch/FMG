@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T09:52:39.414Z",
-  "note": "granaries hold 100 days of food (was 25), so summer surplus carries towns through the Cropfade-Dimfreeze lean stretch",
+  "recordedAt": "2026-11-28T16:01:58.751Z",
+  "note": "hand gathering follows the wild and drains it, buildings double the yield at a fifth of the damage, biome wild goods and farm products",
   "fingerprint": {
-    "burgs": "968d789c7d85c205ef50347cf6e7a749",
-    "cells": "cb62f2755fad84a6adf608ce24c95e5b",
-    "agents": "67118b93e342258a3ca4d6072949cd4e",
-    "people": "3625808954b355b3cce30126f2fb2521",
-    "events": "16786c30dd48bf5ab0b21563b1b268df",
-    "shipments": "73b43823b37d1acbb22ae3e839acd4f4",
-    "cohorts": "155a17e6f31b08caf740b258bc5f3b56",
+    "burgs": "b9a5962bf514bfd9805f0f23dc563e8d",
+    "cells": "33f6e85db5d9e84dd43674345b780ddb",
+    "agents": "0302487b167f71c9ff4103680356f2e2",
+    "people": "e2a6ffedfac51f3cfc0cd3d8b3ca6ba2",
+    "events": "46cf45d0f11613b88021b3f2bfae16bc",
+    "shipments": "dd157ac574c671e883bf9ce9f51fdc4a",
+    "cohorts": "bc1200f653d6793143744992d804bb3b",
     "scheduled": ""
   }
 }

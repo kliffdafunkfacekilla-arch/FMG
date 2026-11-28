@@ -8,12 +8,16 @@ import {
   getProfessionForGood,
   goodKeyFromName,
 } from "../../economy/goodCatalog.js";
+import { gather, stockFor, type WildStocks } from "./gathering.js";
 import type {
   BurgEventSpec,
   BurgGoodSnap,
   BurgTagSpec,
   WorkingBurg,
 } from "./types.js";
+
+/** Good roles by key, for the extra goods gathering brings in. */
+const ROLE_BY_KEY = new Map(Object.values(GOOD_ROLE_BY_ID).map((r) => [r.goodKey, r]));
 
 const CRAFTER_REVENUE_PROFESSIONS = new Set([
   "Armorer",
@@ -173,11 +177,17 @@ export function runPrimaryProduction(opts: {
   wSec: number;
   craftedCount: number;
   inventory: Record<string, number>;
+  /** The wild stocks hand gatherers draw on (gathering.ts); without them the wild is taken as average. */
+  stocks?: WildStocks | undefined;
+  /** The town's cell biome, for the wild goods hand gatherers find. */
+  biome?: number | undefined;
 }): {
   foodProduced: number;
   wealthDelta: number;
   cellEcoDamage: number;
   requiredInfraBuilds: Map<string, number>;
+  /** Drain on the wild: the town cell's plants and prey, and the nearest sea's fish. */
+  wildDrain: { plants: number; prey: number; sea: number };
 } {
   const {
     burg,
@@ -222,6 +232,8 @@ export function runPrimaryProduction(opts: {
   let foodProduced = 0;
   let cellEcoDamage = 0;
   const requiredInfraBuilds = new Map<string, number>();
+  const wildDrain = { plants: 0, prey: 0, sea: 0 };
+  const stocks: WildStocks = opts.stocks ?? { plants: 50, prey: 50 };
   const primaryByProfession = new Map<
     string,
     Array<{ goodId: number; key: string; share: number }>
@@ -269,17 +281,33 @@ export function runPrimaryProduction(opts: {
       const seasonFactor =
         role.infraType === "FARM" || role.isFood ? seasonMod * climateHarvestMod : 1.0;
       const basePerRecord = 1.0 + burg.urbanTier * 0.5;
-      const yieldAmt = Math.floor(
-        (covered * 2 + uncovered) * workEfficiency * seasonFactor * basePerRecord
-      );
+      // By hand the yield follows the wild stock; a building doubles it and spares the land (gathering.ts).
+      const g = gather({
+        goodKey: slot.key,
+        covered,
+        uncovered,
+        perWorker: workEfficiency * seasonFactor * basePerRecord,
+        stocks,
+        biome: opts.biome ?? 0,
+        isFarm: reqInfra === "FARM",
+      });
+      const yieldAmt = g.yieldAmt;
       if (yieldAmt > 0) {
         inventory[slot.key] = (inventory[slot.key] || 0) + yieldAmt;
         if (role.isFood) {
-          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 1.6);
+          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 1.6 * (1 + g.foodBonus));
         }
       }
+      for (const ex of g.extras) {
+        inventory[ex.good] = (inventory[ex.good] || 0) + ex.amount;
+        const exRole = ROLE_BY_KEY.get(ex.good);
+        if (exRole?.isFood) foodProduced += Math.round(ex.amount * Math.max(8, exRole.foodNutrition) * 1.6);
+      }
+      wildDrain.plants += g.drain.plants;
+      wildDrain.prey += g.drain.prey;
+      wildDrain.sea += g.drain.sea;
+      if (burg.cellId && stockFor(slot.key) !== "SEA") cellEcoDamage += g.landDamage;
       if (uncovered > 0 && burg.cellId) {
-        cellEcoDamage += uncovered;
         requiredInfraBuilds.set(reqInfra, (requiredInfraBuilds.get(reqInfra) || 0) + uncovered);
       }
     }
@@ -295,7 +323,7 @@ export function runPrimaryProduction(opts: {
   const municipalCosts = Math.floor(wCivil * 0.04 + wSec * 0.04 + burg.urbanTier * 2);
   const wealthDelta = Math.max(-8, Math.min(25, luxRevenue - municipalCosts));
 
-  return { foodProduced, wealthDelta, cellEcoDamage, requiredInfraBuilds };
+  return { foodProduced, wealthDelta, cellEcoDamage, requiredInfraBuilds, wildDrain };
 }
 
 /**

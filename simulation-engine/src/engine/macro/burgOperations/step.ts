@@ -185,6 +185,11 @@ export function stepBurgOperations(
       riverId: b.riverId,
       riverDischarge: b.riverDischarge,
       cellEcoHealth: b.cellEcoHealth,
+      cellPlants: b.cellPlants,
+      cellPrey: b.cellPrey,
+      cellBiome: b.cellBiome,
+      seaCellId: b.seaCellId,
+      seaPrey: b.seaPrey,
       workforce: wfMap,
       inventory: { ...b.inventory },
       occupationTouched: false,
@@ -253,6 +258,8 @@ export function stepBurgOperations(
   const infraBuilds = new Map<string, InfraBuildSpec>();
   const ecoMaxReductions = new Map<number, number>();
   const cellEcoDeltas = new Map<number, number>();
+  const plantDrain = new Map<number, number>();
+  const preyDrain = new Map<number, number>();
   const cellFactionSets = new Map<number, number | null>();
   const newActiveProjects: ActiveProjectCreateSpec[] = [];
   const cohortGrowthOps: Array<CohortKey & { delta: number }> = [];
@@ -326,7 +333,16 @@ export function stepBurgOperations(
       wSec,
       craftedCount,
       inventory,
+      stocks: { plants: burg.cellPlants ?? 50, prey: burg.cellPrey ?? 50, seaPrey: burg.seaPrey },
+      biome: burg.cellBiome ?? burg.biome ?? 0,
     });
+    // Hand gathering drains the wild: the town cell's plants and prey, and the nearest sea's fish.
+    const addDrain = (m: Map<number, number>, cellId: number | null | undefined, v: number) => {
+      if (cellId && v > 0) m.set(cellId, (m.get(cellId) || 0) + v);
+    };
+    addDrain(plantDrain, burg.cellId, primaryRes.wildDrain.plants);
+    addDrain(preyDrain, burg.cellId, primaryRes.wildDrain.prey);
+    addDrain(preyDrain, burg.seaCellId ?? burg.cellId, primaryRes.wildDrain.sea);
     if (primaryRes.cellEcoDamage > 0 && burg.cellId) {
       cellEcoDeltas.set(
         burg.cellId,
@@ -660,17 +676,22 @@ export function stepBurgOperations(
   }
 
   const touchedCells = Array.from(
-    new Set([...ecoMaxReductions.keys(), ...cellEcoDeltas.keys()])
+    new Set([...ecoMaxReductions.keys(), ...cellEcoDeltas.keys(), ...plantDrain.keys(), ...preyDrain.keys()])
   ).sort((a, b) => a - b);
+  const round3 = (v: number) => Math.round(v * 1000) / 1000;
   for (const cid of touchedCells) {
     const dec = ecoMaxReductions.get(cid) || 0;
     const dmg = cellEcoDeltas.get(cid) || 0;
-    if (dec > 0 || dmg > 0) {
+    const pl = round3(plantDrain.get(cid) || 0);
+    const pr = round3(preyDrain.get(cid) || 0);
+    if (dec > 0 || dmg > 0 || pl > 0 || pr > 0) {
       deltas.push({
         kind: "cell.adjust",
         cellId: cid,
         ...(dec > 0 ? { ecoMax: -dec } : {}),
         ...(dmg > 0 ? { ecoHealth: -dmg } : {}),
+        ...(pl > 0 ? { ecoPlants: -pl } : {}),
+        ...(pr > 0 ? { ecoPrey: -pr } : {}),
       });
     }
   }

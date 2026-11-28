@@ -109,6 +109,12 @@ export interface BurgOpSnap {
   cellFlux: number;
   riverId: number;
   riverDischarge: number;
+  /** The wild around the town (gathering.ts): its cell's plants, prey and biome, and the nearest sea cell's fish. */
+  cellPlants?: number | undefined;
+  cellPrey?: number | undefined;
+  cellBiome?: number | undefined;
+  seaCellId?: number | null | undefined;
+  seaPrey?: number | undefined;
   cellEcoHealth: number;
   cellEcoMax: number;
   workforce: Record<string, { records: number; people: number }>;
@@ -179,6 +185,12 @@ export interface WorkingBurg {
   cellFlux: number;
   riverId: number;
   riverDischarge: number;
+  /** The wild around the town (gathering.ts): its cell's plants, prey and biome, and the nearest sea cell's fish. */
+  cellPlants?: number | undefined;
+  cellPrey?: number | undefined;
+  cellBiome?: number | undefined;
+  seaCellId?: number | null | undefined;
+  seaPrey?: number | undefined;
   cellEcoHealth: number;
   workforce: Map<string, { records: number; people: number }>;
   inventory: Record<string, number>;

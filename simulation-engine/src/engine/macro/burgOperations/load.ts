@@ -49,11 +49,23 @@ export async function prepareAndLoadBurgOperations(
            COALESCE(c.river_id, 0)::int AS river_id,
            COALESCE(c.eco_health, 100)::float8 AS cell_eco_health,
            COALESCE(c.eco_max, 100)::float8 AS cell_eco_max,
+           COALESCE(c.eco_plants, 50)::float8 AS cell_plants,
+           COALESCE(c.eco_prey, 50)::float8 AS cell_prey,
+           COALESCE(NULLIF(c.biome, '')::int, 0) AS cell_biome,
+           sea.id AS sea_cell_id, sea.eco_prey AS sea_prey,
            COALESCE(r.discharge, 0)::real AS river_discharge,
            s.complex_inventory AS current_inventory
     FROM sim_burg_economy b
     LEFT JOIN sim_cells c ON b.cell_id = c.id
     LEFT JOIN sim_rivers r ON r.id = c.river_id
+    -- The nearest water within reach (about two cells): where the town's fishers fish.
+    LEFT JOIN LATERAL (
+      SELECT w.id, COALESCE(w.eco_prey, 50)::float8 AS eco_prey FROM sim_cells w
+      WHERE c.elevation >= 20 AND w.elevation < 20
+        AND point(w.center_x, w.center_y) <@ box(point(c.center_x - 40, c.center_y - 40), point(c.center_x + 40, c.center_y + 40))
+      ORDER BY point(w.center_x, w.center_y) <-> point(c.center_x, c.center_y)
+      LIMIT 1
+    ) sea ON TRUE
     LEFT JOIN sim_industrial_stockpiles s ON b.burg_id = s.burg_id
     ORDER BY b.burg_id
   `);
@@ -263,6 +275,11 @@ export async function prepareAndLoadBurgOperations(
       riverDischarge: Number(b.river_discharge) || 0,
       cellEcoHealth: Number(b.cell_eco_health ?? 100),
       cellEcoMax: Number(b.cell_eco_max ?? 100),
+      cellPlants: Number(b.cell_plants ?? 50),
+      cellPrey: Number(b.cell_prey ?? 50),
+      cellBiome: Number(b.cell_biome) || 0,
+      seaCellId: b.sea_cell_id === null || b.sea_cell_id === undefined ? null : Number(b.sea_cell_id),
+      seaPrey: b.sea_prey === null || b.sea_prey === undefined ? undefined : Number(b.sea_prey),
       workforce,
       inventory: parseJson<Record<string, number>>(b.current_inventory, {}),
     };
