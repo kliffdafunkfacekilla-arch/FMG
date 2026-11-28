@@ -2219,9 +2219,11 @@ function testBurgOperationsUnit() {
   assert.equal(b20Set?.fields.occupier_faction_id, null);
 
   // 5. Population ledger: growth unit, departure retirement & famine wipeout
-  assert.equal(out.cohortGrowthOps.length, 1);
-  assert.equal(out.cohortGrowthOps[0]!.burgId, 5);
-  assert.equal(out.cohortGrowthOps[0]!.delta, 12);
+  // Boomgrow grows one worker. (Other towns may too: soldiers who desert a starving garrison, or are
+  // disbanded, rejoin their town's people, soldiers.ts.)
+  const boom = out.cohortGrowthOps.filter((g) => g.burgId === 5);
+  assert.equal(boom.length, 1, `Boomgrow grows one worker; growth ops: ${JSON.stringify(out.cohortGrowthOps.map((g) => g.burgId))}`);
+  assert.equal(boom[0]!.delta, 12);
   const b5Set = out.deltas.find((d) => d.kind === "burg.set" && d.burgId === 5) as any;
   assert.ok(b5Set && b5Set.fields.pop_null === 191 && b5Set.fields.pop_attuned === 21 && b5Set.fields.clear_workforce === true);
 

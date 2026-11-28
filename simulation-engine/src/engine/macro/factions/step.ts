@@ -1,3 +1,11 @@
+import { footKey, soldierCount } from "../burgOperations/soldiers.js";
+
+/** Days between war levies, and the soldiers a town always keeps. */
+const LEVY_INTERVAL_DAYS = 12;
+const LEVY_KEEP = 12;
+/** Regiments a faction raises at war, and keeps in peace, as a share of its people. */
+const WAR_ARMY_SHARE = 0.03;
+const PEACE_ARMY_SHARE = 0.01;
 import { DAYS_PER_MONTH } from "../../canon/calendar.js";
 import { resolveCombat } from "../../combatEngine.js";
 import type { Delta } from "../../deltas/types.js";
@@ -324,6 +332,24 @@ export function stepFactionPlanning(
           status: nextStatus,
         });
       }
+      // Unpaid soldiers walk home: they rejoin their faction's towns (as garrison, which the towns disband into
+      // their people), instead of vanishing while the towns train more to replace them.
+      if (troopsDeserted > 0 && myBurgs.length > 0) {
+        const homeTowns = myBurgs.slice()
+          .sort((a, b) => (Number(b.pop_null) || 0) - (Number(a.pop_null) || 0) || Number(a.burg_id) - Number(b.burg_id))
+          .slice(0, 8);
+        let left = troopsDeserted;
+        const each = Math.max(1, Math.ceil(troopsDeserted / homeTowns.length));
+        for (const t of homeTowns) {
+          if (left <= 0) break;
+          const n = Math.min(left, each);
+          const mil = parseJsonObj(t.military_forces, {}) as Record<string, number>;
+          const lower: Record<string, number> = {};
+          for (const k of Object.keys(mil)) lower[k.toLowerCase()] = Number(mil[k]) || 0;
+          deltas.push({ kind: "burg.militaryAdjust", burgId: Number(t.burg_id), unitType: footKey(lower), delta: n });
+          left -= n;
+        }
+      }
       if (troopsDeserted > 0) {
         events.push({
           tick: snap.tick,
@@ -339,6 +365,102 @@ export function stepFactionPlanning(
         const cur = burgFiscalDeltas.get(Number(b.burg_id)) || { du: 0, dc: 0 };
         cur.du += 3;
         burgFiscalDeltas.set(Number(b.burg_id), cur);
+      }
+    }
+
+    // At war, once a week, the faction levies half of each town's garrison above its last worker of soldiers
+    // into its regiments (burgOperations/soldiers.ts). On campaign the faction pays them (regiment upkeep above);
+    // the towns train more to refill their garrisons.
+    const factionPeople = myBurgs.reduce((s, b) => s + (Number(b.pop_null) || 0) + (Number(b.pop_attuned) || 0), 0);
+    const armySize = myUnits.reduce((s, u) => s + Math.max(0, Number(u.count) || 0), 0);
+    if (activeWarsList.length > 0 && !finance.insolvent && snap.tick % LEVY_INTERVAL_DAYS === 0) {
+      // The levy stops once the regiments hold WAR_ARMY_SHARE of the faction's people.
+      let room = Math.max(0, Math.floor(factionPeople * WAR_ARMY_SHARE) - armySize);
+      let levied = 0;
+      for (const b of myBurgs) {
+        if (room < 12) break;
+        const mil = parseJsonObj(b.military_forces, {}) as Record<string, number>;
+        const lower: Record<string, number> = {};
+        for (const k of Object.keys(mil)) lower[k.toLowerCase()] = Number(mil[k]) || 0;
+        const key = footKey(lower);
+        const foot = lower[key] || 0;
+        const take = Math.floor(Math.max(0, soldierCount(lower) - LEVY_KEEP) / 2 / 12) * 12;
+        const fromFoot = Math.floor(Math.min(foot, take, room) / 12) * 12;
+        if (fromFoot < 12) continue;
+        deltas.push({ kind: "burg.militaryAdjust", burgId: Number(b.burg_id), unitType: key, delta: -fromFoot });
+        levied += fromFoot;
+        room -= fromFoot;
+      }
+      if (levied > 0) {
+        const all = snap.units.filter((u) => Number(u.faction_id) === fId);
+        const target =
+          myUnits.slice().sort((a, b) => (Number(a.count) || 0) - (Number(b.count) || 0) || Number(a.id) - Number(b.id))[0] ||
+          all.slice().sort((a, b) => Number(a.id) - Number(b.id))[0];
+        if (target) {
+          deltas.push({
+            kind: "factionUnit.update",
+            unitId: Number(target.id),
+            count: (Number(target.count) || 0) + levied,
+            status: "ACTIVE",
+          });
+          events.push({
+            tick: snap.tick,
+            type: "FACTION_LEVY",
+            message: `${f.name} levied ${levied} soldiers from its town garrisons into the ${target.unit_type || "regiment"} for the war.`,
+            tier: "MINOR",
+            faction_id: fId,
+            burg_id: myBurgs[0]?.burg_id || null,
+            lore_date: snap.loreDate,
+          });
+        }
+      }
+    }
+
+    // In peace the regiments come home: above PEACE_ARMY_SHARE of the faction's people, a tenth of the army returns
+    // every 12 days to the towns' garrisons (biggest towns first), and the towns disband their surplus into
+    // their people (burgOperations/soldiers.ts).
+    if (activeWarsList.length === 0 && snap.tick % LEVY_INTERVAL_DAYS === 0 && myBurgs.length > 0) {
+      const excess = armySize - Math.floor(factionPeople * PEACE_ARMY_SHARE);
+      let home = Math.floor(Math.min(Math.max(0, excess), Math.ceil(armySize * 0.1)) / 12) * 12;
+      if (home >= 12) {
+        const towns = myBurgs.slice().sort((a, b) => (Number(b.pop_null) || 0) - (Number(a.pop_null) || 0) || Number(a.burg_id) - Number(b.burg_id));
+        const units = myUnits.slice().sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0) || Number(a.id) - Number(b.id));
+        const back = home;
+        const share = Math.max(12, Math.floor(home / Math.max(1, Math.min(towns.length, 8)) / 12) * 12);
+        const given = new Map<number, { key: string; n: number }>();
+        for (let round = 0; home >= 12 && round < 50; round++) {
+          for (const t of towns) {
+            if (home < 12) break;
+            const n = Math.min(home, share);
+            const id = Number(t.burg_id);
+            if (!given.has(id)) {
+              const mil = parseJsonObj(t.military_forces, {}) as Record<string, number>;
+              const lower: Record<string, number> = {};
+              for (const k of Object.keys(mil)) lower[k.toLowerCase()] = Number(mil[k]) || 0;
+              given.set(id, { key: footKey(lower), n: 0 });
+            }
+            given.get(id)!.n += n;
+            home -= n;
+          }
+        }
+        for (const [id, g] of given) deltas.push({ kind: "burg.militaryAdjust", burgId: id, unitType: g.key, delta: g.n });
+        let toTake = back - home;
+        for (const u of units) {
+          if (toTake <= 0) break;
+          const cur = Math.max(0, Number(u.count) || 0);
+          const cut = Math.min(cur, toTake);
+          toTake -= cut;
+          deltas.push({ kind: "factionUnit.update", unitId: Number(u.id), count: cur - cut, status: cur - cut <= 0 ? "DISBANDED" : String(u.status || "ACTIVE") });
+        }
+        events.push({
+          tick: snap.tick,
+          type: "FACTION_DEMOBILIZE",
+          message: `${f.name} sent ${back - home} soldiers home from its regiments now that it is at peace.`,
+          tier: "MINOR",
+          faction_id: fId,
+          burg_id: towns[0]?.burg_id || null,
+          lore_date: snap.loreDate,
+        });
       }
     }
 

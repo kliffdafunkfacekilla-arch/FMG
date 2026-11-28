@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T17:39:23.420Z",
-  "note": "buildings are projects paid in A/B/C and worked off by builders; granaries, churches, schools, theatres; tiers from civic buildings",
+  "recordedAt": "2026-11-28T20:02:59.077Z",
+  "note": "soldiers trained from workers into barracks, war levies capped at 3% and sent home in peace, staffed civic buildings and markets",
   "fingerprint": {
-    "burgs": "4e82125e4e99fb62e386ae4beb914c9e",
+    "burgs": "6750c4216980f26d4d6a6de01aebf654",
     "cells": "33f6e85db5d9e84dd43674345b780ddb",
     "agents": "f62d53c21a0e6efda8d51e245f99301a",
     "people": "1f78289a2e916ed57c16f16211c42fbf",
     "events": "13ef0f00d67c582d914e44926e5ab628",
     "shipments": "07623c78734b673175c01942ac893524",
-    "cohorts": "0c0eeee9088f0d44d1bf57075caaf58e",
+    "cohorts": "20bf428f07009716d3da6d46dfa084d5",
     "scheduled": ""
   }
 }

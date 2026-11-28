@@ -44,6 +44,8 @@ export const ADULT_PROFESSIONS = [
   "Foundry Worker",
   "Armorer",
   "Bowyer",
+  // Players and minstrels staff the theatres (buildings.ts).
+  "Player",
 ];
 
 export interface RecordLedger {
@@ -133,6 +135,8 @@ export interface BurgOperationsSnapshot {
   droughtCellIds: number[];
   infrastructure: Array<{ burgId: number; type: string; level: number }>;
   activeProjects: BurgActiveProjectSnap[];
+  /** Factions now at war (sim_diplomacy), whose towns keep larger garrisons. */
+  factionsAtWar?: number[];
   /** Buildings under construction (sim_build_projects). */
   buildProjects?: Array<{ id: number; burgId: number; building: string; count: number; workRemaining: number }>;
   outlaws: BurgOutlawSnap[];
@@ -258,6 +262,8 @@ export interface BurgUpdateRecord {
   includeOccupation: boolean;
   name?: string | undefined;
   clearWorkforce: boolean;
+  /** The garrison, written when the day changed it (soldiers.ts). */
+  militaryForces?: string | undefined;
 }
 
 export interface StepBurgOperationsOptions {

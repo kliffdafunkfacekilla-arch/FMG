@@ -36,6 +36,26 @@ import {
 } from "./housing.js";
 import { econPop } from "./types.js";
 import {
+  footKey,
+  garrisonDay,
+  garrisonTarget,
+  soldierCount,
+  soldiersNeedingHomes,
+  startingBarracks,
+} from "./soldiers.js";
+
+/** A garrison as stored (JSON text or object), with lower-case unit names. */
+function parseMilitary(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  try {
+    const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (obj && typeof obj === "object") for (const k of Object.keys(obj)) out[k.toLowerCase()] = Number((obj as any)[k]) || 0;
+  } catch {
+    // an unreadable garrison counts as none
+  }
+  return out;
+}
+import {
   buildCapacity,
   CIVIC_TYPES,
   civicEffects,
@@ -269,6 +289,7 @@ export function stepBurgOperations(
   const tags: BurgTagSpec[] = [];
   const workforceDirtyBurgs = new Set<number>();
   const infraBuilds = new Map<string, InfraBuildSpec>();
+  const factionsAtWar = new Set<number>(snap.factionsAtWar || []);
   const projectsByBurg = new Map<number, Project[]>();
   for (const p of snap.buildProjects || []) {
     if (!projectsByBurg.has(p.burgId)) projectsByBurg.set(p.burgId, []);
@@ -323,13 +344,17 @@ export function stepBurgOperations(
       });
       addInfra(start.type, start.count);
     }
-    const housing = assessHousing({ totalPop, infra: bInfra, profMap: burg.workforce });
+    // The garrison (soldiers.ts): soldiers live in barracks, or take homes when the barracks are full.
+    const garrisonAtStart = soldierCount(parseMilitary(burg.militaryForces));
+    if (!bInfra.has("BARRACKS") && garrisonAtStart > 0) addInfra("BARRACKS", startingBarracks(garrisonAtStart));
+    const soldiersHomeless = soldiersNeedingHomes(garrisonAtStart, bInfra.get("BARRACKS") || 0);
+    const housing = assessHousing({ totalPop: totalPop + soldiersHomeless * WORKER_SIZE, infra: bInfra, profMap: burg.workforce });
     // Civic buildings (buildings.ts). A town with none yet starts with granaries for everyone and the civic
     // buildings its tier implies, so nobody falls a tier the day this rule arrives.
     if (!CIVIC_TYPES.some((k) => bInfra.has(k))) {
       for (const [k, n] of Object.entries(startingCivic(burg.urbanTier, housing.workers))) addInfra(k, n || 0);
     }
-    const civic = civicEffects(bInfra, housing.workers, burg.unrest || 0);
+    const civic = civicEffects(bInfra, housing.workers, burg.unrest || 0, burg.workforce);
     // Beggars hold no job: the town works with its housed share of every trade.
     const profMap = employedWorkforce(burg.workforce, housing.workers > 0 ? housing.housed / housing.workers : 1);
     if (process.env.TICK_PROFILE === "1") {
@@ -421,6 +446,7 @@ export function stepBurgOperations(
       systemicEffects,
     });
 
+    const soldiersBeforeHunger = soldierCount(military);
     const starveRes = resolveStarvation({
       burg,
       foodDelta: foodFlowRes.foodDelta,
@@ -430,6 +456,9 @@ export function stepBurgOperations(
       unrestDelta: civilEq.unrestDelta,
       crimeDelta: civilEq.crimeDelta,
     });
+    // Soldiers who desert a hungry garrison go home to the town; they used to vanish once garrisons were saved.
+    const deserters = Math.max(0, Math.round(soldiersBeforeHunger - soldierCount(military)));
+    if (deserters > 0) burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + deserters;
 
     const remedyRes = applyChaosAndSpecialtyRemedies({
       burg,
@@ -464,6 +493,7 @@ export function stepBurgOperations(
       homeShortfall: homeShortfall(housing),
       workNeeds: new Map(Array.from(primaryRes.requiredInfraBuilds.entries())),
       unrest: burg.unrest || 0,
+      soldiersHomeless,
     });
     if (plan) {
       const r = RECIPES[plan.building];
@@ -548,8 +578,41 @@ export function stepBurgOperations(
     popNullDelta += occRes.popNullDeltaInc;
     departedDead += occRes.departedDeadInc;
 
+    // Train soldiers from the town's people, or disband the surplus back into it; then pay the garrison.
+    const garrisonBefore = JSON.stringify(military);
+    const gd = garrisonDay({
+      soldiers: soldierCount(military),
+      target: garrisonTarget({
+        people: totalPop,
+        urbanTier: burg.urbanTier,
+        atWar: factionsAtWar.has(factionId || 0),
+        isSatellite: !!burg.parentBurgId,
+      }),
+      atWar: factionsAtWar.has(factionId || 0),
+      people: totalPop,
+      food: burg.food || 0,
+      arms: inventory.arms || 0,
+      wealth: burg.wealth || 0,
+      dailyNeed: econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned }),
+    });
+    const fk = footKey(military);
+    if (gd.trained > 0) {
+      military[fk] = (military[fk] || 0) + gd.trained;
+      popNullDelta -= gd.trained;
+      cohortRetireReqs.push({ burgId: burg.burgId, people: gd.trained });
+      workforceDirtyBurgs.add(burg.burgId);
+    }
+    if (gd.disbanded > 0) {
+      military[fk] = Math.max(0, (military[fk] || 0) - gd.disbanded);
+      burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + gd.disbanded;
+    }
+    if (gd.armsUsed > 0) inventory.arms = Math.max(0, (inventory.arms || 0) - gd.armsUsed);
+    const garrisonAfter = JSON.stringify(military);
+
     wealthWhenProcessed.set(burg.burgId, burg.wealth || 0);
-    const rawNewWealth = Math.floor(Math.max(0, (burg.wealth || 0) + foodFlowRes.wealthDelta));
+    const rawNewWealth = Math.floor(
+      Math.max(0, (burg.wealth || 0) + foodFlowRes.wealthDelta - gd.wealthUsed - gd.pay + civic.marketWealth)
+    );
     const upgradeRes = evaluateUrbanTierUpgrade({
       burg,
       newWealth: rawNewWealth,
@@ -626,6 +689,9 @@ export function stepBurgOperations(
     }
 
     burgUpdates.push({
+      ...(garrisonAfter !== garrisonBefore || JSON.stringify(parseMilitary(burg.militaryForces)) !== garrisonAfter
+        ? { militaryForces: garrisonAfter }
+        : {}),
       burgId: burg.burgId,
       food: newFood,
       wealth: newWealth,
@@ -698,6 +764,7 @@ export function stepBurgOperations(
         crime_rate: u.crimeRate,
         urban_tier: u.urbanTier,
         architecture_type: u.architectureType,
+        ...(u.militaryForces !== undefined ? { military_forces: u.militaryForces } : {}),
         pop_null: u.popNull,
         pop_attuned: u.popAttuned,
         pop_growth_pool: u.popGrowthPool,

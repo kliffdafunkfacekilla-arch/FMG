@@ -13,7 +13,8 @@ import { MATERIAL_A, MATERIAL_B, MATERIAL_C } from "./housing.js";
 export type BuildingType =
   | "HUT" | "HOUSE" | "TENEMENT"
   | "FARM" | "CAMP" | "QUARRY" | "MINE"
-  | "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE";
+  | "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE" | "MARKET"
+  | "BARRACKS";
 
 export interface Recipe {
   a: number;
@@ -36,16 +37,40 @@ export const RECIPES: Record<BuildingType, Recipe> = {
   CHURCH: { a: 20, b: 60, c: 10, work: 60 },
   SCHOOL: { a: 30, b: 30, c: 8, work: 40 },
   THEATRE: { a: 40, b: 40, c: 10, work: 50 },
+  MARKET: { a: 30, b: 20, c: 4, work: 30 },
+  BARRACKS: { a: 20, b: 30, c: 6, work: 30 },
 };
 
-export type CivicType = "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE";
-export const CIVIC_TYPES: CivicType[] = ["GRANARY", "CHURCH", "SCHOOL", "THEATRE"];
+export type CivicType = "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE" | "MARKET";
+export const CIVIC_TYPES: CivicType[] = ["GRANARY", "CHURCH", "SCHOOL", "THEATRE", "MARKET"];
 
 /** Workers each civic building serves. */
-export const SERVES: Record<CivicType, number> = { GRANARY: 200, CHURCH: 400, SCHOOL: 400, THEATRE: 600 };
+export const SERVES: Record<CivicType, number> = { GRANARY: 200, CHURCH: 400, SCHOOL: 400, THEATRE: 600, MARKET: 500 };
 
 /** Workers a town must have before it builds its first of each (granaries: any town). */
-export const CIVIC_MIN_WORKERS: Record<CivicType, number> = { GRANARY: 0, CHURCH: 200, SCHOOL: 750, THEATRE: 2000 };
+export const CIVIC_MIN_WORKERS: Record<CivicType, number> = { GRANARY: 0, CHURCH: 200, SCHOOL: 750, THEATRE: 2000, MARKET: 200 };
+
+/**
+ * Who works in each civic building, and how many workers each one needs: priests in churches, players in
+ * theatres (labourers stand in where the town has no players), scribes in schools, merchants in markets.
+ * An understaffed building does only its staffed share of good.
+ */
+export const STAFF: Partial<Record<CivicType, { per: number; trades: string[] }>> = {
+  CHURCH: { per: 2, trades: ["Temple Priest", "Priest", "Temple Acolyte"] },
+  THEATRE: { per: 3, trades: ["Player", "Minstrel", "Laborer", "Disenfranchised Laborer"] },
+  SCHOOL: { per: 2, trades: ["Town Scribe"] },
+  MARKET: { per: 2, trades: ["Merchant Factor", "Merchant Trader", "Caravan Drover"] },
+};
+
+/** Share of a kind's buildings the town can staff (1 when it has none to staff). */
+export function staffing(infra: Map<string, number>, kind: CivicType, trades?: Map<string, { records: number }>): number {
+  const st = STAFF[kind];
+  const count = infra.get(kind) || 0;
+  if (!st || count <= 0 || !trades) return 1;
+  let have = 0;
+  for (const t of st.trades) have += trades.get(t)?.records || 0;
+  return Math.min(1, have / (count * st.per));
+}
 
 export function coverage(infra: Map<string, number>, kind: CivicType, workers: number): number {
   if (workers <= 0) return 1;
@@ -69,7 +94,7 @@ export function storeDays(granaryCoverage: number): number {
 }
 
 /** Civic effects for a day. */
-export function civicEffects(infra: Map<string, number>, workers: number, unrest: number): {
+export function civicEffects(infra: Map<string, number>, workers: number, unrest: number, trades?: Map<string, { records: number }>): {
   /** Daily unrest change from faith and entertainment. */
   unrestDelta: number;
   /** Share of beggars a church's charity keeps from crime and unrest. */
@@ -77,10 +102,13 @@ export function civicEffects(infra: Map<string, number>, workers: number, unrest
   /** Production boost from schooling (multiplies work efficiency). */
   skill: number;
   granaryDays: number;
+  /** Wealth a day from the town's markets and their merchants. */
+  marketWealth: number;
 } {
-  const church = coverage(infra, "CHURCH", workers);
-  const theatre = coverage(infra, "THEATRE", workers);
-  const school = coverage(infra, "SCHOOL", workers);
+  const church = coverage(infra, "CHURCH", workers) * staffing(infra, "CHURCH", trades);
+  const theatre = coverage(infra, "THEATRE", workers) * staffing(infra, "THEATRE", trades);
+  const school = coverage(infra, "SCHOOL", workers) * staffing(infra, "SCHOOL", trades);
+  const market = coverage(infra, "MARKET", workers) * staffing(infra, "MARKET", trades);
   let unrestDelta = 0;
   if (church >= 0.5 && unrest > 15) unrestDelta -= 1;
   if (theatre >= 0.5 && unrest > 25) unrestDelta -= 1;
@@ -89,6 +117,7 @@ export function civicEffects(infra: Map<string, number>, workers: number, unrest
     charity: (infra.get("CHURCH") || 0) > 0 ? 0.75 * church : 0,
     skill: 1 + 0.05 * school,
     granaryDays: storeDays(coverage(infra, "GRANARY", workers)),
+    marketWealth: (infra.get("MARKET") || 0) > 0 ? Math.min(15, workers * 0.02 * market) : 0,
   };
 }
 
@@ -159,6 +188,8 @@ export interface PlanInput {
   /** Extraction buildings the town's hand gatherers call for (deficit in workers by type). */
   workNeeds: Map<string, number>;
   unrest: number;
+  /** Soldiers' worker-places of homes the barracks cannot hold (soldiers.ts). */
+  soldiersHomeless?: number;
 }
 
 /**
@@ -184,6 +215,7 @@ export function planProject(p: PlanInput): { building: BuildingType; count: numb
       tries.push({ building: type as BuildingType, count: 1 });
     }
   }
+  if ((p.soldiersHomeless || 0) > 0 && !running.has("BARRACKS")) tries.push({ building: "BARRACKS", count: 1 });
   for (const k of CIVIC_TYPES) {
     if (running.has(k) || p.workers < CIVIC_MIN_WORKERS[k]) continue;
     if (coverage(p.infra, k, p.workers) < 1) tries.push({ building: k, count: 1 });

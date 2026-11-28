@@ -1494,7 +1494,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_paragons = (counts.sim_paragons || 0) + (res.rowCount || 0);
   }
 
-  // 14. burg.militaryAdjust (military_forces is TEXT storing JSON)
+  // 14. burg.militaryAdjust (military_forces is TEXT storing JSON; older garrisons hold fractional counts, so the
+  //     current value is read as numeric and the result rounded)
   if (burgMilAdjusts.length > 0) {
     const mergedMil = new Map<string, { burgId: number; unitType: string; delta: number }>();
     for (const m of burgMilAdjusts) {
@@ -1512,7 +1513,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
          SET military_forces = jsonb_set(
            CASE WHEN military_forces IS NULL OR btrim(military_forces) = '' THEN '{}'::jsonb ELSE military_forces::jsonb END,
            ARRAY[$2::text],
-           to_jsonb(GREATEST(0, COALESCE(((CASE WHEN military_forces IS NULL OR btrim(military_forces) = '' THEN '{}'::jsonb ELSE military_forces::jsonb END) ->> $2::text)::int, 0) + $3::int)),
+           to_jsonb(GREATEST(0, COALESCE(((CASE WHEN military_forces IS NULL OR btrim(military_forces) = '' THEN '{}'::jsonb ELSE military_forces::jsonb END) ->> $2::text)::numeric, 0) + $3::int)::int),
            true
          )::text
          WHERE burg_id = $1::int`,

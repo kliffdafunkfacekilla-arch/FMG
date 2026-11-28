@@ -297,6 +297,9 @@ export async function prepareAndLoadBurgOperations(
     droughtCellIds,
     infrastructure,
     activeProjects,
+    factionsAtWar: (await client.query(
+      `SELECT faction_a_id AS f FROM sim_diplomacy WHERE status = 'WAR' UNION SELECT faction_b_id FROM sim_diplomacy WHERE status = 'WAR'`
+    )).rows.map((r: any) => Number(r.f)),
     buildProjects: (await client.query(
       `SELECT id, burg_id, building, count, work_remaining FROM sim_build_projects ORDER BY id`
     )).rows.map((r: any) => ({
