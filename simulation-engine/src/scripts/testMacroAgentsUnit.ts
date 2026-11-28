@@ -2203,11 +2203,13 @@ function testBurgOperationsUnit() {
   const b3Set = out.deltas.find((d) => d.kind === "burg.set" && d.burgId === 3) as any;
   assert.ok(b3Set && b3Set.fields.food > 0, "Deficitburg must receive breadbasket grain relief");
 
-  // 3. Infrastructure auto-build + ecological collapse
+  // 3. Infrastructure: the overlogged town starts a camp project (buildings.ts; it stands once built, and only
+  //    then shrinks what the cell can carry), and its hand loggers collapse the cell's ecology.
   assert.ok(
-    out.deltas.some((d) => d.kind === "infrastructure.adjust" && d.burgId === 4 && d.infraType === "CAMP" && d.upsert === true)
+    out.deltas.some((d) => d.kind === "buildProject.create" && d.burgId === 4 && d.building === "CAMP"),
+    "the overlogged town starts a logging camp"
   );
-  assert.ok(out.deltas.some((d) => d.kind === "cell.adjust" && d.cellId === 400 && d.ecoMax === -1 && d.ecoHealth === -15));
+  assert.ok(out.deltas.some((d) => d.kind === "cell.adjust" && d.cellId === 400 && (d.ecoHealth ?? 0) <= -15));
   assert.ok(out.deltas.some((d) => d.kind === "event.log" && d.type === "ECOLOGICAL_COLLAPSE" && d.cellId === 400));
 
   // 4. Occupation liberation + martial law tagging

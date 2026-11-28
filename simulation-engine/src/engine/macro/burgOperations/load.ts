@@ -297,6 +297,11 @@ export async function prepareAndLoadBurgOperations(
     droughtCellIds,
     infrastructure,
     activeProjects,
+    buildProjects: (await client.query(
+      `SELECT id, burg_id, building, count, work_remaining FROM sim_build_projects ORDER BY id`
+    )).rows.map((r: any) => ({
+      id: Number(r.id), burgId: Number(r.burg_id), building: String(r.building), count: Number(r.count), workRemaining: Number(r.work_remaining),
+    })),
     outlaws,
     occupierTraitsByFactionEntries,
   };

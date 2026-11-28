@@ -49,6 +49,11 @@ function withSpare(workers: number): number {
   return workers + Math.floor(workers * SPARE_HOMES_SHARE);
 }
 
+/** Home places (in workers) a town is short of what it aims for (its workers plus the spare share). */
+export function homeShortfall(h: { workers: number; capacity: number }): number {
+  return Math.max(0, withSpare(h.workers) - h.capacity);
+}
+
 export interface HousingState {
   /** Workers in the town: every 12 people, rounded up. */
   workers: number;

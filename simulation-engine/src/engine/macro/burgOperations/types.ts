@@ -133,6 +133,8 @@ export interface BurgOperationsSnapshot {
   droughtCellIds: number[];
   infrastructure: Array<{ burgId: number; type: string; level: number }>;
   activeProjects: BurgActiveProjectSnap[];
+  /** Buildings under construction (sim_build_projects). */
+  buildProjects?: Array<{ id: number; burgId: number; building: string; count: number; workRemaining: number }>;
   outlaws: BurgOutlawSnap[];
   occupierTraitsByFactionEntries: Array<[number, unknown]>;
 }

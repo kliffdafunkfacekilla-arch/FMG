@@ -34,6 +34,8 @@ const KNOWN_KINDS = new Set<string>([
   "regionalPlot.create",
   "marine.setNutrients",
   "ecology.setCells",
+  "buildProject.create",
+  "buildProject.progress",
   "overlay.add",
   "standing.adjust",
   "diplomacy.endWars",
@@ -430,6 +432,20 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
           burgIds.add(d.burgId);
           if (d.upsert && d.cellId !== undefined) cellIds.add(d.cellId);
         }
+        break;
+      }
+      case "buildProject.create": {
+        const err = finiteOrReject([["burgId", d.burgId], ["count", d.count], ["work", d.work], ["tick", d.tick]]);
+        if (err) structuralErrors.set(i, err);
+        else if (!d.building || d.count < 1 || d.work <= 0) structuralErrors.set(i, "buildProject.create needs a building, a count of 1+ and work");
+        else burgIds.add(d.burgId);
+        break;
+      }
+      case "buildProject.progress": {
+        if (!Array.isArray(d.ids) || !Array.isArray(d.workRemaining) || d.ids.length !== d.workRemaining.length)
+          structuralErrors.set(i, "buildProject.progress needs ids and workRemaining of the same length");
+        else if (d.ids.some((v) => !Number.isInteger(v)) || d.workRemaining.some((v) => !Number.isFinite(v)))
+          structuralErrors.set(i, "buildProject.progress has a non-integer id or a non-finite value");
         break;
       }
       case "ecology.setCells": {

@@ -99,7 +99,8 @@ async function main() {
   await pool.query(`UPDATE sim_burg_economy SET workforce = NULL WHERE burg_id = 1`);
   await runBurgOperationsAgent(pool, baseTick + 1, "NoWoodcutters");
   const noWoodInv = await getStockpile(1);
-  assert.equal(noWoodInv.wood || 0, 10, `Expected 0 wood gain when Woodcutters absent, got ${(noWoodInv.wood || 0) - 10}`);
+  // No woodcutters, no wood gained (the town may still spend wood on a building project, buildings.ts).
+  assert.ok((noWoodInv.wood || 0) <= 10, `Expected no wood gain when Woodcutters absent, got ${(noWoodInv.wood || 0) - 10}`);
   const recountCheck = await pool.query(`SELECT workforce FROM sim_burg_economy WHERE burg_id = 1`);
   const recountedWf = typeof recountCheck.rows[0].workforce === "string"
     ? JSON.parse(recountCheck.rows[0].workforce)

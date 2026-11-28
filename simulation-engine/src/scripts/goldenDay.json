@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-28T16:01:58.751Z",
-  "note": "hand gathering follows the wild and drains it, buildings double the yield at a fifth of the damage, biome wild goods and farm products",
+  "recordedAt": "2026-11-28T17:39:23.420Z",
+  "note": "buildings are projects paid in A/B/C and worked off by builders; granaries, churches, schools, theatres; tiers from civic buildings",
   "fingerprint": {
-    "burgs": "b9a5962bf514bfd9805f0f23dc563e8d",
+    "burgs": "4e82125e4e99fb62e386ae4beb914c9e",
     "cells": "33f6e85db5d9e84dd43674345b780ddb",
-    "agents": "0302487b167f71c9ff4103680356f2e2",
-    "people": "e2a6ffedfac51f3cfc0cd3d8b3ca6ba2",
-    "events": "46cf45d0f11613b88021b3f2bfae16bc",
-    "shipments": "dd157ac574c671e883bf9ce9f51fdc4a",
-    "cohorts": "bc1200f653d6793143744992d804bb3b",
+    "agents": "f62d53c21a0e6efda8d51e245f99301a",
+    "people": "1f78289a2e916ed57c16f16211c42fbf",
+    "events": "13ef0f00d67c582d914e44926e5ab628",
+    "shipments": "07623c78734b673175c01942ac893524",
+    "cohorts": "0c0eeee9088f0d44d1bf57075caaf58e",
     "scheduled": ""
   }
 }

@@ -180,6 +180,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const plotCreates: Array<Extract<Delta, { kind: "regionalPlot.create" }>> = [];
   const nutrientSets: Array<Extract<Delta, { kind: "marine.setNutrients" }>> = [];
   const ecologySets: Array<Extract<Delta, { kind: "ecology.setCells" }>> = [];
+  const projectCreates: Array<Extract<Delta, { kind: "buildProject.create" }>> = [];
+  const projectProgress: Array<Extract<Delta, { kind: "buildProject.progress" }>> = [];
   const overlayAdds: Array<Extract<Delta, { kind: "overlay.add" }>> = [];
   const standingAdjusts: Array<Extract<Delta, { kind: "standing.adjust" }>> = [];
   const endWarFactions = new Set<number>();
@@ -428,6 +430,12 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
         break;
       case "ecology.setCells":
         ecologySets.push(d);
+        break;
+      case "buildProject.create":
+        projectCreates.push(d);
+        break;
+      case "buildProject.progress":
+        projectProgress.push(d);
         break;
       case "overlay.add":
         overlayAdds.push(d);
@@ -2329,6 +2337,26 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_active_projects = (counts.sim_active_projects || 0) + (res.rowCount || activeProjectCreates.length);
   }
 
+  // 36a. building projects: progress (finished ones removed), then new ones
+  for (const d of projectProgress) {
+    if (d.ids.length === 0) continue;
+    await db.query(
+      `UPDATE sim_build_projects p SET work_remaining = u.w FROM unnest($1::int[], $2::real[]) AS u(id, w) WHERE p.id = u.id`,
+      [d.ids, d.workRemaining]
+    );
+    const done = await db.query(`DELETE FROM sim_build_projects WHERE id = ANY($1::int[]) AND work_remaining <= 0`, [d.ids]);
+    counts.sim_build_projects = (counts.sim_build_projects || 0) + (done.rowCount || 0);
+  }
+  if (projectCreates.length > 0) {
+    const res = await db.query(
+      `INSERT INTO sim_build_projects (burg_id, building, count, work_remaining, started_tick)
+       SELECT * FROM unnest($1::int[], $2::text[], $3::int[], $4::real[], $5::int[])`,
+      [projectCreates.map((d) => d.burgId), projectCreates.map((d) => d.building), projectCreates.map((d) => d.count),
+       projectCreates.map((d) => d.work), projectCreates.map((d) => d.tick)]
+    );
+    counts.sim_build_projects = (counts.sim_build_projects || 0) + (res.rowCount || 0);
+  }
+
   // 36b. ecology.setCells (the week's plants, prey, predators, apex and blight, one bulk update)
   for (const d of ecologySets) {
     if (d.cellIds.length === 0) continue;
@@ -2369,6 +2397,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   if (ruinStripBurgIds.size > 0) {
     const stripIds = Array.from(ruinStripBurgIds).sort((a, b) => a - b);
     const plotRes = await db.query(`DELETE FROM sim_regional_plots WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    await db.query(`DELETE FROM sim_build_projects WHERE burg_id = ANY($1::int[])`, [stripIds]);
     counts.sim_regional_plots = (counts.sim_regional_plots || 0) + (plotRes.rowCount || 0);
     const infraRes = await db.query(`DELETE FROM sim_infrastructure WHERE burg_id = ANY($1::int[])`, [stripIds]);
     counts.sim_infrastructure = (counts.sim_infrastructure || 0) + (infraRes.rowCount || 0);

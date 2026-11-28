@@ -323,6 +323,21 @@ export type Delta =
       upsert?: boolean | undefined;
     }
   | {
+      /** A building project started (materials already paid); builders work off `work` worker-days. */
+      kind: "buildProject.create";
+      burgId: number;
+      building: string;
+      count: number;
+      work: number;
+      tick: number;
+    }
+  | {
+      /** The day's building work: each project's work left; projects at 0 are finished and removed. */
+      kind: "buildProject.progress";
+      ids: number[];
+      workRemaining: number[];
+    }
+  | {
       /** The week's ecology for many cells at once (macro/ecology/step.ts); arrays line up with cellIds. */
       kind: "ecology.setCells";
       cellIds: number[];

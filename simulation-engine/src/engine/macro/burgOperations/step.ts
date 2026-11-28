@@ -29,12 +29,25 @@ import {
   BUILDER_PROFESSIONS,
   employedWorkforce,
   hasAnyHomes,
-  planHomeBuilds,
+  homeShortfall,
   ROUGH_HUT_ECO_DAMAGE,
   startingHomes,
   WORKER_SIZE,
 } from "./housing.js";
 import { econPop } from "./types.js";
+import {
+  buildCapacity,
+  CIVIC_TYPES,
+  civicEffects,
+  pay,
+  planProject,
+  progressProjects,
+  RECIPES,
+  startingCivic,
+  tierFromBuildings,
+  type BuildingType,
+  type Project,
+} from "./buildings.js";
 import type {
   ActiveProjectCreateSpec,
   BurgEventSpec,
@@ -256,6 +269,13 @@ export function stepBurgOperations(
   const tags: BurgTagSpec[] = [];
   const workforceDirtyBurgs = new Set<number>();
   const infraBuilds = new Map<string, InfraBuildSpec>();
+  const projectsByBurg = new Map<number, Project[]>();
+  for (const p of snap.buildProjects || []) {
+    if (!projectsByBurg.has(p.burgId)) projectsByBurg.set(p.burgId, []);
+    projectsByBurg.get(p.burgId)!.push({ id: p.id, building: p.building as BuildingType, count: p.count, workRemaining: p.workRemaining });
+  }
+  const projectProgress: Array<{ id: number; workRemaining: number }> = [];
+  const newProjects: Array<{ burgId: number; building: string; count: number; work: number }> = [];
   const ecoMaxReductions = new Map<number, number>();
   const cellEcoDeltas = new Map<number, number>();
   const plantDrain = new Map<number, number>();
@@ -304,6 +324,12 @@ export function stepBurgOperations(
       addInfra(start.type, start.count);
     }
     const housing = assessHousing({ totalPop, infra: bInfra, profMap: burg.workforce });
+    // Civic buildings (buildings.ts). A town with none yet starts with granaries for everyone and the civic
+    // buildings its tier implies, so nobody falls a tier the day this rule arrives.
+    if (!CIVIC_TYPES.some((k) => bInfra.has(k))) {
+      for (const [k, n] of Object.entries(startingCivic(burg.urbanTier, housing.workers))) addInfra(k, n || 0);
+    }
+    const civic = civicEffects(bInfra, housing.workers, burg.unrest || 0);
     // Beggars hold no job: the town works with its housed share of every trade.
     const profMap = employedWorkforce(burg.workforce, housing.workers > 0 ? housing.housed / housing.workers : 1);
     if (process.env.TICK_PROFILE === "1") {
@@ -316,7 +342,8 @@ export function stepBurgOperations(
     const inventory: Record<string, number> = { ...burg.inventory };
     const systemicEffects = evaluateBurgInventoryEffects(inventory);
     const chaosIntensity = chaosIntensityMap.get(burg.cellId) || 0;
-    const workEfficiency = computeWorkEfficiency(burg, chaosIntensity);
+    // Schools make every trade a little better at its work.
+    const workEfficiency = computeWorkEfficiency(burg, chaosIntensity) * civic.skill;
     const { primarySlots, craftedSlots } = parseResourceProfile(burg, goodKeyById);
 
     const primaryRes = runPrimaryProduction({
@@ -413,21 +440,56 @@ export function stepBurgOperations(
       inventory,
     });
 
-    planAutoInfrastructureBuilds({
-      burg,
-      requiredInfraBuilds: primaryRes.requiredInfraBuilds,
-      inventory,
-      infraBuilds,
-      ecoMaxReductions,
-    });
-
+    // Building (buildings.ts): the day's work goes into the town's projects; finished ones stand from today.
     let builders = 0;
     for (const [prof, c] of profMap) if (BUILDER_PROFESSIONS.has(prof)) builders += c.records;
-    const homeBuilds = planHomeBuilds({ housing, urbanTier: burg.urbanTier, builders, inventory });
-    for (const [type, n] of homeBuilds) addInfra(type, n);
-    if (homeBuilds.rough && burg.cellId) {
-      cellEcoDeltas.set(burg.cellId, (cellEcoDeltas.get(burg.cellId) || 0) + homeBuilds.rough * ROUGH_HUT_ECO_DAMAGE);
+    const projects = projectsByBurg.get(burg.burgId) || [];
+    const stillOpen: Project[] = [];
+    for (const r of progressProjects(projects, buildCapacity(builders))) {
+      projectProgress.push({ id: r.project.id, workRemaining: r.done ? 0 : Math.round(r.workRemaining * 100) / 100 });
+      if (!r.done) { stillOpen.push({ ...r.project, workRemaining: r.workRemaining }); continue; }
+      addInfra(r.project.building, r.project.count);
+      // New workings shrink the wild the cell can carry, as before.
+      if (["FARM", "CAMP", "QUARRY", "MINE"].includes(r.project.building) && burg.cellId) {
+        ecoMaxReductions.set(burg.cellId, (ecoMaxReductions.get(burg.cellId) || 0) + r.project.count);
+      }
     }
+    // One new project a day at most, the most pressing the town can pay for (homes first).
+    const plan = planProject({
+      workers: housing.workers,
+      urbanTier: burg.urbanTier,
+      infra: bInfra,
+      projects: stillOpen,
+      inventory,
+      homeShortfall: homeShortfall(housing),
+      workNeeds: new Map(Array.from(primaryRes.requiredInfraBuilds.entries())),
+      unrest: burg.unrest || 0,
+    });
+    if (plan) {
+      const r = RECIPES[plan.building];
+      pay(inventory, r, plan.count);
+      newProjects.push({ burgId: burg.burgId, building: plan.building, count: plan.count, work: r.work * plan.count });
+    }
+    // With beggars, no materials and no homes under way, the homeless rough out a hut a day from the land.
+    const isHome = (b: string) => b === "HUT" || b === "HOUSE" || b === "TENEMENT";
+    const homesUnderWay = stillOpen.some((p) => isHome(p.building)) || (plan !== null && isHome(plan.building));
+    if (housing.beggars > 0 && !homesUnderWay) {
+      addInfra("HUT", 1);
+      if (burg.cellId) cellEcoDeltas.set(burg.cellId, (cellEcoDeltas.get(burg.cellId) || 0) + ROUGH_HUT_ECO_DAMAGE);
+    }
+    // A town's tier follows its civic buildings (a rise is told by the settlement-boom event in health.ts).
+    const builtTier = tierFromBuildings(bInfra);
+    if (builtTier < burg.urbanTier) {
+      const names = ["", "Hamlet", "Village", "Town", "City"];
+      events.push({
+        tick,
+        type: "BURG_URBAN_DECLINE",
+        message: `${burg.name} has lost the halls of a ${names[burg.urbanTier]}, and is a ${names[builtTier]} again.`,
+        tier: "MINOR",
+        burgId: burg.burgId,
+      });
+    }
+    burg.urbanTier = builtTier;
     if (housing.beggarShare >= 0.1 && (tick + burg.burgId) % 30 === 0) {
       events.push({
         tick,
@@ -496,19 +558,23 @@ export function stepBurgOperations(
       inventory,
       newActiveProjects,
       events,
+      // Tiers now come from buildings; this only settles the town's architecture.
+      startProjects: false,
     });
 
     foodWhenProcessed.set(burg.burgId, burg.food || 0);
     const capped = applyGranaryAndCirculationCaps(
       (burg.food || 0) + foodFlowRes.foodDelta,
       upgradeRes.newWealth,
-      econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned })
+      econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned }),
+      civic.granaryDays
     );
     let newFood = capped.newFood;
     const newWealth = capped.newWealth;
     const newHealth = Math.floor(Math.min(100, Math.max(0, (burg.health || 100) + maintRes.healthDelta)));
-    const beggarRes = beggarPressure(housing.beggarShare);
-    const newUnrest = Math.floor(Math.min(100, Math.max(0, (burg.unrest || 0) + maintRes.unrestDelta + beggarRes.unrestDelta)));
+    // A church's charity keeps part of the beggars from crime and despair; faith and theatre calm the town.
+    const beggarRes = beggarPressure(housing.beggarShare * (1 - civic.charity));
+    const newUnrest = Math.floor(Math.min(100, Math.max(0, (burg.unrest || 0) + maintRes.unrestDelta + beggarRes.unrestDelta + civic.unrestDelta)));
     const newCrime = Math.floor(Math.min(100, Math.max(0, (burg.crimeRate || 0) + remedyRes.crimeDelta + beggarRes.crimeDelta)));
 
     const crisisRes = evaluateCivicAndCrisisEvents({
@@ -660,6 +726,12 @@ export function stepBurgOperations(
       deltas.push({ kind: "outlawFaction.adjust", outlawId: oId, manpowerDelta: mpDelta });
     }
   }
+
+  if (projectProgress.length > 0) {
+    projectProgress.sort((a, b) => a.id - b.id);
+    deltas.push({ kind: "buildProject.progress", ids: projectProgress.map((p) => p.id), workRemaining: projectProgress.map((p) => p.workRemaining) });
+  }
+  for (const p of newProjects) deltas.push({ kind: "buildProject.create", burgId: p.burgId, building: p.building, count: p.count, work: p.work, tick });
 
   const infraList = Array.from(infraBuilds.values()).sort(
     (a, b) => a.burgId - b.burgId || a.type.localeCompare(b.type)

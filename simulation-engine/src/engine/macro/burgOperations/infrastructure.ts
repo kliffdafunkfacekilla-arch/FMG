@@ -100,6 +100,8 @@ export function evaluateUrbanTierUpgrade(opts: {
   inventory: Record<string, number>;
   newActiveProjects: ActiveProjectCreateSpec[];
   events: BurgEventSpec[];
+  /** false: only settle the architecture (tiers come from buildings, buildings.ts). */
+  startProjects?: boolean;
 }): { newWealth: number; archType: string } {
   const { burg, tick, activeProjectsSet, inventory, newActiveProjects, events } = opts;
   let newWealth = opts.newWealth;
@@ -116,7 +118,7 @@ export function evaluateUrbanTierUpgrade(opts: {
     else archType = "WOOD";
   }
 
-  if (pop >= popThreshold) {
+  if (opts.startProjects !== false && pop >= popThreshold) {
     const getBest = (mats: string[], req: number): string | null => {
       let best: string | null = null;
       let max = -1;

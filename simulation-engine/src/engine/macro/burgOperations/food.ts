@@ -238,14 +238,16 @@ export function resolveStarvation(opts: {
 export function applyGranaryAndCirculationCaps(
   food: number,
   wealth: number,
-  pop: number
+  pop: number,
+  /** Days of food the town's stores hold (buildings.ts storeDays); GRANARY_DAYS when granaries serve all. */
+  granaryDays: number = GRANARY_DAYS
 ): { newFood: number; newWealth: number } {
   let newFood = Math.floor(Math.max(0, food));
   let newWealth = Math.floor(Math.max(0, wealth));
 
   // A granary holds a lean stretch's worth (Cropfade into Dimfreeze is 192 days of short harvests). At 25 days
   // the summer surplus rotted before autumn, stores were empty by mid-winter and up to 185 towns starved.
-  const maxGranary = Math.max(1200, pop * GRANARY_DAYS);
+  const maxGranary = Math.max(1200, pop * granaryDays);
   if (newFood > maxGranary) {
     newFood -= Math.floor((newFood - maxGranary) * 0.1);
   }
