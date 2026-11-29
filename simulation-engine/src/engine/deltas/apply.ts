@@ -205,6 +205,9 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const paragonCorruptions = new Map<number, number>();
   const factionUpdates = new Map<number, { treasury: NumAcc; fiscalSet: boolean; fiscalJson: string | null }>();
   const factionUnitUpdates = new Map<number, { count: number; status: string }>();
+  const factionUnitCreates: Array<Extract<Delta, { kind: "factionUnit.create" }>> = [];
+  const armyOrderCreates: Array<Extract<Delta, { kind: "armyOrder.create" }>> = [];
+  const armyOrderUpdates = new Map<number, Extract<Delta, { kind: "armyOrder.update" }>>();
   const diplomacyUpserts = new Map<string, { factionAId: number; factionBId: number; status: string; tension: number }>();
   const lairUpdates = new Map<
     number,
@@ -567,6 +570,15 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       }
       case "factionUnit.update":
         factionUnitUpdates.set(d.unitId, { count: d.count, status: d.status });
+        break;
+      case "factionUnit.create":
+        factionUnitCreates.push(d);
+        break;
+      case "armyOrder.create":
+        armyOrderCreates.push(d);
+        break;
+      case "armyOrder.update":
+        armyOrderUpdates.set(d.orderId, d);
         break;
       case "diplomacy.upsert":
         diplomacyUpserts.set(`${d.factionAId}:${d.factionBId}`, {
@@ -2130,6 +2142,58 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       ]
     );
     counts.sim_faction_units = (counts.sim_faction_units || 0) + (res.rowCount || 0);
+  }
+
+  // 31b. New companies, and the army's orders (macro/military/army.ts)
+  if (factionUnitCreates.length > 0) {
+    const res = await db.query(
+      `INSERT INTO sim_faction_units (faction_id, unit_type, count, status, location_cell_id, experience)
+       SELECT unnest($1::int[]), unnest($2::text[]), unnest($3::int[]), 'ACTIVE', unnest($4::int[]), 0`,
+      [
+        factionUnitCreates.map((d) => d.factionId),
+        factionUnitCreates.map((d) => d.unitType),
+        factionUnitCreates.map((d) => Math.round(d.count)),
+        factionUnitCreates.map((d) => d.cellId),
+      ]
+    );
+    counts.sim_faction_units = (counts.sim_faction_units || 0) + (res.rowCount || 0);
+  }
+  if (armyOrderCreates.length > 0) {
+    const res = await db.query(
+      `INSERT INTO sim_army_orders (faction_id, burg_id, cell_id, order_kind, unit_kind, people, status, days_left, created_tick)
+       SELECT unnest($1::int[]), unnest($2::int[]), unnest($3::int[]), unnest($4::text[]), unnest($5::text[]),
+              unnest($6::int[]), unnest($7::text[]), unnest($8::int[]), unnest($9::int[])`,
+      [
+        armyOrderCreates.map((d) => d.factionId),
+        armyOrderCreates.map((d) => d.burgId),
+        armyOrderCreates.map((d) => d.cellId),
+        armyOrderCreates.map((d) => d.orderKind),
+        armyOrderCreates.map((d) => d.unitKind),
+        armyOrderCreates.map((d) => Math.round(d.people)),
+        armyOrderCreates.map((d) => d.status),
+        armyOrderCreates.map((d) => Math.round(d.daysLeft)),
+        armyOrderCreates.map((d) => d.tick),
+      ]
+    );
+    counts.sim_army_orders = (counts.sim_army_orders || 0) + (res.rowCount || 0);
+  }
+  if (armyOrderUpdates.size > 0) {
+    const ids = Array.from(armyOrderUpdates.keys()).sort((a, b) => a - b);
+    const res = await db.query(
+      `UPDATE sim_army_orders AS o
+       SET status = v.status, days_left = v.days_left, people = COALESCE(v.people, o.people), unit_kind = COALESCE(v.unit_kind, o.unit_kind)
+       FROM (SELECT unnest($1::int[]) AS id, unnest($2::text[]) AS status, unnest($3::int[]) AS days_left, unnest($4::int[]) AS people,
+                    unnest($5::text[]) AS unit_kind) AS v
+       WHERE o.id = v.id`,
+      [
+        ids,
+        ids.map((id) => armyOrderUpdates.get(id)!.status),
+        ids.map((id) => Math.round(armyOrderUpdates.get(id)!.daysLeft)),
+        ids.map((id) => (armyOrderUpdates.get(id)!.people !== undefined ? Math.round(armyOrderUpdates.get(id)!.people!) : null)),
+        ids.map((id) => armyOrderUpdates.get(id)!.unitKind ?? null),
+      ]
+    );
+    counts.sim_army_orders = (counts.sim_army_orders || 0) + (res.rowCount || 0);
   }
 
   // 32. sim_diplomacy

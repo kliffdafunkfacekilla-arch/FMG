@@ -42,6 +42,10 @@ export const popFlowTally = {
   /** People in towns living on subsistence today, and the food those towns grew themselves. */
   popOnSubsistence: 0,
   townsOnSubsistence: 0,
+  /** Where the other losses go: into the town's garrison, and occupation riots and reprisals. */
+  toGarrison: 0,
+  fromGarrison: 0,
+  occupationDeaths: 0,
 };
 export function resetPopFlowTally(): void {
   for (const k of Object.keys(popFlowTally) as (keyof typeof popFlowTally)[]) popFlowTally[k] = 0;

@@ -301,6 +301,18 @@ export async function prepareAndLoadBurgOperations(
     infrastructure,
     activeProjects,
     factionKnowledge: await loadFactionKnowledge(client),
+    armyOrders: (await client.query(
+      `SELECT o.id, o.faction_id, o.burg_id, o.cell_id, o.order_kind, o.unit_kind, o.people, o.status, o.days_left, o.created_tick,
+              c.center_x, c.center_y
+       FROM sim_army_orders o LEFT JOIN sim_cells c ON c.id = o.cell_id
+       WHERE o.status NOT IN ('DONE', 'CANCELLED') ORDER BY o.id`
+    ).catch(() => ({ rows: [] as any[] }))).rows.map((r: any) => ({
+      id: Number(r.id), factionId: Number(r.faction_id), burgId: r.burg_id === null ? null : Number(r.burg_id),
+      cellId: r.cell_id === null ? null : Number(r.cell_id), orderKind: String(r.order_kind) as "RAISE" | "DISBAND",
+      unitKind: r.unit_kind === null ? null : String(r.unit_kind), people: Number(r.people) || 0, status: String(r.status),
+      daysLeft: Number(r.days_left) || 0, createdTick: Number(r.created_tick) || 0,
+      ...(r.center_x !== null ? { x: Number(r.center_x), y: Number(r.center_y) } : {}),
+    })),
     factionTreasury: Object.fromEntries(
       (await client.query(`SELECT id, COALESCE(treasury, 0)::float8 AS t FROM sim_factions`)).rows.map((r: any) => [Number(r.id), Number(r.t) || 0])
     ),

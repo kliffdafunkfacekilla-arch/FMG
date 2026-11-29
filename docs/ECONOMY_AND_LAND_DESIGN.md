@@ -309,7 +309,7 @@ In `macro/aquatic/relocate.ts`. The map places every town on land, but the Coast
 | Town tiers | **Built (step 4).** A church makes a village; church, granary and school a town; and a theatre a city. The old 20-day tier projects no longer start. Every town began with the civic buildings its tier implied, so none fell a tier | Metropolis |
 | Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it |
 | Underwater towns | **Built** (§7.5), in `macro/aquatic/`. The Theocracy, Meridian Chain, Devil's Island, Sump-Kin and Opal-Wallow found towns in the marine zones they can live in; they gather fish, pearls, blubber, salt and sea-floor stone by zone, and build on the sea floor, with coral in place of timber. Most of the Theocracy's towns live under the sea (§7.6), and the regional map draws them | — |
-| Soldiers | **Built (step 5),** in `burgOperations/soldiers.ts`. A town keeps 1% of its people under arms in peace and 3% at war (outposts none), training 12 a day from its own people when it has 10+ days of food (arms, or coin it can spare) and disbanding surplus in peace. Soldiers live in barracks (240 each) or take homes; the town feeds them and pays 1/120 coin a soldier a day. Garrisons are now saved each day, and deserters from a hungry garrison or an unpaid regiment go home to their towns. At war, every 12 days the faction levies half of each garrison above its last 12 into its smallest regiment until its regiments hold 3% of its people; in peace, a tenth of any army above 1% comes home every 12 days | Regiments coming home after a war; soldiers' own trades and skills |
+| Soldiers | **Built (step 5; armies redone 2026-11-29, §11.5),** in `burgOperations/soldiers.ts` and `macro/military/army.ts`. Every village and larger town keeps one garrison of 96 (8 workers, four watches of two), trained 12 a day from its own people; soldiers above it go home at once. Armies are raised only by faction order: at war the faction orders companies of 96 from its towns (largest first, one per 5,000 people) until its regiments reach 3% of its people; each town raises the best company it can (foot, archers, riders, battle-mages, airships) with that unit's building, goods and 8 workers, trains it, and the faction then feeds and pays it. In peace a tenth of any army above 1% stands down every 12 days. Soldiers who stand down or desert become people again: 75% home, 10% abroad, 15% bandits. Attacks are fought by regiments; garrisons and regiments stationed in a town defend it | Soldiers' own trades and skills; per-person choices from their personalities |
 | Knowledge | **Built (step 6),** in `macro/knowledge/`. Factions earn knowledge points (never lost) from growth, towns' new tiers, battles, sieges, wars survived, disasters survived, schools, trade with wiser factions, and theft from wiser rivals (§10). Points set a level 1–10 in the three canon tiers; each level gives a small boon (battle strength, tools, building yield, stores, markets, builders, and archers, riders, mages and airships), and every faction has a signature boon at 3, 6 and 9 | The level shown in the observer; towns asking the market for arms materials |
 
 ---
@@ -392,9 +392,23 @@ These override anything marked *(proposed)* earlier in this document.
    - each beggar adds a little crime and unrest;
    - a church or granary can feed them, at a cost to its stores;
    - beggars fill the first job and home that open up.
-5. **Soldiers:**
-   - **in barracks**, the town feeds and pays them;
-   - **on campaign, in camps**, their faction feeds and pays them.
+5. **Soldiers** *(redone 2026-11-29)*:
+   - **One standing garrison** in every village and larger town: 8 workers (96 people), four watches of two. The town feeds and pays it, and it never marches.
+   - **Armies only by faction order.** At war the faction orders companies of 96 from its towns, the largest first, one per 5,000 people, until its regiments reach 3% of its people. Each town raises the most advanced company it can:
+
+     | Company | Building | Town | Goods | Training |
+     |---|---|---|---|---|
+     | Foot | barracks | any | 8 arms (or iron, bronze, copper; or 3 coin a set) | 12 days |
+     | Archers | archery range | village | 4 arms, 20 wood or rope | 18 days |
+     | Riders | stables | town | 24 horses or camels, 8 tack or leather, 6 arms | 24 days |
+     | Battle-mages | mage tower (and a school) | town | 16 aether, incense or candles | 36 days |
+     | Airships | sky-dock | city | 20 sails, 20 rope or tar, 40 wood or coral | 48 days |
+
+     Knowledge unlocks archers, riders, mages and airships (§10). A town that cannot raise its best raises the next it can. It builds the unit's building if it lacks one (a quarter of the building's work added to training), pays the goods, and gives 8 workers of its people. Once trained, the company joins the faction's regiments where it was raised, and the faction feeds and pays it. An order a town cannot fill in 120 days lapses.
+   - **In peace** a faction keeps 1% of its people under arms and stands down a tenth of the rest every 12 days.
+   - **Battles:** the attacker's regiments fight (half of each committed). The town's garrison and any regiments stationed there defend it. Losses fall in proportion, and conquerors leave a garrison of their survivors in the town.
+   - **Nobody vanishes.** Soldiers who stand down, or desert an unpaid regiment, become people again where they are: 75% go home to the nearest town of their faction, 10% seek a new life in the nearest foreign town, 15% turn bandit. Deserters from a starving garrison rejoin its people. Only death takes a soldier out of the count.
+   - This replaced garrisons of 1% (3% at war) that factions levied half of every 12 days. Towns trained about 216 soldiers a day to refill them, and deserters were sent back into the biggest towns' garrisons.
 6. **Settlers can found towns.** Migrants and outcasts can found brand-new towns in empty regions. Wild regions are not locked until an outpost reaches them.
 7. **The map stays as it is, and counts as the whole globe.** `Ostraka_full.map` is treated as spanning pole to pole, so every size in §2 holds without regenerating.
    - The engine never reads the map's latitude, so nothing in the sim changes.

@@ -77,6 +77,7 @@ export interface TickResult {
     profile?: Record<string, { sql: string; ms: number; calls: number }[]>;
     /** With TICK_PROFILE=1: how much each step changed the towns' total population (births minus losses). */
     popByStep?: Record<string, number>;
+    soldiersByStep?: Record<string, number>;
     totalMs: number;
 }
 
@@ -125,6 +126,12 @@ async function runTick(): Promise<TickResult> {
     // Profiling only: the raw query keeps this out of the step's query budget.
     const townPop = async (): Promise<number> =>
         Number((await rawQuery(`SELECT COALESCE(SUM(COALESCE(pop_null,0) + COALESCE(pop_attuned,0)),0)::bigint AS p FROM sim_burg_economy`)).rows[0].p);
+    // Soldiers in town garrisons and faction regiments, to see which step moves or loses them.
+    const soldiersByStep: Record<string, number> = {};
+    const soldierTotal = async (): Promise<number> =>
+        Number((await rawQuery(`SELECT
+            COALESCE((SELECT SUM(v::numeric) FROM sim_burg_economy, jsonb_each_text(CASE WHEN military_forces ~ '^\{' THEN military_forces::jsonb ELSE '{}'::jsonb END) e(k, v) WHERE v ~ '^-?[0-9.]+$'), 0)
+          + COALESCE((SELECT SUM(count) FROM sim_faction_units), 0) AS s`)).rows[0].s);
     const timings: Record<string, number> = {};
     const queries: Record<string, number> = {};
     let stepNo = 0;
@@ -141,6 +148,7 @@ async function runTick(): Promise<TickResult> {
         const emit: DeltaEmitter = (d: Delta) => { pending.push(d); };
         await rawQuery(`SAVEPOINT ${sp}`);
         const popBefore = profiling ? await townPop() : 0;
+        const soldiersBefore = profiling ? await soldierTotal() : 0;
         let thrown: any = null;
         try {
             await fn(emit);
@@ -165,6 +173,8 @@ async function runTick(): Promise<TickResult> {
         if (profiling) {
             const change = (await townPop()) - popBefore;
             if (change !== 0) popByStep[name] = (popByStep[name] || 0) + change;
+            const sChange = (await soldierTotal()) - soldiersBefore;
+            if (sChange !== 0) soldiersByStep[name] = (soldiersByStep[name] || 0) + sChange;
         }
     };
 
@@ -374,6 +384,7 @@ async function runTick(): Promise<TickResult> {
             return {
                 status: failedAgents.length ? "partial" : "success", currentTick: tick, failedAgents, timings, queries, totalMs,
                 popByStep: profiling ? popByStep : undefined,
+                soldiersByStep: profiling ? soldiersByStep : undefined,
                 profile: profiling ? [...shapes.values()].reduce((acc: any, s) => { (acc[s.step] ||= []).push({ sql: s.sql, ms: Math.round(s.ms), calls: s.calls }); acc[s.step].sort((a: any, b: any) => b.ms - a.ms); acc[s.step].splice(5); return acc; }, {}) : undefined
             } as TickResult;
         });

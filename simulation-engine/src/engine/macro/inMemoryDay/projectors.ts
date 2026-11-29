@@ -722,6 +722,8 @@ export function projectFactionPlanningSnapshot(
       is_capital: b.isCapital,
       cell_id: b.cellId,
       inventory: m.stockpiles.get(b.burgId) || {},
+      urban_tier: b.urbanTier,
+      parent_burg_id: b.parentBurgId,
     }));
 
   const units = Array.from(m.factionUnits.values())

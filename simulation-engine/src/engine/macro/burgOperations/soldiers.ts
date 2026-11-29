@@ -7,6 +7,7 @@
  * faction's regiments on campaign are fed and paid by the faction (factions/step.ts).
  */
 import { WORKER_SIZE } from "./housing.js";
+import { garrisonFor } from "../military/army.js";
 import type { UnitKind } from "../knowledge/rules.js";
 
 /** Soldiers one barracks houses (20 workers). */
@@ -39,13 +40,13 @@ export function footKey(military: Record<string, number>): string {
   return "infantry";
 }
 
-/** Soldiers a town wants: a share of its people, in whole workers; at least one worker in a village or more. */
+/**
+ * Soldiers a town keeps: one standing garrison (macro/military/army.ts) of eight workers, four watches of two, in
+ * every village and larger town; none in hamlets and outposts. War does not change it: armies are raised by the
+ * faction's orders, not by swelling the garrisons.
+ */
 export function garrisonTarget(opts: { people: number; urbanTier: number; atWar: boolean; isSatellite: boolean }): number {
-  if (opts.isSatellite) return 0;
-  const share = opts.atWar ? WAR_GARRISON_SHARE : PEACE_GARRISON_SHARE;
-  const workers = Math.round((opts.people * share) / WORKER_SIZE);
-  const floor = opts.urbanTier >= 2 ? 1 : 0;
-  return Math.max(floor, workers) * WORKER_SIZE;
+  return garrisonFor(opts.urbanTier, opts.isSatellite);
 }
 
 export interface GarrisonDay {
@@ -80,8 +81,9 @@ export function garrisonDay(opts: {
   if (opts.soldiers < opts.target && fed && opts.people > WORKER_SIZE * 4) {
     if (opts.arms >= TRAIN_ARMS) { out.trained = WORKER_SIZE; out.armsUsed = TRAIN_ARMS; }
     else if (opts.wealth >= TRAIN_WEALTH + TRAIN_COIN_RESERVE) { out.trained = WORKER_SIZE; out.wealthUsed = TRAIN_WEALTH; }
-  } else if (!opts.atWar && opts.soldiers - WORKER_SIZE >= Math.max(WORKER_SIZE, opts.target * 2)) {
-    out.disbanded = WORKER_SIZE;
+  } else if (opts.soldiers - opts.target >= WORKER_SIZE) {
+    // Soldiers above the garrison go back to the town's people at once.
+    out.disbanded = Math.floor((opts.soldiers - opts.target) / WORKER_SIZE) * WORKER_SIZE;
   }
   const kept = opts.soldiers + out.trained - out.disbanded;
   out.pay = Math.round(kept * PAY_PER_SOLDIER * 100) / 100;

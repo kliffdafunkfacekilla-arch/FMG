@@ -14,7 +14,7 @@ export async function loadFactionPlanning(
   const burgRes = await client.query(`
     SELECT b.burg_id, b.pop_null, COALESCE(b.pop_attuned, 0)::int AS pop_attuned, c.faction_id, b.unrest, b.crime_rate, b.food, b.health,
            b.military_forces, b.wealth, b.port, b.citadel, b.walls, b.plaza, b.temple, b.shanty, b.is_capital, c.id as cell_id,
-           s.complex_inventory AS inventory
+           s.complex_inventory AS inventory, b.urban_tier, b.parent_burg_id
     FROM sim_burg_economy b
     JOIN sim_cells c ON b.cell_id = c.id
     LEFT JOIN sim_industrial_stockpiles s ON s.burg_id = b.burg_id
@@ -22,6 +22,9 @@ export async function loadFactionPlanning(
     ORDER BY b.burg_id
   `);
   const unitRes = await client.query(`SELECT * FROM sim_faction_units ORDER BY id`);
+  const orderRes = await client.query(
+    `SELECT burg_id, count(*)::int AS n FROM sim_army_orders WHERE order_kind = 'RAISE' AND status <> 'DONE' AND burg_id IS NOT NULL GROUP BY burg_id`
+  ).catch(() => ({ rows: [] as any[] }));
   const paragonRes = await client.query(`SELECT * FROM sim_paragons WHERE faction_id IS NOT NULL ORDER BY id`);
   const diploRes = await client.query(`SELECT * FROM sim_diplomacy ORDER BY faction_a_id, faction_b_id`);
   const bordersRes = await client.query(`SELECT * FROM sim_faction_borders ORDER BY id`);
@@ -54,5 +57,6 @@ export async function loadFactionPlanning(
     diplomacy,
     borders,
     cellTagsByCell,
+    openRaiseOrders: Object.fromEntries(orderRes.rows.map((r: any) => [Number(r.burg_id), Number(r.n)])),
   };
 }

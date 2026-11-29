@@ -16,7 +16,7 @@ function fnv1a32(str: string): number {
   return h >>> 0;
 }
 
-function pickShuffledOutlawAndSiphon(
+export function pickShuffledOutlawAndSiphon(
   workingOutlaws: WorkingOutlaw[],
   outlawManpowerDeltas: Map<number, number>,
   delta: number,

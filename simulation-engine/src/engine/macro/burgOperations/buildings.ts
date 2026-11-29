@@ -14,7 +14,9 @@ export type BuildingType =
   | "HUT" | "HOUSE" | "TENEMENT"
   | "FARM" | "CAMP" | "QUARRY" | "MINE"
   | "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE" | "MARKET"
-  | "BARRACKS";
+  | "BARRACKS"
+  // Where a town raises its faction's companies (macro/military/army.ts): archery range, stables, mage tower, sky-dock.
+  | "RANGE" | "STABLES" | "MAGE_TOWER" | "SKY_DOCK";
 
 export interface Recipe {
   a: number;
@@ -39,6 +41,10 @@ export const RECIPES: Record<BuildingType, Recipe> = {
   THEATRE: { a: 40, b: 40, c: 10, work: 50 },
   MARKET: { a: 30, b: 20, c: 4, work: 30 },
   BARRACKS: { a: 20, b: 30, c: 6, work: 30 },
+  RANGE: { a: 20, b: 10, c: 2, work: 20 },
+  STABLES: { a: 30, b: 20, c: 4, work: 30 },
+  MAGE_TOWER: { a: 20, b: 60, c: 12, work: 60 },
+  SKY_DOCK: { a: 80, b: 40, c: 20, work: 80 },
 };
 
 export type CivicType = "GRANARY" | "CHURCH" | "SCHOOL" | "THEATRE" | "MARKET";

@@ -45,6 +45,8 @@ import {
   trainedKind,
 } from "./soldiers.js";
 import { keepArms } from "../knowledge/arms.js";
+import { COMPANY_BY_KIND, COMPANY_SIZE, eligibleCompanies, raiseCost, splitDisband, type CompanyKind, type CompanySpec } from "../military/army.js";
+import { pickShuffledOutlawAndSiphon } from "./health.js";
 import { assessLabour, planRecruits, spareForRecruits, type RecruitDonor, type RecruitOffer } from "./labour.js";
 import { boonsFor, knowledgeLevel, type Boons } from "../knowledge/rules.js";
 
@@ -61,6 +63,7 @@ function parseMilitary(raw: unknown): Record<string, number> {
 }
 import {
   buildCapacity,
+  canAfford,
   CIVIC_TYPES,
   civicEffects,
   pay,
@@ -162,6 +165,9 @@ export function settleMigrants(
   }
   return { settled: settledTotal, lostOnRoad, events };
 }
+
+/** Days a town may take to gather a company's goods and people before the order lapses. */
+const RAISE_GIVE_UP_DAYS = 120;
 
 /**
  * Pure inter-burg daily operations step function (zero DB, zero UI, zero async_hooks).
@@ -323,6 +329,15 @@ export function stepBurgOperations(
   // Workers go where their town needs them (labour.ts): farm crews and food trades first.
   const cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }> = [];
   const recruitOffers: RecruitOffer[] = [];
+  // The army's orders (macro/military/army.ts).
+  const armyDeltas: Delta[] = [];
+  const raiseByBurg = new Map<number, NonNullable<typeof snap.armyOrders>>();
+  for (const o of snap.armyOrders || []) {
+    if (o.orderKind !== "RAISE" || o.burgId === null) continue;
+    const list = raiseByBurg.get(o.burgId) || [];
+    list.push(o);
+    raiseByBurg.set(o.burgId, list);
+  }
   const recruitDonors: RecruitDonor[] = [];
   const emptiedFamineBurgs: number[] = [];
   const emptiedRuinedBurgs: number[] = [];
@@ -396,6 +411,7 @@ export function stepBurgOperations(
     const chaosIntensity = chaosIntensityMap.get(burg.cellId) || 0;
     // Schools make every trade a little better at its work.
     const workEfficiency = computeWorkEfficiency(burg, chaosIntensity) * civic.skill;
+    const foodWorkEfficiency = computeWorkEfficiency(burg, chaosIntensity, { food: true }) * civic.skill;
     const { primarySlots, craftedSlots } = parseResourceProfile(burg, goodKeyById);
 
     const primaryRes = runPrimaryProduction({
@@ -404,6 +420,7 @@ export function stepBurgOperations(
       bInfra,
       primarySlots,
       workEfficiency,
+      foodWorkEfficiency,
       currentSeason,
       winterResilience: systemicEffects.winterResilience,
       isFlooded: floodedCellSet.has(burg.cellId),
@@ -642,6 +659,7 @@ export function stepBurgOperations(
     });
     popNullDelta += occRes.popNullDeltaInc;
     departedDead += occRes.departedDeadInc;
+    if (process.env.TICK_PROFILE === "1") popFlowTally.occupationDeaths += Math.max(0, -occRes.popNullDeltaInc);
 
     // Train soldiers from the town's people, or disband the surplus back into it; then pay the garrison.
     const garrisonBefore = JSON.stringify(military);
@@ -665,15 +683,89 @@ export function stepBurgOperations(
       const kind = trainedKind({ military, units: kb.units, inventory, urbanTier: burg.urbanTier, hasSchool: (bInfra.get("SCHOOL") || 0) > 0 });
       military[kind] = (military[kind] || 0) + gd.trained;
       popNullDelta -= gd.trained;
+      if (process.env.TICK_PROFILE === "1") popFlowTally.toGarrison += gd.trained;
       cohortRetireReqs.push({ burgId: burg.burgId, people: gd.trained });
       workforceDirtyBurgs.add(burg.burgId);
     }
     if (gd.disbanded > 0) {
-      const dk = disbandKind(military);
-      military[dk] = Math.max(0, (military[dk] || 0) - gd.disbanded);
-      burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + gd.disbanded;
+      // From the largest units first, until the surplus is home; only soldiers actually there go back.
+      let left = gd.disbanded;
+      let home = 0;
+      while (left > 0) {
+        const dk = disbandKind(military);
+        const take = Math.min(left, Math.max(0, military[dk] || 0));
+        if (take <= 0) break;
+        military[dk] = (military[dk] || 0) - take;
+        left -= take;
+        home += take;
+      }
+      burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + home;
+      if (process.env.TICK_PROFILE === "1") popFlowTally.fromGarrison += home;
     }
     if (gd.armsUsed > 0) inventory.arms = Math.max(0, (inventory.arms || 0) - gd.armsUsed);
+    // Companies the faction ordered this town to raise: the unit's building, its goods and eight workers, then training.
+    for (const o of raiseByBurg.get(burg.burgId) || []) {
+      if (o.status === "GATHERING") {
+        if (tick - o.createdTick > RAISE_GIVE_UP_DAYS) {
+          armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "CANCELLED", daysLeft: 0 });
+          continue;
+        }
+        // The town must be able to spare eight workers and still keep four times as many.
+        if (totalPop + popNullDelta < COMPANY_SIZE * 5) continue;
+        // The most advanced company it can raise now, down to foot soldiers: the building (or its cost), the goods,
+        // and coin for any arms it can neither find nor forge.
+        const underwater = burg.settlementType === "UNDERSEA";
+        let spec: CompanySpec | null = null;
+        let coin = 0;
+        for (const c of eligibleCompanies({ urbanTier: burg.urbanTier, known: kb.units, hasSchool: (bInfra.get("SCHOOL") || 0) > 0 })) {
+          const r = RECIPES[c.building as keyof typeof RECIPES];
+          if (!(bInfra.get(c.building) || 0) && (!r || !canAfford(inventory, r, 1, underwater))) continue;
+          const cost = raiseCost(c, inventory, burg.wealth || 0);
+          if (!cost) continue;
+          spec = c;
+          coin = cost.coin;
+          break;
+        }
+        if (!spec) continue;
+        let buildDays = 0;
+        if (!(bInfra.get(spec.building) || 0)) {
+          const r = RECIPES[spec.building as keyof typeof RECIPES];
+          pay(inventory, r, 1, underwater);
+          addInfra(spec.building, 1);
+          buildDays = Math.ceil(r.work / 4);
+        }
+        if (coin > 0) burg.wealth = Math.max(0, (burg.wealth || 0) - coin);
+        for (const g of spec.goods) {
+          let left = g.amount;
+          for (const k of g.keys.slice().sort((a, b) => (inventory[b] || 0) - (inventory[a] || 0) || a.localeCompare(b))) {
+            const use = Math.min(left, Math.max(0, inventory[k] || 0));
+            inventory[k] = (inventory[k] || 0) - use;
+            left -= use;
+            if (left <= 0) break;
+          }
+        }
+        popNullDelta -= COMPANY_SIZE;
+        cohortRetireReqs.push({ burgId: burg.burgId, people: COMPANY_SIZE });
+        workforceDirtyBurgs.add(burg.burgId);
+        armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "TRAINING", daysLeft: spec.trainDays + buildDays, unitKind: spec.kind });
+      } else if (o.status === "TRAINING") {
+        const left = o.daysLeft - 1;
+        if (left > 0) {
+          armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "TRAINING", daysLeft: left });
+          continue;
+        }
+        const spec = COMPANY_BY_KIND.get((o.unitKind || "infantry") as CompanyKind) || COMPANY_BY_KIND.get("infantry")!;
+        armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "DONE", daysLeft: 0 });
+        armyDeltas.push({ kind: "factionUnit.create", factionId: o.factionId, unitType: spec.unitType, count: o.people, cellId: burg.cellId });
+        events.push({
+          tick,
+          type: "COMPANY_RAISED",
+          tier: "MINOR",
+          burgId: burg.burgId,
+          message: `A company of ${o.people} ${spec.kind === "infantry" ? "foot soldiers" : spec.unitType} finished training in ${burg.name} and joined its faction's regiments.`,
+        });
+      }
+    }
     // The garrison keeps the best arms its faction knows and the town holds the material for (knowledge/arms.ts).
     keepArms(kb.armsTier, inventory, soldierCount(military));
     const garrisonAfter = JSON.stringify(military);
@@ -859,6 +951,47 @@ export function stepBurgOperations(
       if (fid > 0 && paid > 0) deltas.push({ kind: "faction.update", factionId: fid, treasuryDelta: -paid });
     }
   }
+
+  // Soldiers who stood down or deserted become people again (macro/military/army.ts): most go home to the nearest
+  // town of their faction, some flee to another people's nearest town, some turn bandit. Only death removes them.
+  {
+    const updateById = new Map(burgUpdates.map((u) => [u.burgId, u]));
+    const living = burgUpdates.filter((u) => (u.popNull || 0) + (u.popAttuned || 0) > 0 && !(burgById.get(u.burgId)?.name || "").startsWith("[Ruin]"));
+    const nearest = (o: { x?: number | undefined; y?: number | undefined }, pred: (b: WorkingBurg) => boolean): number | null => {
+      let best: number | null = null;
+      let bestD = Number.POSITIVE_INFINITY;
+      for (const u of living) {
+        const b = burgById.get(u.burgId);
+        if (!b || !pred(b)) continue;
+        const d = o.x !== undefined && o.y !== undefined && b.x !== undefined && b.y !== undefined ? (b.x - o.x) ** 2 + (b.y - o.y) ** 2 : 1e18 + b.burgId;
+        if (d < bestD) { bestD = d; best = b.burgId; }
+      }
+      return best;
+    };
+    for (const o of (snap.armyOrders || []).filter((x) => x.orderKind === "DISBAND")) {
+      const split = splitDisband(o.people, random);
+      const home = nearest(o, (b) => (b.occupierFactionId || b.factionId) === o.factionId);
+      const abroad = nearest(o, (b) => (b.occupierFactionId || b.factionId) !== o.factionId);
+      let toHome = split.home;
+      const bandits = pickShuffledOutlawAndSiphon(workingOutlaws, outlawManpowerDeltas, split.bandit, random);
+      toHome += split.bandit - bandits;
+      if (abroad !== null) updateById.get(abroad)!.popGrowthPool = (updateById.get(abroad)!.popGrowthPool || 0) + split.abroad;
+      else toHome += split.abroad;
+      const target = home ?? abroad;
+      if (target !== null) updateById.get(target)!.popGrowthPool = (updateById.get(target)!.popGrowthPool || 0) + toHome;
+      armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "DONE", daysLeft: 0 });
+      if (o.people >= 96 && target !== null) {
+        events.push({
+          tick,
+          type: "SOLDIERS_HOME",
+          tier: "MINOR",
+          burgId: target,
+          message: `${o.people} soldiers left the colours: ${toHome} went home to ${burgById.get(target)?.name ?? "their towns"}, ${abroad !== null ? split.abroad : 0} sought a new life abroad and ${bandits} took to the roads as bandits.`,
+        });
+      }
+    }
+  }
+  deltas.push(...armyDeltas);
 
   for (const u of burgUpdates) {
     deltas.push({

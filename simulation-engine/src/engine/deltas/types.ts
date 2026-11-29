@@ -537,6 +537,36 @@ export type Delta =
       status: string;
     }
   | {
+      /** A new company joins a faction's regiments (macro/military/army.ts). */
+      kind: "factionUnit.create";
+      factionId: number;
+      unitType: string;
+      count: number;
+      cellId: number | null;
+    }
+  | {
+      /** A faction's order to a town to raise a company, or soldiers standing down at a place (army.ts). */
+      kind: "armyOrder.create";
+      factionId: number;
+      burgId: number | null;
+      cellId: number | null;
+      orderKind: "RAISE" | "DISBAND";
+      unitKind: string | null;
+      people: number;
+      status: string;
+      daysLeft: number;
+      tick: number;
+    }
+  | {
+      kind: "armyOrder.update";
+      orderId: number;
+      status: string;
+      daysLeft: number;
+      people?: number | undefined;
+      /** The company the town settled on raising (army.ts), once it starts training. */
+      unitKind?: string | undefined;
+    }
+  | {
       kind: "diplomacy.upsert";
       factionAId: number;
       factionBId: number;

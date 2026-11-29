@@ -125,6 +125,21 @@ export interface BurgOpSnap {
   inventory: Record<string, number>;
 }
 
+export interface ArmyOrderSnap {
+  id: number;
+  factionId: number;
+  burgId: number | null;
+  cellId: number | null;
+  orderKind: "RAISE" | "DISBAND";
+  unitKind: string | null;
+  people: number;
+  status: string;
+  daysLeft: number;
+  createdTick: number;
+  x?: number | undefined;
+  y?: number | undefined;
+}
+
 export interface BurgOperationsSnapshot {
   tick: number;
   loreDate: string;
@@ -141,6 +156,8 @@ export interface BurgOperationsSnapshot {
   factionsAtWar?: number[];
   /** Knowledge points of each faction (macro/knowledge); its boons help its towns. */
   factionKnowledge?: Record<number, number>;
+  /** Open army orders (sim_army_orders; macro/military/army.ts): companies to raise, and soldiers standing down. */
+  armyOrders?: ArmyOrderSnap[];
   /** Each faction's treasury, which pays a broke town's offers for farm workers (labour.ts). */
   factionTreasury?: Record<number, number>;
   /** Buildings under construction (sim_build_projects). */

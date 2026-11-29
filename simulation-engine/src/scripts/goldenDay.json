@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-29T16:56:22.548Z",
-  "note": "workers go where needed; births follow being fed; fair departures",
+  "recordedAt": "2026-11-29T22:14:35.833Z",
+  "note": "garrisons of 96, armies by faction order, soldiers return as people; food work unslowed by unrest",
   "fingerprint": {
-    "burgs": "624e959294029e8ed325f60745ae1f04",
+    "burgs": "d0abead92b27b51e3780cf5e52b5dcc3",
     "cells": "be77f6163bb1e275f58cd5598386c9cd",
     "agents": "f62d53c21a0e6efda8d51e245f99301a",
     "people": "1f78289a2e916ed57c16f16211c42fbf",
     "events": "13ef0f00d67c582d914e44926e5ab628",
     "shipments": "07623c78734b673175c01942ac893524",
-    "cohorts": "e57d5b5996fe609d416f432fbff6f33d",
+    "cohorts": "7ea42dcaa5ef49a2bb6b03d8e950abc6",
     "scheduled": ""
   }
 }

@@ -58,6 +58,9 @@ const KNOWN_KINDS = new Set<string>([
   "faction.update",
   "faction.knowledge",
   "factionUnit.update",
+  "factionUnit.create",
+  "armyOrder.create",
+  "armyOrder.update",
   "diplomacy.upsert",
   "fringeLair.update",
   "fringeLair.delete",
@@ -751,6 +754,24 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         if (err) structuralErrors.set(i, err);
         else if (d.points < 0) structuralErrors.set(i, "faction.knowledge cannot take knowledge away");
         else factionIds.add(d.factionId);
+        break;
+      }
+      case "factionUnit.create": {
+        const err = finiteOrReject([["factionId", d.factionId], ["count", d.count]]);
+        if (err || !d.unitType || d.count <= 0) structuralErrors.set(i, err || "factionUnit.create needs a unit type and soldiers");
+        else factionIds.add(d.factionId);
+        break;
+      }
+      case "armyOrder.create": {
+        const err = finiteOrReject([["factionId", d.factionId], ["people", d.people], ["daysLeft", d.daysLeft]]);
+        if (err || (d.orderKind !== "RAISE" && d.orderKind !== "DISBAND") || d.people < 0 || !d.status) {
+          structuralErrors.set(i, err || "armyOrder.create needs RAISE or DISBAND, people and a status");
+        } else factionIds.add(d.factionId);
+        break;
+      }
+      case "armyOrder.update": {
+        const err = finiteOrReject([["orderId", d.orderId], ["daysLeft", d.daysLeft]]);
+        if (err || !d.status) structuralErrors.set(i, err || "armyOrder.update needs a status");
         break;
       }
       case "factionUnit.update": {
@@ -1525,6 +1546,18 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
           treasurySet: d.treasurySet !== undefined ? Math.max(0, Math.round(d.treasurySet)) : undefined,
           treasuryDelta: d.treasuryDelta !== undefined ? Math.round(d.treasuryDelta) : undefined,
         });
+        break;
+
+      case "factionUnit.create":
+      case "armyOrder.create":
+        if (!validFactions.has(d.factionId)) {
+          rejected.push({ delta: d, reason: `Unknown factionId ${d.factionId}` });
+          break;
+        }
+        ok.push(d);
+        break;
+      case "armyOrder.update":
+        ok.push(d);
         break;
 
       case "factionUnit.update":

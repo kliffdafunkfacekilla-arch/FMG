@@ -1544,6 +1544,8 @@ function testFactionPlanningUnit() {
       ],
       units: [
         { id: 101, faction_id: 1, count: 12, status: "ACTIVE" }, // insolvent -> disbands
+        // Attacks are fought by regiments, not garrisons (macro/military/army.ts): half of what survives the desertion marches.
+        { id: 102, faction_id: 1, unit_type: "infantry", count: 200, status: "ACTIVE", location_cell_id: 100 },
       ],
       paragons: [
         { id: 1, faction_id: 1, title: "EMPEROR", name: "Kael", traits: ["CONQUEROR"], corruption_score: 0 },

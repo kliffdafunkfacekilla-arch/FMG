@@ -102,13 +102,20 @@ export function computeWorkforceSummary(
   };
 }
 
-export function computeWorkEfficiency(burg: WorkingBurg, chaosIntensity: number): number {
+/**
+ * How well a town's workers work today. Unrest and sickness slow the workshops and the town's trades, but not its
+ * food work (`food`): hungry people work to get food as hard as ever, if not harder. Before, unrest at 100 (which
+ * famine itself brings) cut farmers to a quarter, and a starving city could never feed itself again.
+ */
+export function computeWorkEfficiency(burg: WorkingBurg, chaosIntensity: number, opts: { food?: boolean } = {}): number {
   let workEfficiency = 1.0;
   if (burg.occupierFactionId) workEfficiency *= 0.5;
-  if (burg.unrest >= 80) workEfficiency *= 0.25;
-  else if (burg.unrest >= 60) workEfficiency *= 0.6;
-  if (burg.health < 40) workEfficiency *= 0.5;
-  else if (burg.health < 65) workEfficiency *= 0.8;
+  if (!opts.food) {
+    if (burg.unrest >= 80) workEfficiency *= 0.25;
+    else if (burg.unrest >= 60) workEfficiency *= 0.6;
+    if (burg.health < 40) workEfficiency *= 0.5;
+    else if (burg.health < 65) workEfficiency *= 0.8;
+  }
   if (chaosIntensity >= 70) workEfficiency *= Math.max(0.25, 1 - (chaosIntensity / 100) * 0.5);
   return Math.max(0.1, Math.min(1.0, workEfficiency));
 }
@@ -181,6 +188,8 @@ export function runPrimaryProduction(opts: {
   stocks?: WildStocks | undefined;
   /** The town's cell biome, for the wild goods hand gatherers find. */
   biome?: number | undefined;
+  /** Work efficiency for food gathering and baking, which famine's unrest and sickness do not slow. */
+  foodWorkEfficiency?: number | undefined;
   /** Its faction's knowledge boons for tools (by hand) and works (in buildings). */
   toolBoost?: number | undefined;
   worksBoost?: number | undefined;
@@ -289,7 +298,7 @@ export function runPrimaryProduction(opts: {
         goodKey: slot.key,
         covered,
         uncovered,
-        perWorker: workEfficiency * seasonFactor * basePerRecord,
+        perWorker: (role.isFood ? opts.foodWorkEfficiency ?? workEfficiency : workEfficiency) * seasonFactor * basePerRecord,
         stocks,
         biome: opts.biome ?? 0,
         isFarm: reqInfra === "FARM",
@@ -321,7 +330,7 @@ export function runPrimaryProduction(opts: {
   if (foodProduced > 0) {
     const foodProcessors =
       (profMap.get("Baker")?.records || 0) + (profMap.get("Grain Miller")?.records || 0);
-    foodProduced += Math.floor(foodProcessors * 12 * workEfficiency * seasonMod * climateHarvestMod);
+    foodProduced += Math.floor(foodProcessors * 12 * (opts.foodWorkEfficiency ?? workEfficiency) * seasonMod * climateHarvestMod);
   }
 
   const luxRevenue = Math.floor(craftedCount * workEfficiency * 0.12 * (1 + burg.urbanTier * 0.2));
