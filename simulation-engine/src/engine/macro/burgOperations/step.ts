@@ -45,6 +45,7 @@ import {
   trainedKind,
 } from "./soldiers.js";
 import { keepArms } from "../knowledge/arms.js";
+import { assessLabour, planRecruits, spareForRecruits, type RecruitDonor, type RecruitOffer } from "./labour.js";
 import { boonsFor, knowledgeLevel, type Boons } from "../knowledge/rules.js";
 
 /** A garrison as stored (JSON text or object), with lower-case unit names. */
@@ -319,6 +320,10 @@ export function stepBurgOperations(
   const newActiveProjects: ActiveProjectCreateSpec[] = [];
   const cohortGrowthOps: Array<CohortKey & { delta: number }> = [];
   const cohortRetireReqs: Array<{ burgId: number; people: number }> = [];
+  // Workers go where their town needs them (labour.ts): farm crews and food trades first.
+  const cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }> = [];
+  const recruitOffers: RecruitOffer[] = [];
+  const recruitDonors: RecruitDonor[] = [];
   const emptiedFamineBurgs: number[] = [];
   const emptiedRuinedBurgs: number[] = [];
   // People who left a starving or ruined town today; they are settled elsewhere after every burg is done.
@@ -457,6 +462,41 @@ export function stepBurgOperations(
       military,
       farmLevel: bInfra.get("FARM") || 0,
     });
+    if (process.env.TICK_PROFILE === "1") {
+      popFlowTally.foodProduced += primaryRes.foodProduced;
+      popFlowTally.foodEaten += primaryRes.foodProduced - (foodFlowRes.foodDelta - foodFlowRes.marketBought - foodFlowRes.feederHauled - foodFlowRes.subsistence - (foodFlowRes.receivedTribute?.food || 0));
+      popFlowTally.foodBought += foodFlowRes.marketBought;
+      popFlowTally.foodHauled += foodFlowRes.feederHauled;
+      popFlowTally.foodSubsistence += foodFlowRes.subsistence;
+      if (foodFlowRes.subsistence > 0) {
+        popFlowTally.popOnSubsistence += totalPop;
+        popFlowTally.townsOnSubsistence += 1;
+      }
+    }
+
+    // Fill the farms' crews and, in a hungry town, its food trades (labour.ts).
+    const labour = assessLabour({
+      workforce: burg.workforce,
+      infra: bInfra,
+      primarySlots,
+      foodProduced: primaryRes.foodProduced,
+      foodNeed: econPop(burg) + soldierCount(military) * 1.2,
+      foodStored: burg.food || 0,
+      underwater: burg.settlementType === "UNDERSEA",
+    });
+    for (const r of labour.retrain) {
+      cohortRetrainReqs.push({ burgId: burg.burgId, from: r.from, to: r.to, people: r.workers * WORKER_SIZE });
+      workforceDirtyBurgs.add(burg.burgId);
+    }
+    if (labour.unfilled > 0 && labour.neededTrade) {
+      recruitOffers.push({
+        burgId: burg.burgId, factionId: factionId || 0, trade: labour.neededTrade, workers: labour.unfilled,
+        wealth: burg.wealth || 0, x: burg.x, y: burg.y,
+      });
+    } else if (!labour.hungry && labour.vacancies === 0 && !burg.name.startsWith("[Ruin]")) {
+      const spare = spareForRecruits(burg.workforce);
+      if (spare > 0) recruitDonors.push({ burgId: burg.burgId, factionId: factionId || 0, spare, x: burg.x, y: burg.y });
+    }
 
     let popNullDelta = 0;
     const popAttunedDelta = 0;
@@ -701,6 +741,8 @@ export function stepBurgOperations(
       newHealth,
       newUnrest,
       starvationDeaths: starveRes.starvationDeaths,
+      livingOnScraps: foodFlowRes.subsistence > 0,
+      neededTrade: labour.neededTrade,
       popNullDelta,
       popAttunedDelta,
       departedDead,
@@ -780,6 +822,43 @@ export function stepBurgOperations(
 
   const settled = settleMigrants(emigrants, burgUpdates, burgById);
   for (const e of settled.events) events.push({ ...e, tick });
+
+  // Farms no town could crew from its own people: their officials (or faction) pay a worker of a nearby town of
+  // the same faction to come (labour.ts). The worker leaves its town and joins the farm's town tomorrow, where it
+  // takes up the farm (new arrivals take the trade their town needs, populationLedger.ts).
+  const recruits = planRecruits(recruitOffers, recruitDonors, new Map(Object.entries(snap.factionTreasury || {}).map(([k, v]) => [Number(k), Number(v) || 0])));
+  if (recruits.length > 0) {
+    const updateById = new Map(burgUpdates.map((u) => [u.burgId, u]));
+    const factionPaid = new Map<number, number>();
+    for (const r of recruits) {
+      const from = updateById.get(r.fromBurgId);
+      const to = updateById.get(r.toBurgId);
+      if (!from || !to) continue;
+      const pop = (from.popNull || 0) + (from.popAttuned || 0);
+      if (pop <= r.people) continue;
+      const nullTake = Math.round((r.people * (from.popNull || 0)) / pop);
+      from.popNull = Math.max(0, (from.popNull || 0) - nullTake);
+      from.popAttuned = Math.max(0, (from.popAttuned || 0) - (r.people - nullTake));
+      cohortRetireReqs.push({ burgId: r.fromBurgId, people: r.people });
+      to.popGrowthPool = (to.popGrowthPool || 0) + r.people;
+      if (r.paidByFaction) {
+        const f = burgById.get(r.toBurgId)?.factionId || 0;
+        factionPaid.set(f, (factionPaid.get(f) || 0) + r.bounty);
+      } else {
+        to.wealth = Math.max(0, (to.wealth || 0) - r.bounty);
+      }
+      events.push({
+        tick,
+        type: "FARM_HANDS_RECRUITED",
+        tier: "MINOR",
+        burgId: r.toBurgId,
+        message: `${burgById.get(r.toBurgId)?.name ?? "A town"} ${r.paidByFaction ? "and its faction" : ""} paid ${r.bounty} coin to bring a crew of ${r.people} from ${burgById.get(r.fromBurgId)?.name ?? "a neighbouring town"} to work its empty farm as ${r.trade.toLowerCase()}s.`.replace("  ", " "),
+      });
+    }
+    for (const [fid, paid] of [...factionPaid].sort((a, b) => a[0] - b[0])) {
+      if (fid > 0 && paid > 0) deltas.push({ kind: "faction.update", factionId: fid, treasuryDelta: -paid });
+    }
+  }
 
   for (const u of burgUpdates) {
     deltas.push({
@@ -912,6 +991,7 @@ export function stepBurgOperations(
     deltas,
     cohortGrowthOps,
     cohortRetireReqs,
+    cohortRetrainReqs: cohortRetrainReqs.filter((r) => r.people > 0 && r.from !== r.to),
     emptiedFamineBurgs,
     emptiedRuinedBurgs,
   };

@@ -1,5 +1,5 @@
 import type { Delta } from "../../deltas/types.js";
-import type { CohortKey } from "../../entities/population.js";
+import { planRetrainOps, takeProportional, type CohortKey } from "../../entities/population.js";
 import type { PromoteBatchSpec } from "../../lod/promote.js";
 import type {
   InMemoryBurg,
@@ -196,31 +196,36 @@ export function retireCohortsInMemory(
     const avail = rows.reduce((s, r) => s + r.count, 0);
     if (avail <= 0 || wanted <= 0) continue;
 
-    let remaining = Math.min(wanted, avail);
-    const taken = new Array<number>(rows.length).fill(0);
-    for (let i = 0; i < rows.length && remaining > 0; i++) {
-      const share = Math.min(rows[i]!.count, Math.floor((wanted * rows[i]!.count) / avail));
-      if (share > 0) {
-        taken[i] = (taken[i] ?? 0) + share;
-        remaining -= share;
-      }
-    }
-    while (remaining > 0) {
-      let progressed = false;
-      for (let i = 0; i < rows.length && remaining > 0; i++) {
-        if (taken[i]! < rows[i]!.count) {
-          taken[i]! += 1;
-          remaining -= 1;
-          progressed = true;
-        }
-      }
-      if (!progressed) break;
-    }
+    const taken = takeProportional(rows.map((r) => r.count), wanted);
     for (let i = 0; i < rows.length; i++) {
       if (taken[i]! > 0) ops.push({ ...rows[i]!, delta: -taken[i]! });
     }
   }
   applyCohortOpsInMemory(world, ops);
+}
+
+/** Retrains workers between trades in memory, as retrainCohortsBatch does in the database. */
+export function retrainCohortsInMemory(
+  world: WorldSnapshot,
+  reqs: Array<{ burgId: number; from: string; to: string; people: number }>
+): void {
+  if (reqs.length === 0) return;
+  const burgs = new Set(reqs.map((r) => r.burgId));
+  const froms = new Set(reqs.map((r) => r.from));
+  const rows: InMemoryCohort[] = [];
+  for (const c of world.mutable.cohorts.values()) {
+    if (burgs.has(c.burgId) && froms.has(c.profession) && c.allegiance === "CIVILIAN" && c.ageBand === "ADULT" && c.count > 0) rows.push({ ...c });
+  }
+  rows.sort(
+    (a, b) =>
+      a.burgId - b.burgId ||
+      b.count - a.count ||
+      a.profession.localeCompare(b.profession) ||
+      a.species.localeCompare(b.species) ||
+      a.sparkTier.localeCompare(b.sparkTier) ||
+      (a.isNull === b.isNull ? 0 : a.isNull ? -1 : 1)
+  );
+  applyCohortOpsInMemory(world, planRetrainOps(rows, reqs));
 }
 
 export function zeroBurgsCohortsInMemory(

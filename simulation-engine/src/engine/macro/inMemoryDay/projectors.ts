@@ -593,6 +593,7 @@ export function prepareAndProjectBurgOperations(
     activeProjects,
     outlaws,
     occupierTraitsByFactionEntries,
+    factionTreasury: Object.fromEntries([...m.factions.values()].map((f) => [f.id, Number(f.treasury) || 0])),
   };
 }
 

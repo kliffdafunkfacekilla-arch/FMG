@@ -30,6 +30,7 @@ import {
   applyDeltasInMemory,
   promoteFromCohortInMemory,
   retireCohortsInMemory,
+  retrainCohortsInMemory,
   zeroBurgsCohortsInMemory,
 } from "./applyMemory.js";
 import { cloneWorldSnapshot } from "./cloneWorld.js";
@@ -127,6 +128,7 @@ export function runInMemoryDay(
     yearlyAgingAdultMap: isYearEnd(tick) ? ADULT_TRADE_MAP : null,
     cohortGrowthOps: [],
     cohortRetireReqs: [],
+    cohortRetrainReqs: [],
     zeroBurgsPrePromote: [],
     zeroBurgsPost: [],
     promotedCitizens: [],
@@ -236,6 +238,10 @@ export function runInMemoryDay(
       if (out.cohortRetireReqs.length > 0) {
         retireCohortsInMemory(world, out.cohortRetireReqs);
         sideEffects.cohortRetireReqs.push(...out.cohortRetireReqs);
+      }
+      if (out.cohortRetrainReqs.length > 0) {
+        retrainCohortsInMemory(world, out.cohortRetrainReqs);
+        sideEffects.cohortRetrainReqs.push(...out.cohortRetrainReqs);
       }
       if (out.emptiedFamineBurgs.length > 0) {
         zeroBurgsCohortsInMemory(world, out.emptiedFamineBurgs, "DECEASED", "Perished in famine.");

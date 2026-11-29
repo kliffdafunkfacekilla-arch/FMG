@@ -69,6 +69,19 @@ Every job is useful, and each one draws on the same pool of workers. A town that
   - *(proposed)* A beggar does no job, eats from charity or the granary, and adds a little crime and unrest.
   - *(proposed)* A beggar takes the first job and home that open up.
 
+### 3.4 Workers go where they are needed (built 2026-11-29)
+In `burgOperations/labour.ts`. A town that finds it needs food fills those jobs, as a real town would.
+- **Farms always have a crew.** Every level of FARM keeps at least 2 workers of the town's farm trades (under the sea, every sea farm keeps 2 fishers). When one dies or leaves, the farm still runs, and the empty place is filled before any other job in the town.
+- **A hungry town retrains into food.** A town is hungry when it grows less than 105% of what it eats and its granaries hold less than 30 days. It moves one worker a day, plus one for every 60 workers it has, into its main food trade.
+  - Labourers and drifters go first, all at once if need be. Then the town's largest trades give one worker each a day.
+  - It never empties a trade, and never takes its guards, healers, priests, magistrates or scribes.
+  - A town whose goods include no food (a mining town) cannot farm its way out; it buys bread.
+- **New adults take the trade their town needs.** A town short of farm hands or food raises its young, and receives its arrivals, as farmers (or fishers). Otherwise they choose a trade as before.
+- **Recruiting from elsewhere.** A town that cannot crew its farms from its own people posts an offer of 15 coin. A broke town's faction pays it from the treasury. A crew of 12 labourers comes from the nearest town of the same faction (within 400 map units) that can spare them, one crew a day, and takes up the farm.
+- **Births follow being fed.** A town has children as long as nobody starved that day, at 60% of the full rate while it lives on scraps from its own land.
+  - Before, births needed food left over at the end of the day. A short town is topped up by scraps only to exactly nothing, so it never starved and never had children; by day 34,000, 422 of 449 towns lived like this and births had fallen to a quarter of deaths.
+- **Departures are fair.** People who die or leave are taken from every group of the town in proportion. The remainder used to come from the largest groups first, one person each, which wore the biggest trades (usually the farmers) down over thousands of days.
+
 ---
 
 ## 4. Gathering and ecology
@@ -286,7 +299,7 @@ In `macro/aquatic/relocate.ts`. The map places every town on land, but the Coast
 
 | Piece | In the code now | Gap |
 |---|---|---|
-| Workers | **Built (step 1).** One record is one worker of 12 people in every town (`WORKER_SIZE`) | Give each record one job (today a record keeps the profession it was born with) |
+| Workers | **Built (step 1).** One record is one worker of 12 people in every town (`WORKER_SIZE`). Workers go where they are needed (§3.4): farms keep a crew of 2 a level, hungry towns retrain into food, new adults take the needed trade, and towns hire farm hands from their neighbours | — |
 | Merchants, priests, entertainers | **Built (step 5).** Civic buildings need staff: 2 priests a church, 3 players a theatre (labourers stand in), 2 scribes a school, 2 merchants a market; an understaffed one does only its staffed share. Markets (500 workers each, 200+ worker towns) bring in coin. Players are now born like other trades | Workers choosing their trade |
 | Homes, beggars | **Built (step 1),** in `burgOperations/housing.ts`. Huts (1 worker), houses (2), tenements (4) are `sim_infrastructure` rows; a farm level houses up to 10 farm workers. Towns start housed, build from A/B/C stores (1 a day + 1 per 5 builders), and rough out 1 hut a day from the land when they have beggars and no materials (2 eco damage). Beggars do no job and add crime/unrest | Church/granary feeding beggars (step 4); home sizes tuned |
 | Gathering, ecology | **Built (step 3b),** in `burgOperations/gathering.ts`. By hand, crops, timber and grazing draw on the town cell's plants, hunting on its prey, and fishing on the nearest sea cell's fish: the yield follows the stock (a fifth in hunted-out land, up to 1.2x in thick wild) and drains it (0.003 a worker a day). A building doubles the yield whatever the wild holds and does a fifth of the damage. Each biome adds a wild good for hand gatherers (taiga furs, desert dates, savanna ivory...); farms add milk (cattle, +40% food), oil (olives), wax (honey) and tack (horses) | Ecology per regional cell; a regional cell's own stock |

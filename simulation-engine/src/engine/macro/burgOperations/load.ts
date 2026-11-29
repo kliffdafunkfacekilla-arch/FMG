@@ -301,6 +301,9 @@ export async function prepareAndLoadBurgOperations(
     infrastructure,
     activeProjects,
     factionKnowledge: await loadFactionKnowledge(client),
+    factionTreasury: Object.fromEntries(
+      (await client.query(`SELECT id, COALESCE(treasury, 0)::float8 AS t FROM sim_factions`)).rows.map((r: any) => [Number(r.id), Number(r.t) || 0])
+    ),
     factionsAtWar: (await client.query(
       `SELECT faction_a_id AS f FROM sim_diplomacy WHERE status = 'WAR' UNION SELECT faction_b_id FROM sim_diplomacy WHERE status = 'WAR'`
     )).rows.map((r: any) => Number(r.f)),

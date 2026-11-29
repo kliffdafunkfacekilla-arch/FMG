@@ -4,6 +4,7 @@ import { getWorkplaceForProfession } from "../economy/goodCatalog.js";
 import {
   adjustCohortsBatch,
   retireFromCohortsBatch,
+  retrainCohortsBatch,
   zeroBurgsCohorts,
 } from "../entities/population.js";
 import { prepareAndLoadBurgOperations } from "../macro/burgOperations/load.js";
@@ -42,6 +43,9 @@ export async function runBurgOperationsAgent(
   }
   if (out.cohortRetireReqs.length > 0) {
     await retireFromCohortsBatch(client, out.cohortRetireReqs);
+  }
+  if (out.cohortRetrainReqs.length > 0) {
+    await retrainCohortsBatch(client, out.cohortRetrainReqs);
   }
   if (out.emptiedFamineBurgs.length > 0) {
     await zeroBurgsCohorts(client, out.emptiedFamineBurgs, "DECEASED", "Perished in famine.");

@@ -499,6 +499,8 @@ export interface InMemoryDaySideEffects {
   yearlyAgingAdultMap: Record<string, string> | null;
   cohortGrowthOps: Array<CohortKey & { delta: number }>;
   cohortRetireReqs: Array<{ burgId: number; people: number }>;
+  /** Workers retrained between trades in a town (labour.ts). */
+  cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }>;
   zeroBurgsPrePromote: ZeroBurgCohortsSideEffect[];
   zeroBurgsPost: ZeroBurgCohortsSideEffect[];
   promotedCitizens: PromotedCitizenSideEffect[];

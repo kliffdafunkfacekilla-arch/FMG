@@ -501,6 +501,93 @@ export async function getBurgLivingTotals(
 }
 
 /**
+ * Takes `wanted` people from groups of these sizes in proportion to their size: each group gives its whole share,
+ * and the people left over (fractions) come from the groups with the largest fractions. Taking the remainder from
+ * the largest groups first, one each, wore the biggest trades (usually the farmers) down over thousands of days.
+ * Deterministic: ties go to the earlier group.
+ */
+export function takeProportional(counts: number[], wanted: number): number[] {
+  const avail = counts.reduce((s, c) => s + Math.max(0, c), 0);
+  const taken = counts.map(() => 0);
+  if (avail <= 0 || wanted <= 0) return taken;
+  const want = Math.min(Math.round(wanted), avail);
+  const frac: Array<{ i: number; f: number }> = [];
+  let remaining = want;
+  for (let i = 0; i < counts.length; i++) {
+    const c = Math.max(0, counts[i]!);
+    const exact = (want * c) / avail;
+    const whole = Math.min(c, Math.floor(exact));
+    taken[i] = whole;
+    remaining -= whole;
+    frac.push({ i, f: exact - whole });
+  }
+  frac.sort((a, b) => b.f - a.f || a.i - b.i);
+  while (remaining > 0) {
+    let progressed = false;
+    for (const { i } of frac) {
+      if (remaining <= 0) break;
+      if (taken[i]! < Math.max(0, counts[i]!)) {
+        taken[i]! += 1;
+        remaining -= 1;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return taken;
+}
+
+/**
+ * Cohort moves that retrain workers from one trade to another in a town (burgOperations/labour.ts): the adults of
+ * the old trade, in proportion across their species and sparks, take up the new one.
+ */
+export function planRetrainOps(
+  rows: Array<CohortKey & { count: number }>,
+  reqs: Array<{ burgId: number; from: string; to: string; people: number }>
+): Array<CohortKey & { delta: number }> {
+  const ops: Array<CohortKey & { delta: number }> = [];
+  const left = new Map(rows.map((r) => [cohortBucketKey(r), r.count]));
+  for (const q of reqs) {
+    const group = rows.filter((r) => r.burgId === q.burgId && r.profession === q.from && r.ageBand === "ADULT" && r.allegiance === "CIVILIAN");
+    const counts = group.map((r) => left.get(cohortBucketKey(r)) || 0);
+    const taken = takeProportional(counts, q.people);
+    for (let i = 0; i < group.length; i++) {
+      const n = taken[i]!;
+      if (n <= 0) continue;
+      const r = group[i]!;
+      left.set(cohortBucketKey(r), (left.get(cohortBucketKey(r)) || 0) - n);
+      const key: CohortKey = { burgId: r.burgId, species: r.species, profession: r.profession, ageBand: r.ageBand, sparkTier: r.sparkTier, isNull: r.isNull, allegiance: r.allegiance };
+      ops.push({ ...key, delta: -n });
+      ops.push({ ...key, profession: q.to, delta: n });
+    }
+  }
+  return ops;
+}
+
+/** Retrains workers between trades in the database (planRetrainOps). */
+export async function retrainCohortsBatch(
+  db: Db,
+  reqs: Array<{ burgId: number; from: string; to: string; people: number }>
+): Promise<number> {
+  if (reqs.length === 0) return 0;
+  const burgIds = [...new Set(reqs.map((r) => r.burgId))].sort((a, b) => a - b);
+  const res = await db.query(
+    `SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count
+     FROM population_cohorts
+     WHERE burg_id = ANY($1::int[]) AND allegiance = 'CIVILIAN' AND age_band = 'ADULT' AND count > 0 AND profession = ANY($2::text[])
+     ORDER BY burg_id ASC, count DESC, profession ASC, species ASC, spark_tier ASC, is_null DESC`,
+    [burgIds, [...new Set(reqs.map((r) => r.from))]]
+  );
+  const rows = res.rows.map((r: any) => ({
+    burgId: Number(r.burg_id), species: String(r.species), profession: String(r.profession), ageBand: String(r.age_band),
+    sparkTier: String(r.spark_tier), isNull: Boolean(r.is_null), allegiance: String(r.allegiance), count: Number(r.count),
+  }));
+  const ops = planRetrainOps(rows, reqs);
+  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  return ops.filter((o) => o.delta > 0).reduce((s, o) => s + o.delta, 0);
+}
+
+/**
  * Retires `people` living CIVILIAN cohort headcount across requested burgs deterministically
  * (proportional pass + deterministic largest-first remainder pass) in <= 3 SQL queries total.
  */
@@ -550,29 +637,7 @@ export async function retireFromCohortsBatch(
     const avail = rows.reduce((s, r) => s + r.count, 0);
     if (avail <= 0 || wanted <= 0) continue;
 
-    let remaining = Math.min(wanted, avail);
-    const taken = new Array<number>(rows.length).fill(0);
-
-    // Proportional pass
-    for (let i = 0; i < rows.length && remaining > 0; i++) {
-      const share = Math.min(rows[i]!.count, Math.floor((wanted * rows[i]!.count) / avail));
-      if (share > 0) {
-        taken[i] = (taken[i] ?? 0) + share;
-        remaining -= share;
-      }
-    }
-    // Deterministic largest-first round-robin remainder pass
-    while (remaining > 0) {
-      let progressed = false;
-      for (let i = 0; i < rows.length && remaining > 0; i++) {
-        if (taken[i]! < rows[i]!.count) {
-          taken[i]! += 1;
-          remaining -= 1;
-          progressed = true;
-        }
-      }
-      if (!progressed) break;
-    }
+    const taken = takeProportional(rows.map((r) => r.count), wanted);
 
     for (let i = 0; i < rows.length; i++) {
       if (taken[i]! > 0) {

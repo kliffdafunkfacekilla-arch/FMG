@@ -2143,7 +2143,7 @@ function testBurgOperationsUnit() {
         food: 0,
         popNull: 3,
         popAttuned: 2,
-        popGrowthPool: -5,
+        popGrowthPool: -6, // a deficit beyond its 5 people (fed by scraps, it still has a trickle of births)
         recordUnit: 12,
       }),
       makeBurg({

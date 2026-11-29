@@ -2,7 +2,7 @@ import { flushStepDeltas } from "../../deltas/index.js";
 import type { Db, Delta, RejectedDelta } from "../../deltas/types.js";
 import { goodKeyFromName, GOOD_ROLE_BY_ID } from "../../economy/goodCatalog.js";
 import { ensureRouteGraphCache, type TransportMode } from "../../economy/routeGraphRouter.js";
-import { adjustCohortsBatch, ageCohortsYearly, retireFromCohortsBatch, zeroBurgsCohorts } from "../../entities/population.js";
+import { adjustCohortsBatch, ageCohortsYearly, retireFromCohortsBatch, retrainCohortsBatch, zeroBurgsCohorts } from "../../entities/population.js";
 import { promoteBatchFromCohorts } from "../../lod/promote.js";
 import { computeChaosFlowState, lunarSurgeModifier, parseChaosFlowAnchor, type ChaosFlowAnchor, type LiveChaosFlowState } from "../chaosFlow/step.js";
 import { cohortKeyStr } from "./applyMemory.js";
@@ -1036,6 +1036,9 @@ export async function commitInMemoryDay(
   }
   if (se.cohortRetireReqs.length > 0) {
     await retireFromCohortsBatch(db, se.cohortRetireReqs);
+  }
+  if (se.cohortRetrainReqs.length > 0) {
+    await retrainCohortsBatch(db, se.cohortRetrainReqs);
   }
   for (const z of se.zeroBurgsPrePromote) {
     await zeroBurgsCohorts(db, z.burgIds, z.status, z.motivation);

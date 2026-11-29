@@ -33,10 +33,22 @@ export const popFlowTally = {
   /** Workers (12 people each) and those without a home, summed over towns. */
   workers: 0,
   beggars: 0,
+  /** Food: grown and gathered, eaten (people and garrisons), bought, drawn from feeders, and scraped from the land. */
+  foodProduced: 0,
+  foodEaten: 0,
+  foodBought: 0,
+  foodHauled: 0,
+  foodSubsistence: 0,
+  /** People in towns living on subsistence today, and the food those towns grew themselves. */
+  popOnSubsistence: 0,
+  townsOnSubsistence: 0,
 };
 export function resetPopFlowTally(): void {
   for (const k of Object.keys(popFlowTally) as (keyof typeof popFlowTally)[]) popFlowTally[k] = 0;
 }
+
+/** Share of the full birth rate in a town living on scraps from its land (fed, but with nothing put by). */
+export const SCRAPS_BIRTH_SHARE = 0.6;
 
 /** Calibrates people per citizen record and attuned share for a burg. */
 export function recordLedger(
@@ -114,6 +126,10 @@ export function stepBurgPopulationLedger(opts: {
   newHealth: number;
   newUnrest: number;
   starvationDeaths: number;
+  /** The town lived on what it scraped from its own land today (food.ts subsistence). */
+  livingOnScraps?: boolean;
+  /** The trade the town needs filled (labour.ts): its new adults take it up. */
+  neededTrade?: string | null;
   popNullDelta: number;
   popAttunedDelta: number;
   departedDead: number;
@@ -161,9 +177,14 @@ export function stepBurgPopulationLedger(opts: {
     popAttunedDelta -= loss - nullLoss;
   }
 
+  // Births follow being fed, not having food left over. A town that eats everything it grows (or scrapes from its
+  // land) and ends the day at nothing still feeds its children; it only has fewer of them. Gating births on stored
+  // food left 422 of 449 towns with deaths and no births, and the world lost a quarter of its people every 6,000 days.
+  const fed = (starvationDeaths || 0) <= 0;
   let births = 0;
-  if (newFood > 0 && newHealth >= 40 && newUnrest < 70) {
-    const annualBirthRate = 0.035 * (newHealth / 100) * (1 - newUnrest / 150);
+  if (fed && newHealth >= 40 && newUnrest < 70) {
+    const security = newFood > 0 && !opts.livingOnScraps ? 1 : SCRAPS_BIRTH_SHARE;
+    const annualBirthRate = 0.035 * security * (newHealth / 100) * (1 - newUnrest / 150);
     const dailyBirthRate = annualBirthRate / DAYS_PER_YEAR;
     births = pop * dailyBirthRate;
     if (pop < 100 && newFood > pop * 2 && random() < 0.05) {
@@ -183,9 +204,9 @@ export function stepBurgPopulationLedger(opts: {
     t.otherLosses += Math.max(0, -opts.popNullDelta);
     t.departedLeft += departedLeft;
     t.departedDead += departedDead;
-    if (!(newFood > 0 && newHealth >= 40 && newUnrest < 70)) {
+    if (!(fed && newHealth >= 40 && newUnrest < 70)) {
       t.popInNoBirthTowns += pop;
-      if (!(newFood > 0)) t.noBirthByFood += pop;
+      if (!fed) t.noBirthByFood += pop;
       else if (newHealth < 40) t.noBirthByHealth += pop;
       else t.noBirthByUnrest += pop;
     }
@@ -209,9 +230,12 @@ export function stepBurgPopulationLedger(opts: {
         : random() < 0.7
           ? "SENSITIVE"
           : "CHANNELER";
-    const prof = isMaturation
-      ? ADULT_TRADE_MAP[pickRandom(Object.keys(ADULT_TRADE_MAP), "Farm Hand", random)] || "Laborer"
-      : pickRandom(ADULT_PROFESSIONS, "Merchant Trader", random);
+    // A town short of farm hands or food raises its young to the trade it needs; otherwise they choose.
+    const prof = opts.neededTrade
+      ? opts.neededTrade
+      : isMaturation
+        ? ADULT_TRADE_MAP[pickRandom(Object.keys(ADULT_TRADE_MAP), "Farm Hand", random)] || "Laborer"
+        : pickRandom(ADULT_PROFESSIONS, "Merchant Trader", random);
 
     cohortGrowthOps.push({
       burgId: burg.burgId,

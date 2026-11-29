@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-29T00:42:27.634Z",
-  "note": "underwater towns; pearls and blubber drain the sea, not land plants",
+  "recordedAt": "2026-11-29T16:56:22.548Z",
+  "note": "workers go where needed; births follow being fed; fair departures",
   "fingerprint": {
-    "burgs": "6750c4216980f26d4d6a6de01aebf654",
+    "burgs": "624e959294029e8ed325f60745ae1f04",
     "cells": "be77f6163bb1e275f58cd5598386c9cd",
     "agents": "f62d53c21a0e6efda8d51e245f99301a",
     "people": "1f78289a2e916ed57c16f16211c42fbf",
     "events": "13ef0f00d67c582d914e44926e5ab628",
     "shipments": "07623c78734b673175c01942ac893524",
-    "cohorts": "20bf428f07009716d3da6d46dfa084d5",
+    "cohorts": "e57d5b5996fe609d416f432fbff6f33d",
     "scheduled": ""
   }
 }

@@ -141,6 +141,8 @@ export interface BurgOperationsSnapshot {
   factionsAtWar?: number[];
   /** Knowledge points of each faction (macro/knowledge); its boons help its towns. */
   factionKnowledge?: Record<number, number>;
+  /** Each faction's treasury, which pays a broke town's offers for farm workers (labour.ts). */
+  factionTreasury?: Record<number, number>;
   /** Buildings under construction (sim_build_projects). */
   buildProjects?: Array<{ id: number; burgId: number; building: string; count: number; workRemaining: number }>;
   outlaws: BurgOutlawSnap[];
@@ -279,6 +281,8 @@ export interface BurgOperationsStepOutput {
   deltas: Delta[];
   cohortGrowthOps: Array<CohortKey & { delta: number }>;
   cohortRetireReqs: Array<{ burgId: number; people: number }>;
+  /** Workers retrained between trades in a town (labour.ts). */
+  cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }>;
   emptiedFamineBurgs: number[];
   emptiedRuinedBurgs: number[];
 }

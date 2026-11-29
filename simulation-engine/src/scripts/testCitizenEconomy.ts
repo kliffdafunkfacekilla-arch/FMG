@@ -105,7 +105,14 @@ async function main() {
   const recountedWf = typeof recountCheck.rows[0].workforce === "string"
     ? JSON.parse(recountCheck.rows[0].workforce)
     : recountCheck.rows[0].workforce;
-  assert.ok(recountedWf && typeof recountedWf === "object" && Number(recountedWf.Woodcutter?.records || 0) === 0, "Expected workforce JSONB recounted cleanly after invalidation");
+  // The stored count is either recounted, or cleared again for tomorrow's load because the town retrained workers
+  // today (burgOperations/labour.ts); either way the town's real people hold no woodcutters.
+  const liveWf = (await getBurgCohortWorkforce(pool, [1])).get(1) || {};
+  assert.ok(
+    (recountedWf === null || (typeof recountedWf === "object" && Number(recountedWf.Woodcutter?.records || 0) === 0)) &&
+      Number(liveWf.Woodcutter?.records || 0) === 0,
+    `Expected workforce recounted cleanly after invalidation: stored ${JSON.stringify(recountedWf?.Woodcutter)}, cohorts ${JSON.stringify(liveWf.Woodcutter)}`
+  );
   await pool.query("ROLLBACK TO SAVEPOINT eco_no_woodcutters");
   console.log("3. No worker = no resource (Woodcutters control Wood output)... PASSED");
 
