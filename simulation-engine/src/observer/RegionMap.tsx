@@ -63,6 +63,12 @@ export function getTerrainColor(tile: number, biomeId: number): string {
     case 10: return "#15803d"; // Timber Logging Camp
     case 11: return "#64748b"; // Stone Quarry / Mountain Mine
     case 12: return "#3b82f6"; // Watchtower Outpost
+    // A town under the sea (RegionalInstance 2b)
+    case 13: return "#99f6e4"; // Sea Dome district
+    case 14: return "#0f766e"; // Kelp Bed
+    case 15: return "#7dd3fc"; // Fish Pens
+    case 16: return "#94a3b8"; // Coral & Stone Cutters / Sea-floor Mine
+    case 17: return "#38bdf8"; // Current Road
     default: return palette.ground;
   }
 }

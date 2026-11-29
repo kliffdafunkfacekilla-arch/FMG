@@ -888,6 +888,10 @@ export function renderTacticalTileMapOnCanvas(
 }
 
 function getRegionalTextureKey(tile: number, infra: number, biomeId: number): TerrainTextureKey {
+  // A town under the sea: domes of shaped coral and stone, kelp beds, pens and quarries on the sea floor.
+  if (tile === 13) return 'COBBLESTONE';
+  if (tile === 14) return 'MARSH_SWAMP';
+  if (tile === 16) return 'ROCK_CRAG';
   if (infra === 32 || tile === 3 || biomeId === 0 || (biomeId >= 13 && biomeId <= 17) || biomeId === 19) {
     return 'OCEAN_WATER';
   }
@@ -976,6 +980,8 @@ export function renderRegionalTileMapOnCanvas(
         tex = getTerrainTexturePixels(key);
         texCacheByKey.set(key, tex);
       }
+      // Current roads and fish pens under the sea are drawn in flat light water so they stand out from the deep.
+      if (t === 15 || t === 17) tex = null;
 
       const outIdx = outRow + px * 4;
       if (tex) {

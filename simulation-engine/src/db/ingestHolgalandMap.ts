@@ -13,6 +13,7 @@
  */
 
 import { setupMarine } from "./marineSetup.js";
+import { relocateSeaTowns } from "../engine/macro/aquatic/relocate.js";
 import pool from "./pool";
 import { parseAzgaarMap } from "./parseAzgaarMap";
 import { prerenderWorldPopulation } from "./prerenderWorldPopulation";
@@ -729,6 +730,9 @@ export async function ingestHolgalandMap() {
     // The sea: zones, currents, upwelling and settled nutrients for every water cell (open ocean included).
     const sea = await setupMarine(pool, parsed);
     console.log(`[Ingest] Sea set up: ${sea.water} water cells ${JSON.stringify(sea.zones)}`);
+    // The Coastal Theocracy lives under the sea: its towns move beside their old shores before they are peopled.
+    const seaTowns = await relocateSeaTowns(pool);
+    console.log(`[Ingest] ${seaTowns.moved.length} towns moved under the sea; kept on land to trade: ${seaTowns.keptOnLand.join(", ")}`);
 
     console.log(`[Ingest] Initializing 12:1 world population for ${parsed.burgs.length} burgs...`);
     await prerenderWorldPopulation();

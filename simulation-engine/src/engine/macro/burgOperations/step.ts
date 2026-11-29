@@ -44,6 +44,7 @@ import {
   startingBarracks,
   trainedKind,
 } from "./soldiers.js";
+import { keepArms } from "../knowledge/arms.js";
 import { boonsFor, knowledgeLevel, type Boons } from "../knowledge/rules.js";
 
 /** A garrison as stored (JSON text or object), with lower-case unit names. */
@@ -633,6 +634,8 @@ export function stepBurgOperations(
       burg.popGrowthPool = (Number(burg.popGrowthPool) || 0) + gd.disbanded;
     }
     if (gd.armsUsed > 0) inventory.arms = Math.max(0, (inventory.arms || 0) - gd.armsUsed);
+    // The garrison keeps the best arms its faction knows and the town holds the material for (knowledge/arms.ts).
+    keepArms(kb.armsTier, inventory, soldierCount(military));
     const garrisonAfter = JSON.stringify(military);
 
     wealthWhenProcessed.set(burg.burgId, burg.wealth || 0);

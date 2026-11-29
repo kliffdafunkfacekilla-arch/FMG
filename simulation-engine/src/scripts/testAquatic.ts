@@ -5,6 +5,8 @@
  * 2. Their towns found underwater towns; the Theocracy settles the sea first.
  * 3. An underwater town gathers its waters' goods: fish, pearls on reefs, blubber in the open sea.
  * 4. It builds on the sea floor; a land town in a water region still builds nothing there.
+ * 5. Reefs and kelp-beds give coral, which builds in place of timber.
+ * 6. The Theocracy's towns move under the sea, but for a few ports kept to trade with the dry peoples.
  */
 import { aquaticZoneCodes, underseaName, underseaProfile } from "../engine/macro/aquatic/peoples.js";
 import { MARINE_ZONE_CODES, marinePreyCap } from "../engine/marine/geography.js";
@@ -13,6 +15,9 @@ import { placePlots } from "../engine/macro/regionalPlots/place.js";
 import { planProject } from "../engine/macro/burgOperations/buildings.js";
 import { generateRegionTerrain } from "../engine/maps/regionTerrain.js";
 import { stockFor } from "../engine/macro/burgOperations/gathering.js";
+import { MATERIAL_A } from "../engine/macro/burgOperations/housing.js";
+import { getProfessionForGood } from "../engine/economy/goodCatalog.js";
+import { LAND_GATHERER_TRADES, pickSeaCell, seaProfileFrom, townsKeptOnLand } from "../engine/macro/aquatic/relocate.js";
 
 function check(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -83,6 +88,36 @@ function main() {
   check(plan(true)?.building === "CAMP", `with only sea-floor stone, an underwater town builds a sea farm for its fishers: ${JSON.stringify(plan(true))}`);
   check(plan(false) === null, "a land town cannot build with stone alone");
   console.log("4. Underwater towns build on the sea floor, with stone for timber... PASSED");
+
+  // 5. Coral.
+  check(keys(Z.REEF).includes("coral") && keys(Z.KELP).includes("coral") && !keys(Z.PELAGIC).includes("coral"), "reefs and kelp-beds give coral, the open sea none");
+  check(stockFor("coral") === "SEA" && MATERIAL_A.includes("coral") && getProfessionForGood(72).profession === "Quarryman", "coral is cut by quarrymen from the reef's life and builds as timber does");
+  const coralPlan = planProject({
+    workers: 10, urbanTier: 1, infra: new Map([["HUT", 10], ["GRANARY", 1]]), projects: [], inventory: { coral: 200, stone: 40 },
+    homeShortfall: 0, workNeeds: new Map([["CAMP", 12]]), unrest: 0, underwater: false,
+  });
+  check(coralPlan?.building === "CAMP", `coral builds as timber, even for a town on land that trades for it: ${JSON.stringify(coralPlan)}`);
+  console.log("5. Reefs and kelp-beds give coral, which builds in place of timber... PASSED");
+
+  // 6. The Theocracy under the sea.
+  const town = (burgId: number, o: Partial<Parameters<typeof townsKeptOnLand>[0][number]> = {}) => ({ burgId, name: `T${burgId}`, port: false, isCapital: false, foreignNeighbours: 0, people: 1000, ...o });
+  const kept = townsKeptOnLand([town(1, { isCapital: true, port: true }), town(2, { foreignNeighbours: 40 }), town(3, { port: true }), town(4, { foreignNeighbours: 10 }), town(5)], 2);
+  check(kept.has(3) && kept.has(2) && !kept.has(1) && kept.size === 2, `ports, then frontier towns, stay on land to trade; never the capital: ${[...kept]}`);
+  const cells = [{ id: 1, zone: Z.SHELF, dist: 10, x: 0, y: 0 }, { id: 2, zone: Z.REEF, dist: 14, x: 0, y: 0 }, { id: 3, zone: Z.KELP, dist: 30, x: 0, y: 0 }];
+  check(pickSeaCell(cells, new Set())!.id === 2, "a moved town settles the richest water close by: the reef");
+  check(pickSeaCell(cells, new Set([2]))!.id === 1 && pickSeaCell(cells, new Set([1, 2, 3])) === null, "not a taken cell; the far kelp is too far");
+  const pyrite = seaProfileFrom({ marketId: 54, primary: [
+    { goodId: 4, key: "iron", share: 0.6 }, { goodId: 9, key: "grain", share: 0.3 }, { goodId: 1, key: "wood", share: 0.1 },
+  ], crafted: [{ goodId: 54, key: "boots", targetOutput: 1 }] } as any, Z.REEF);
+  const share = (k: string) => pyrite.primary.find((p) => p.key === k)?.share || 0;
+  check(Math.abs(share("iron") - 0.6) < 1e-9 && !share("grain") && !share("wood") && share("fish") > 0.2 && share("pearls") > 0 && share("coral") > 0,
+    `it keeps its mines and trades fields and forests for the sea: ${JSON.stringify(pyrite.primary)}`);
+  check(Math.abs(pyrite.primary.reduce((t, p) => t + p.share, 0) - 1) < 0.001 && (pyrite as any).marketId === 54 && Array.isArray((pyrite as any).crafted),
+    "its gatherers still add up to everyone, and its market and workshops are kept");
+  check(LAND_GATHERER_TRADES.includes("Farmer") && LAND_GATHERER_TRADES.includes("Woodcutter") && LAND_GATHERER_TRADES.includes("Hunter & Trapper")
+    && !LAND_GATHERER_TRADES.includes("Miner") && !LAND_GATHERER_TRADES.includes("Fisherman") && !LAND_GATHERER_TRADES.includes("Quarryman"),
+    `farmers, herders, woodcutters and hunters take up the nets; miners and quarrymen keep their trade: ${LAND_GATHERER_TRADES}`);
+  console.log("6. The Theocracy's towns move under the sea, but for its trading ports... PASSED");
 
   console.log("\nALL UNDERWATER TOWN TESTS PASSED");
 }

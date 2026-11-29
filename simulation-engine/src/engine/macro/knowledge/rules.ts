@@ -9,6 +9,8 @@
  * drawn from its people's life and struggles, granted at level 3 and growing at 6 and 9.
  */
 
+import { ARMS_EDGE } from "./arms.js";
+
 /** Points needed for each level (index = level). Level 10 needs 850. */
 export const LEVEL_POINTS = [0, 10, 30, 60, 100, 160, 240, 340, 470, 630, 850] as const;
 export const MAX_LEVEL = 10;
@@ -85,14 +87,14 @@ export interface LevelBoon {
 export const LEVEL_BOONS: LevelBoon[] = [
   { level: 1, name: "Drilled Levies", text: "soldiers drilled in formation fight a little better", add: { combat: 0.03 } },
   { level: 2, name: "Fletchers' Craft", text: "towns can train archers and slingers", unit: "ranged" },
-  { level: 3, name: "Charm-shot", text: "soldiers carry Dusted-Ink charms and charm-shot (arms of tier I)", armsTier: 1, add: { combat: 0.03 } },
+  { level: 3, name: "Charm-shot", text: "smiths learn Dusted-Ink charms and charm-shot, forged from ink or amber (arms of tier I)", armsTier: 1 },
   { level: 4, name: "Jitter-rig Stores", text: "jitter-rigs warn of spoilage; granaries hold more", add: { stores: 0.15 }, unit: "mounted" },
   { level: 5, name: "Tuned Tools", text: "instrument-tuned tools; gatherers and workshops yield more, and towns with schools can train battle-mages", add: { tools: 0.05, works: 0.05 }, unit: "mage" },
-  { level: 6, name: "Resonant Arms", text: "blades and plates tuned to the primes (arms of tier II)", armsTier: 2, add: { combat: 0.04 } },
+  { level: 6, name: "Resonant Arms", text: "blades and plates tuned to the primes in silver, copper or bronze (arms of tier II)", armsTier: 2 },
   { level: 7, name: "Forge-cores", text: "ember-hearted forge-cores; workshops yield more and builders work faster", add: { works: 0.05, builders: 1 } },
   { level: 8, name: "Lamp-grids and Skiffs", text: "lamp-grids light night markets; cities can build airships", add: { market: 0.1 }, unit: "airship" },
   { level: 9, name: "Core Tools", text: "core-driven rigs for mine, field and net", add: { tools: 0.05 } },
-  { level: 10, name: "Core Arms", text: "arms on an ember heart, tended by Core-Masters (arms of tier III)", armsTier: 3, add: { combat: 0.05 } },
+  { level: 10, name: "Core Arms", text: "arms on an ember heart of aether, dragonstone, gems or gold, tended by Core-Masters (arms of tier III)", armsTier: 3 },
 ];
 
 /** Signature boons: granted at level 3, doubled at 6, tripled at 9. */
@@ -164,9 +166,14 @@ export function boonsFor(level: number, factionId: number): Boons {
   return b;
 }
 
-/** The battle multiplier a faction's boons give (drill, arms and signature). */
-export function combatPower(b: Boons): number {
-  return 1 + b.combat;
+/**
+ * The battle multiplier a faction's boons give: drill and its signature, plus the edge of the arms its soldiers
+ * carry. Knowledge sets the best arms a faction can make; `armed` is the tier a town's garrison actually holds the
+ * materials for (arms.ts). Without it, the faction's best.
+ */
+export function combatPower(b: Boons, armed: TechTier = b.armsTier): number {
+  const tier = Math.max(0, Math.min(b.armsTier, armed)) as TechTier;
+  return 1 + b.combat + ARMS_EDGE[tier];
 }
 
 // ─── Earning knowledge ─────────────────────────────────────────────────────────────────────────────────────

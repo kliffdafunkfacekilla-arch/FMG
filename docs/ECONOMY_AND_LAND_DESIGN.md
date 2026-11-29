@@ -245,19 +245,27 @@ In `macro/aquatic/peoples.ts`. Peoples who can live under water found towns in t
   - pearls on reefs;
   - blubber in the open and deep sea;
   - salt on the shelf;
+  - coral on reefs and kelp-beds;
   - sea-floor stone in the trenches.
   - Fish, pearls and blubber all draw on the sea's life, and the town fishes its own cell.
 - **Where they settle.** Sea-folk take the richest water in reach: reef and kelp before the bare shelf, and the shelf before the deep.
 - **Founders.** All founders take up the sea's trades on arrival: four fishers to each quarryman. Only fishers feed the town, and quarrymen raise the stone it builds with. In the first trials, the town's founders came as labourers, and then as fishers alone, and it starved both times.
-- **Building.** Under the sea, stone stands in for timber one for one. A town builds its sea farm (a fishing camp, which doubles the catch and spares the water) once 3 workers fish by hand; on land the threshold is 10.
+- **Building.** Under the sea, coral is the timber: quarrymen cut it from reefs and kelp-beds (good 72, not one of the map's goods), and it builds anything timber builds, on land too if it is traded there. Where there is no coral, stone stands in for timber one for one. A town builds its sea farm (a fishing camp, which doubles the catch and spares the water) once 3 workers fish by hand; on land the threshold is 10.
 - **Fish in the open sea.** Prey on land thrive above 40 plants. The sea's plant cap follows its nutrients (shelf about 25), so under that rule fish outside reefs and kelp could never recover and had died back to 2.
   - Sea prey now thrive when the water's life stands above 60% of what it can carry, and dwindle below 30%.
   - Each zone carries its own share of fish: 100 on shelf and reef, 70 pelagic, 35 abyssal, 25 trench.
 - **Building.** It builds on the sea floor. On its regional map the water is ground to it: farms are kelp beds and pens, and quarries and mines take the floor's ridges.
-- **Not yet:**
-  - sea-floor building materials (coral) in place of timber;
-  - underwater towns growing into roots of their own rather than satellites;
-  - drawing them on the regional map view.
+- **The regional map.** An underwater town is drawn on its region's water: domes for its districts, kelp beds, fish pens, coral and stone cutters and sea-floor mines where its plots stand, joined by current roads (lanes of steady current) out toward the old shore and its neighbours.
+
+### 7.6 The Theocracy lives under the sea (built 2026-11-29)
+In `macro/aquatic/relocate.ts`. The map places every town on land, but the Coastal Theocracy keeps almost all its towns under the sea. A few stay on land as the ports where it trades with the dry peoples.
+- **Who stays on land:** two towns, its ports first and then the frontier towns nearest other peoples; never the capital. Ruins stay where they fell.
+- **Where the rest go:** each moves to the richest water within half again the distance of the nearest sea cell it can live in (up to 200 map units), and becomes a town under the sea (`UNDERSEA`), a full town like any on land: it founds its own outposts, under the sea or on the shore, keeps its garrison, and trades by sea.
+- **What moves with it:** its people, homes, workshops, garrison and stores. Its regional plots are placed again on the sea floor.
+- **What changes:** it keeps its mines and quarries (worked on the sea floor) and trades the share its fields, herds and forests had for its new water's fish, pearls, blubber and coral. Its farmers, herders, woodcutters and hunters take up the sea's work: four fishers to each quarryman.
+- **When:** a new world does this when it is made, after the sea is set up and before the towns are peopled (`db/ingestHolgalandMap.ts`). A world made earlier runs `node dist/db/relocateSeaTowns.js` once. Both do nothing to a faction already under the sea.
+- In the world as it stood on 2026-11-29, this moves seven towns, among them the capital Abyssal Trench; Pyrite and the port Rhimesin-Walk stay on land.
+- Outposts on land do not grow into towns of their own; under the sea neither do they.
 
 ---
 
@@ -287,9 +295,9 @@ In `macro/aquatic/peoples.ts`. Peoples who can live under water found towns in t
 | Regional map | **Built (step 2).** The land comes from one shared generator (`maps/regionTerrain.ts`); the map view draws a town's stored plots instead of an invented layout once it has them. Rivers now come from `sim_cells.river_id` | Drawing farms, camps and mines with their own art |
 | Town tiers | **Built (step 4).** A church makes a village; church, granary and school a town; and a theatre a city. The old 20-day tier projects no longer start. Every town began with the civic buildings its tier implied, so none fell a tier | Metropolis |
 | Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it |
-| Underwater towns | **Built** (§7.5), in `macro/aquatic/`. The Theocracy, Meridian Chain, Devil's Island, Sump-Kin and Opal-Wallow found towns in the marine zones they can live in; they gather fish, pearls, blubber, salt and sea-floor stone by zone, and build on the sea floor | Coral building materials; drawing them on the map |
+| Underwater towns | **Built** (§7.5), in `macro/aquatic/`. The Theocracy, Meridian Chain, Devil's Island, Sump-Kin and Opal-Wallow found towns in the marine zones they can live in; they gather fish, pearls, blubber, salt and sea-floor stone by zone, and build on the sea floor, with coral in place of timber. Most of the Theocracy's towns live under the sea (§7.6), and the regional map draws them | — |
 | Soldiers | **Built (step 5),** in `burgOperations/soldiers.ts`. A town keeps 1% of its people under arms in peace and 3% at war (outposts none), training 12 a day from its own people when it has 10+ days of food (arms, or coin it can spare) and disbanding surplus in peace. Soldiers live in barracks (240 each) or take homes; the town feeds them and pays 1/120 coin a soldier a day. Garrisons are now saved each day, and deserters from a hungry garrison or an unpaid regiment go home to their towns. At war, every 12 days the faction levies half of each garrison above its last 12 into its smallest regiment until its regiments hold 3% of its people; in peace, a tenth of any army above 1% comes home every 12 days | Regiments coming home after a war; soldiers' own trades and skills |
-| Knowledge | **Built (step 6),** in `macro/knowledge/`. Factions earn knowledge points (never lost) from growth, towns' new tiers, battles, sieges, wars survived, disasters survived, schools, trade with wiser factions, and theft from wiser rivals (§10). Points set a level 1–10 in the three canon tiers; each level gives a small boon (battle strength, tools, building yield, stores, markets, builders, and archers, riders, mages and airships), and every faction has a signature boon at 3, 6 and 9 | Arms forged from rarer materials; the level shown in the observer |
+| Knowledge | **Built (step 6),** in `macro/knowledge/`. Factions earn knowledge points (never lost) from growth, towns' new tiers, battles, sieges, wars survived, disasters survived, schools, trade with wiser factions, and theft from wiser rivals (§10). Points set a level 1–10 in the three canon tiers; each level gives a small boon (battle strength, tools, building yield, stores, markets, builders, and archers, riders, mages and airships), and every faction has a signature boon at 3, 6 and 9 | The level shown in the observer; towns asking the market for arms materials |
 
 ---
 
@@ -320,14 +328,14 @@ A faction's **knowledge** stands for its better training and experience: small e
 |---|---|---|---|
 | 1 | 10 | I Charms | Drilled Levies: +3% battle strength |
 | 2 | 30 | I Charms | Fletchers' Craft: towns can train archers |
-| 3 | 60 | I Charms | Charm-shot: arms of tier I, +3% battle strength. **Signature boon** |
+| 3 | 60 | I Charms | Charm-shot: arms of tier I (+3% battle strength, from ink or amber). **Signature boon** |
 | 4 | 100 | II Instruments | Jitter-rig Stores: granaries hold 15% more; towns can train riders |
 | 5 | 160 | II Instruments | Tuned Tools: +5% hand gathering and building yield; towns with a school can train battle-mages |
-| 6 | 240 | II Instruments | Resonant Arms: arms of tier II, +4% battle strength. **Signature ×2** |
+| 6 | 240 | II Instruments | Resonant Arms: arms of tier II (+7% in all, from silver, copper or bronze). **Signature ×2** |
 | 7 | 340 | III Cores | Forge-cores: +5% building yield, +1 builder's work on each project |
 | 8 | 470 | III Cores | Lamp-grids and Skiffs: +10% market coin; cities can build airships |
 | 9 | 630 | III Cores | Core Tools: +5% hand gathering. **Signature ×3** |
-| 10 | 850 | III Cores | Core Arms: arms of tier III, +5% battle strength |
+| 10 | 850 | III Cores | Core Arms: arms of tier III (+12% in all, from aether, dragonstone, gems or gold) |
 
 **Signature boons.** Every faction has one, drawn from its people's life and struggles. It is granted at level 3 and grows at 6 and 9. For example:
 - Heartland: Amber-Grain Granaries (stores);
@@ -344,7 +352,21 @@ The full list is in `macro/knowledge/rules.ts`.
 - Mages need a school, and airships a city.
 - A town keeps its own unit names: the map's garrisons already have `archers` and `cavalry`, which count as archers and riders.
 
-**Not yet:** forging arms of a tier from rarer materials (dragonstone, primes), and showing a faction's level and boons in the observer.
+### 10.4 Arms from rarer materials (built 2026-11-29)
+In `macro/knowledge/arms.ts`. Knowledge teaches a faction to make better arms; a town's garrison carries them only while the town holds what they are made of.
+
+| Arms | Learned at | Made of (any) | Battle strength |
+|---|---|---|---|
+| Charm-shot (tier I) | level 3 | ink, amber | +3% |
+| Resonant arms (tier II) | level 6 | silver, copper, bronze | +7% |
+| Core arms (tier III) | level 10 | aether, dragonstone, gemstones, gold | +12% |
+
+- A garrison carries the best arms its faction knows and its town holds **5 days of upkeep** of: a worker of soldiers (12) spends 0.1 of the material a day. A town without it fights with the best arms it can still keep, or crude ones.
+- The battle uses each side's own town: the attackers' launch town and the defenders' town.
+- Core-arm materials are rare (aether and dragonstone are held by a handful of towns), so a faction that knows core arms must trade, conquer or raid for them.
+- Towns do not yet ask the market for arms materials; they use what they gather, craft or are sent.
+
+**Not yet:** showing a faction's level and boons in the observer.
 
 ## 11. Decisions (answered 2026-11-28)
 

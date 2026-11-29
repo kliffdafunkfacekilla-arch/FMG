@@ -102,6 +102,8 @@ export const GOOD_ROLE_BY_ID: Record<number, GoodRoleSpec> = {
   69: { goodId: 69, goodKey: "candles",        profession: "Alchemist",               workplaceType: "APOTHECARY",     workplaceName: "Chandlery & Dispensary",        kind: "crafted", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "WORKSHOP" },
   70: { goodId: 70, goodKey: "soap",           profession: "Alchemist",               workplaceType: "APOTHECARY",     workplaceName: "Tallow Boiler & Dispensary",    kind: "crafted", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "WORKSHOP" },
   71: { goodId: 71, goodKey: "perfume",        profession: "Alchemist",               workplaceType: "APOTHECARY",     workplaceName: "Perfumery & Alchemical Lab",    kind: "crafted", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "WORKSHOP" },
+  // Not one of the map's goods: coral cut from living reefs and kelp-beds, the timber of towns under the sea (macro/aquatic).
+  72: { goodId: 72, goodKey: "coral",          profession: "Quarryman",               workplaceType: "QUARRY",         workplaceName: "Coral Cutters' Reef",           kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: true,  infraType: "QUARRY" },
 };
 
 const DEFAULT_ROLE: GoodRoleSpec = GOOD_ROLE_BY_ID[9]!;

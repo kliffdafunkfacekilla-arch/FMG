@@ -13,9 +13,11 @@ export async function loadFactionPlanning(
   const factionRes = await client.query(`SELECT * FROM sim_factions ORDER BY id`);
   const burgRes = await client.query(`
     SELECT b.burg_id, b.pop_null, COALESCE(b.pop_attuned, 0)::int AS pop_attuned, c.faction_id, b.unrest, b.crime_rate, b.food, b.health,
-           b.military_forces, b.wealth, b.port, b.citadel, b.walls, b.plaza, b.temple, b.shanty, b.is_capital, c.id as cell_id
+           b.military_forces, b.wealth, b.port, b.citadel, b.walls, b.plaza, b.temple, b.shanty, b.is_capital, c.id as cell_id,
+           s.complex_inventory AS inventory
     FROM sim_burg_economy b
     JOIN sim_cells c ON b.cell_id = c.id
+    LEFT JOIN sim_industrial_stockpiles s ON s.burg_id = b.burg_id
     WHERE c.faction_id IS NOT NULL
     ORDER BY b.burg_id
   `);

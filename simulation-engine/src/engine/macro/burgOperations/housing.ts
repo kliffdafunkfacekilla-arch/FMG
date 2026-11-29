@@ -23,8 +23,8 @@ export const HOMES: Record<HomeType, { workers: number; a: number; b: number; c:
 };
 export const HOME_TYPES: HomeType[] = ["HUT", "HOUSE", "TENEMENT"];
 
-/** Material classes: A is wood or the like, B stone or the like, C metals and gems. */
-export const MATERIAL_A = ["wood", "mahogany", "stone_root_timber"];
+/** Material classes: A is wood or the like (under the sea, coral from the reefs; macro/aquatic), B stone or the like, C metals and gems. */
+export const MATERIAL_A = ["wood", "mahogany", "stone_root_timber", "coral"];
 export const MATERIAL_B = ["stone", "clay", "marble"];
 export const MATERIAL_C = ["iron", "copper", "tin", "bronze", "silver", "gold"];
 

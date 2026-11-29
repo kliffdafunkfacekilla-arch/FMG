@@ -4,7 +4,7 @@
  * Aquatic and amphibious peoples found towns in the sea as land peoples do on land, in the marine zones they can
  * live in (sim_cells.marine_zone, engine/marine/geography.ts). An underwater town gathers what its waters hold:
  * fish everywhere, pearls on reefs and warm shelves, blubber in the open and cold sea, salt and sea-floor stone
- * in the shallows.
+ * in the shallows, and coral on reefs and kelp-beds, which builds in place of timber.
  */
 import { MARINE_ZONE_CODES, type MarineZone } from "../../marine/geography.js";
 
@@ -45,9 +45,11 @@ export function underseaProfile(zoneCode: number): { primary: Array<{ goodId: nu
   const blubber = (share: number) => ({ goodId: 37, key: "blubber", share });
   const salt = (share: number) => ({ goodId: 16, key: "salt", share });
   const stone = (share: number) => ({ goodId: 2, key: "stone", share });
+  // Coral, cut from living reefs and the rock under kelp-beds, is the timber of the sea (burgOperations/housing.ts).
+  const coral = (share: number) => ({ goodId: 72, key: "coral", share });
   switch (zoneName(zoneCode)) {
-    case "REEF": return { primary: [fish(0.6), pearls(0.25), stone(0.15)] };
-    case "KELP": return { primary: [fish(0.75), salt(0.1), stone(0.15)] };
+    case "REEF": return { primary: [fish(0.55), pearls(0.2), coral(0.15), stone(0.1)] };
+    case "KELP": return { primary: [fish(0.7), coral(0.1), salt(0.1), stone(0.1)] };
     case "PELAGIC": return { primary: [fish(0.6), blubber(0.4)] };
     case "ABYSSAL": return { primary: [fish(0.5), blubber(0.3), stone(0.2)] };
     case "TRENCH": return { primary: [fish(0.4), blubber(0.2), stone(0.4)] };

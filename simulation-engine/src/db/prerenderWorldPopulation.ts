@@ -145,7 +145,8 @@ function buildBurgProfessionWeights(burg: any): BurgProfessionWeights {
     }
   } catch {}
 
-  const isAquatic = Boolean(burg.port) || (Number(burg.river_id) || 0) > 0;
+  // Towns under the sea (macro/aquatic) fish as surely as ports do.
+  const isAquatic = Boolean(burg.port) || (Number(burg.river_id) || 0) > 0 || String(burg.settlement_type) === "UNDERSEA";
   const factionId = Number(burg.faction_id) || 0;
   const hasAir = AIR_CAPABLE_FACTION_IDS.has(factionId);
 
@@ -258,7 +259,7 @@ export async function prerenderWorldPopulation() {
 
     // 2. Fetch all burgs with their economic profile, coastal/river flags & faction
     const burgsRes = await client.query(`
-      SELECT b.burg_id, b.name, b.cell_id, b.urban_tier, b.is_capital, b.port,
+      SELECT b.burg_id, b.name, b.cell_id, b.urban_tier, b.is_capital, b.port, b.settlement_type,
              b.species_demographics, b.wealth, b.resource_profile, b.production,
              c.faction_id, c.river_id, cu.name AS culture_name
       FROM sim_burg_economy b

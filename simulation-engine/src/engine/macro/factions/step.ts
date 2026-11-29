@@ -9,6 +9,21 @@ import {
   SIEGE_POINTS,
   steadyFactor,
 } from "../knowledge/rules.js";
+import { armedTier } from "../knowledge/arms.js";
+
+/** A town's stores (sim_industrial_stockpiles), as loaded or projected. */
+function inventoryOf(burg: any): Record<string, number> {
+  const inv = burg?.inventory;
+  if (!inv) return {};
+  if (typeof inv === "string") {
+    try {
+      return JSON.parse(inv) || {};
+    } catch {
+      return {};
+    }
+  }
+  return inv;
+}
 
 /** Days between war levies, and the soldiers a town always keeps. */
 const LEVY_INTERVAL_DAYS = 12;
@@ -810,8 +825,9 @@ export function stepFactionPlanning(
         tick: snap.tick,
         defenderFortifications: extractBurgCivicFlags(targetBurg),
         random,
-        attackerPower: combatPower(aBoons),
-        defenderPower: combatPower(dBoons),
+        // A garrison carries only the arms its town holds the materials for (knowledge/arms.ts).
+        attackerPower: combatPower(aBoons, armedTier(aBoons.armsTier, inventoryOf(launchBurg), totalStrikeSquads)),
+        defenderPower: combatPower(dBoons, armedTier(dBoons.armsTier, inventoryOf(targetBurg), defendersBefore)),
         attackerCasualtyCut: aBoons.casualties,
         defenderCasualtyCut: dBoons.casualties,
       });

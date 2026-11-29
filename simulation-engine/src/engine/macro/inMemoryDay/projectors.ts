@@ -720,6 +720,7 @@ export function projectFactionPlanningSnapshot(
       shanty: b.shanty,
       is_capital: b.isCapital,
       cell_id: b.cellId,
+      inventory: m.stockpiles.get(b.burgId) || {},
     }));
 
   const units = Array.from(m.factionUnits.values())

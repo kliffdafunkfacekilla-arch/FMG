@@ -708,6 +708,77 @@ export class RegionalInstance {
       }
     }
 
+    // 2b. A town under the sea (macro/aquatic): domes, kelp beds, fish pens and sea-floor quarries where the sim
+    // placed them (regionalPlots, on the sea floor), joined by current roads: lanes of steady current that the
+    // town's couriers ride, out toward the old shore and its neighbours. Tile codes 13–17 (observer/RegionMap.tsx).
+    if (burg && isGlobalWater && String(burg.settlement_type || "") === "UNDERSEA") {
+      const cx = Math.floor(this.w / 2);
+      const cy = Math.floor(this.h / 2);
+      const SEA = { DOME: 13, KELP: 14, PENS: 15, QUARRY: 16, CURRENT: 17 };
+      const paintCurrent = (x1: number, y1: number) => {
+        let x = cx;
+        let y = cy;
+        for (let step = 0; step < 220 && Math.hypot(x - x1, y - y1) > 1.2; step++) {
+          const d = Math.hypot(x1 - x, y1 - y) || 1;
+          const nx = (x1 - x) / d;
+          const ny = (y1 - y) / d;
+          const sway = roadNoise.noise2D(x * 0.05, y * 0.05) * 0.8;
+          x += nx - ny * sway * 0.4;
+          y += ny + nx * sway * 0.4;
+          const px = Math.round(x);
+          const py = Math.round(y);
+          if (px < 0 || px >= this.w || py < 0 || py >= this.h) break;
+          const idx = py * this.w + px;
+          // Currents run through water only; where the lane crosses a shoal or island it breaks.
+          if (this.mapData[idx] !== 3 && this.mapData[idx] !== SEA.CURRENT) continue;
+          this.mapData[idx] = SEA.CURRENT;
+          this.infraMap[idx] = 2;
+          roadCoords.add(idx);
+        }
+      };
+      // Toward the shore first (land neighbours), then the open water; at most three lanes, well apart.
+      const lanes: number[] = [];
+      const byShore = [...neighbors].sort((a, b) => Number(isWaterBiome(a.biome)) - Number(isWaterBiome(b.biome)) || a.id - b.id);
+      for (const n of byShore) {
+        if (lanes.length >= ((burg.urban_tier || 1) >= 3 ? 3 : 2)) break;
+        if (lanes.some((a) => { let diff = Math.abs(a - n.angle); if (diff > Math.PI) diff = Math.PI * 2 - diff; return diff < 1.0; })) continue;
+        lanes.push(n.angle);
+      }
+      if (lanes.length === 0) lanes.push(Math.PI);
+      for (const ang of lanes) {
+        paintCurrent(Math.max(1, Math.min(this.w - 2, Math.round(cx + Math.cos(ang) * 48))), Math.max(1, Math.min(this.h - 2, Math.round(cy + Math.sin(ang) * 48))));
+      }
+      const storedPlots: Array<{ rx: number; ry: number; kind: string }> = Array.isArray(this.globalData.plots) ? this.globalData.plots : [];
+      const label: Record<string, string> = { FARM: "Kelp Beds", CAMP: "Fish Pens", QUARRY: "Coral & Stone Cutters", MINE: "Sea-floor Mine", OUTPOST: "Watch-buoy" };
+      for (const p of storedPlots) {
+        if (p.rx < 0 || p.rx >= this.w || p.ry < 0 || p.ry >= this.h) continue;
+        const idx = p.ry * this.w + p.rx;
+        if (p.kind === "DISTRICT") {
+          this.mapData[idx] = SEA.DOME;
+          this.infraMap[idx] = 1;
+          const d = Math.hypot(p.rx - cx, p.ry - cy);
+          this.wardMap[idx] = d <= 1.5 ? "CITADEL" : roadCoords.has(idx) ? "MARKET" : "RESIDENTIAL";
+          continue;
+        }
+        const code = p.kind === "FARM" ? [SEA.KELP, 48] : p.kind === "CAMP" ? [SEA.PENS, 24] : p.kind === "OUTPOST" ? [12, 6] : [SEA.QUARRY, 12];
+        this.mapData[idx] = code[0]!;
+        this.infraMap[idx] = code[1]!;
+        this.facilities.push({
+          type: p.kind === "FARM" ? "FARM" : p.kind === "CAMP" ? "LOGGING_CAMP" : p.kind === "OUTPOST" ? "WATCHTOWER" : "MINE",
+          typology: p.kind,
+          name: `${burg.name || "Burg"} ${label[p.kind] || p.kind}`,
+          rx: p.rx,
+          ry: p.ry,
+          workerCount: 12,
+        });
+      }
+      // The town's heart: a dome at the centre, even before its districts are placed.
+      const centerIdx = cy * this.w + cx;
+      this.mapData[centerIdx] = SEA.DOME;
+      this.infraMap[centerIdx] = 1;
+      this.wardMap[centerIdx] = "CITADEL";
+    }
+
     // 3. Highways for non-burg transit cells: Organic curving highway connecting across neighbors
     const hasHighway = routes.some((r: string) =>
       r.includes('Highway') || r.includes('Road') || r.includes('Artery') ||

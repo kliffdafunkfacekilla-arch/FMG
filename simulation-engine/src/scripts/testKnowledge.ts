@@ -7,6 +7,7 @@
  * 4. Steady lessons (disasters, schools, trade, theft) are capped and slow as a faction climbs.
  * 5. Battles pay both sides; knowledge strengthens soldiers and cuts losses.
  * 6. Towns use the boons: tools, works, and new unit kinds when they hold the supplies.
+ * 7. Better arms are forged from rarer materials: a garrison carries only what its town holds the stuff for.
  */
 import {
   boonsFor,
@@ -20,6 +21,8 @@ import {
   techTier,
   tierPoints,
 } from "../engine/macro/knowledge/rules.js";
+import { ARMS_MATERIALS, armedTier, armsUpkeep, keepArms } from "../engine/macro/knowledge/arms.js";
+import { combatPower } from "../engine/macro/knowledge/rules.js";
 import { knowledgeRoll, stepKnowledge, type KnowledgeSnapshot } from "../engine/macro/knowledge/step.js";
 import { resolveCombat } from "../engine/combatEngine.js";
 import { gather } from "../engine/macro/burgOperations/gathering.js";
@@ -45,12 +48,12 @@ function main() {
   const none = boonsFor(0, 30);
   check(none.combat === 0 && none.units.length === 0 && none.armsTier === 0, "no knowledge, no boons");
   const l3 = boonsFor(3, 30);
-  check(near(l3.combat, 0.06) && l3.armsTier === 1 && l3.units.join() === "ranged", `level 3: drilled, charm-shot, archers: ${JSON.stringify(l3)}`);
+  check(near(l3.combat, 0.03) && l3.armsTier === 1 && l3.units.join() === "ranged", `level 3: drilled, knows charm-shot, archers: ${JSON.stringify(l3)}`);
   check(near(l3.stores, 0.1), "and the Heartland's signature granaries at level 3");
   check(signatureStacks(2) === 0 && signatureStacks(3) === 1 && signatureStacks(6) === 2 && signatureStacks(10) === 3, "signatures grow at 3, 6, 9");
   check(near(boonsFor(9, 30).stores, 0.15 + 0.3), "the Heartland's granaries triple by level 9, on top of the common jitter-rig stores");
   const top = boonsFor(10, 0);
-  check(near(top.combat, 0.15) && top.armsTier === 3 && top.units.join() === "ranged,mounted,mage,airship", `level 10, all common boons: ${JSON.stringify(top)}`);
+  check(near(top.combat, 0.03) && top.armsTier === 3 && top.units.join() === "ranged,mounted,mage,airship", `level 10, all common boons: ${JSON.stringify(top)}`);
   check(boonsFor(1, 53).units.includes("mounted") && !boonsFor(1, 30).units.includes("mounted"), "the Dust-Husk ride from the first");
   check(boonsFor(5, 29).units.includes("airship") && !boonsFor(5, 30).units.includes("airship"), "Avian aerowrights fly skiffs early");
   for (let id = 29; id <= 54; id++) check(SIGNATURES[id], `every faction of the map has a signature boon (missing ${id})`);
@@ -140,6 +143,25 @@ function main() {
   check(trainedKind({ military: { footmen: 70, archers: 30 }, units, inventory: { wood: 900, tack: 900 }, urbanTier: 3, hasSchool: false }) === "mounted",
     "and counts them toward the archers' share");
   console.log("6. Towns gather and build better, and train new kinds with the supplies... PASSED");
+
+  // 7. Arms from rarer materials.
+  check(near(combatPower(top), 1.15) && near(combatPower(top, 0), 1.03) && near(combatPower(top, 1), 1.06) && near(combatPower(top, 2), 1.1),
+    `core arms give the full edge, lesser arms less: ${combatPower(top)} ${combatPower(top, 0)}`);
+  check(near(combatPower(l3, 3), 1.06), "a garrison cannot carry arms its faction has not learned to make");
+  const soldiers = 240; // 20 workers: 2 a day, 10 to be armed
+  check(near(armsUpkeep(soldiers), 2), "twenty workers of soldiers spend two units of arms material a day");
+  check(armedTier(3, {}, soldiers) === 0, "no materials, crude arms");
+  check(armedTier(3, { ink: 50 }, soldiers) === 1, "ink makes charm-shot");
+  check(armedTier(3, { ink: 50, silver: 50 }, soldiers) === 2, "silver makes resonant arms");
+  check(armedTier(3, { ink: 50, silver: 50, aether_clear: 9 }, soldiers) === 2, "too little aether to keep core arms");
+  check(armedTier(3, { aether_clear: 10 }, soldiers) === 3, "aether makes core arms, even without lesser materials");
+  check(armedTier(1, { aether_clear: 99, silver: 99 }, soldiers) === 0, "knowing only charm-shot, aether and silver are no use");
+  check(ARMS_MATERIALS[3].includes("dragonstone") && ARMS_MATERIALS[1].includes("amber"), "dragonstone for cores, amber for charms");
+  const inv: Record<string, number> = { silver: 30, copper: 5 };
+  const kept = keepArms(3, inv, soldiers);
+  check(kept.tier === 2 && near(inv.silver!, 28) && inv.copper === 5, `the garrison spends its silver keeping resonant arms: ${JSON.stringify(inv)}`);
+  check(keepArms(3, {}, soldiers).tier === 0 && Object.keys(keepArms(2, { ink: 99 }, 0).spent).length === 0, "nothing to keep, nothing spent");
+  console.log("7. Better arms need rarer materials, and wear them down... PASSED");
 
   console.log("\nALL KNOWLEDGE TESTS PASSED");
 }

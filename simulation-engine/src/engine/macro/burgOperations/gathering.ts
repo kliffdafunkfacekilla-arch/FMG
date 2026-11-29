@@ -12,7 +12,7 @@
 export type Stock = "PLANTS" | "PREY" | "SEA" | "GROUND";
 
 const PREY_GOODS = new Set(["game", "furs", "ivory"]);
-const SEA_GOODS = new Set(["fish", "pearls", "blubber"]);
+const SEA_GOODS = new Set(["fish", "pearls", "blubber", "coral"]);
 const GROUND_GOODS = new Set([
   "stone", "marble", "iron", "copper", "tin", "silver", "gold", "salt", "gemstones", "amber", "saltpeter", "clay", "white_sand",
 ]);
