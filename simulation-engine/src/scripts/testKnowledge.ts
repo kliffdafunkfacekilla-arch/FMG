@@ -27,6 +27,7 @@ import { knowledgeRoll, stepKnowledge, type KnowledgeSnapshot } from "../engine/
 import { resolveCombat } from "../engine/combatEngine.js";
 import { gather } from "../engine/macro/burgOperations/gathering.js";
 import { disbandKind, trainedKind } from "../engine/macro/burgOperations/soldiers.js";
+import { scaled } from "../engine/canon/scale.js";
 
 function check(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -64,9 +65,10 @@ function main() {
     tick: 24, loreDate: "",
     factions: [{ id: 1, name: "Alpha", points: 0, log: {} }, { id: 2, name: "Beta", points: 200, log: { seeded: true, peak: 3, tiers: {}, wars: ["1:2"] } }],
     burgs: [
-      { burgId: 10, factionId: 1, people: 30000, urbanTier: 4, schools: 0 },
-      { burgId: 11, factionId: 1, people: 800, urbanTier: 2, schools: 0 },
-      { burgId: 20, factionId: 2, people: 60000, urbanTier: 3, schools: 3 },
+      // People at the world's scale (engine/canon/scale.ts): the growth milestones scale with it.
+      { burgId: 10, factionId: 1, people: scaled(30000), urbanTier: 4, schools: 0 },
+      { burgId: 11, factionId: 1, people: scaled(800), urbanTier: 2, schools: 0 },
+      { burgId: 20, factionId: 2, people: scaled(60000), urbanTier: 3, schools: 3 },
     ],
     disasterBurgIds: [], trade: [], diplomacy: [],
   };
@@ -85,7 +87,7 @@ function main() {
   // A town gained later starts at its tier; a town climbing pays the new tier.
   const later = stepKnowledge({
     ...base, tick: 36, factions: [{ id: 1, name: "Alpha", points: 26, log: log1.log }, base.factions[1]!],
-    burgs: [...base.burgs, { burgId: 30, factionId: 1, people: 9000, urbanTier: 4, schools: 0 }, { ...base.burgs[1]!, urbanTier: 3 }].filter((b, i) => i !== 1),
+    burgs: [...base.burgs, { burgId: 30, factionId: 1, people: scaled(9000), urbanTier: 4, schools: 0 }, { ...base.burgs[1]!, urbanTier: 3 }].filter((b, i) => i !== 1),
   });
   check(later.earned.get(1)!.towns === 3, `a conquered city pays nothing; the village becoming a town pays 3, got ${later.earned.get(1)!.towns}`);
   check(tierPoints(1, 4) === 10 && tierPoints(3, 4) === 6 && tierPoints(4, 4) === 0, "tier points add up from where a town stood");

@@ -22,6 +22,7 @@ import { CANON_DRAGON_PRISONS, VERGE_COORD, canonFlowName } from "../engine/cano
 import { enhanceAllCriminalSyndicates } from "./enhanceAllCriminalSyndicates";
 import { GOOD_ROLE_BY_ID, goodKeyFromName } from "../engine/economy/goodCatalog";
 import { DEFAULT_SPECIES } from "../engine/canon/species";
+import { scaled, WORLD_SCALE } from "../engine/canon/scale";
 
 // Lore Profiles for Factions (Aggression, Magic, Economy, Species)
 const FACTION_LORE_PROFILES: Record<string, { aggression: number; magic: number; economy: number; species: Record<string, number> }> = {
@@ -248,7 +249,7 @@ export async function ingestHolgalandMap() {
       if (s.i > 0 && Array.isArray(s.military)) {
         for (const reg of s.military) {
           if (!reg) continue;
-          const troopCount = Math.max(10, Math.round((Number(reg.a) || 0.2) * 1000));
+          const troopCount = Math.max(12, Math.round((Number(reg.a) || 0.2) * 1000 * WORLD_SCALE));
           const locCell = Number(reg.cell);
           await client.query(`
             INSERT INTO sim_faction_units (faction_id, unit_type, count, status, location_cell_id, experience)
@@ -402,9 +403,10 @@ export async function ingestHolgalandMap() {
     for (const b of parsed.burgs) {
       const stateName = stateNameById.get(Number(b.state)) || "Neutrals";
       const lore = FACTION_LORE_PROFILES[stateName] || { species: { [DEFAULT_SPECIES]: 1.0 } };
-      const rawPop = Math.max(100, Math.floor((Number(b.population) || 0.2) * 1000));
-      const popNull = Math.max(50, Math.floor(rawPop * 0.5));
-      const popAttuned = Math.max(50, Math.floor(rawPop * 0.5));
+      // The world is sparse (engine/canon/scale.ts): towns hold WORLD_SCALE of the map's people.
+      const rawPop = Math.max(scaled(100), Math.floor((Number(b.population) || 0.2) * 1000 * WORLD_SCALE));
+      const popNull = Math.max(scaled(50), Math.floor(rawPop * 0.5));
+      const popAttuned = Math.max(scaled(50), Math.floor(rawPop * 0.5));
       const urbanTier = b.capital ? 3 : (Number(b.population) > 12 ? 3 : (Number(b.population) > 2 ? 2 : 1));
       const wealth = Math.max(250, Math.floor(Number(b.treasury) || 500));
 

@@ -9,6 +9,7 @@
  * makes tiers follow growth.
  */
 import { MATERIAL_A, MATERIAL_B, MATERIAL_C } from "./housing.js";
+import { scaled } from "../../canon/scale.js";
 
 export type BuildingType =
   | "HUT" | "HOUSE" | "TENEMENT"
@@ -54,7 +55,7 @@ export const CIVIC_TYPES: CivicType[] = ["GRANARY", "CHURCH", "SCHOOL", "THEATRE
 export const SERVES: Record<CivicType, number> = { GRANARY: 200, CHURCH: 400, SCHOOL: 400, THEATRE: 600, MARKET: 500 };
 
 /** Workers a town must have before it builds its first of each (granaries: any town). */
-export const CIVIC_MIN_WORKERS: Record<CivicType, number> = { GRANARY: 0, CHURCH: 200, SCHOOL: 750, THEATRE: 2000, MARKET: 200 };
+export const CIVIC_MIN_WORKERS: Record<CivicType, number> = { GRANARY: 0, CHURCH: scaled(200), SCHOOL: scaled(750), THEATRE: scaled(2000), MARKET: scaled(200) };
 
 /**
  * Who works in each civic building, and how many workers each one needs: priests in churches, players in

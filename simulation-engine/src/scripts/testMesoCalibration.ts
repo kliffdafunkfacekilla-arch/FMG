@@ -161,11 +161,16 @@ async function main() {
   );
   assert.equal(directSkip.filter((d: any) => d.kind === "ecology.setCells" && d.cellIds.includes(9001)).length, 0, "stepEcology must skip focused cell");
 
-  const cellBeforeTick = Number((await pool.query(`SELECT eco_plants FROM sim_cells WHERE id = $1`, [focusCellId])).rows[0].eco_plants);
+  // Plants or prey: in a small town (engine/canon/scale.ts) plants near their cap can regrow back to where they were.
+  const ecoOf = async () => {
+    const r = (await pool.query(`SELECT eco_plants, eco_prey FROM sim_cells WHERE id = $1`, [focusCellId])).rows[0];
+    return `${Number(r.eco_plants)}/${Number(r.eco_prey)}`;
+  };
+  const cellBeforeTick = await ecoOf();
   const tickRes = await executeMasterTick();
   assert.equal(tickRes.status, "success");
   assert.ok(typeof tickRes.timings.mesoRegions === "number", "Expected mesoRegions step in focused master tick");
-  const cellAfterTick = Number((await pool.query(`SELECT eco_plants FROM sim_cells WHERE id = $1`, [focusCellId])).rows[0].eco_plants);
+  const cellAfterTick = await ecoOf();
   assert.notEqual(cellAfterTick, cellBeforeTick, "Focused meso cell should update hourly over the day");
   console.log(
     `3. Meso quiet calibration within +/-5% (plants ${mc.ecoPlants.toFixed(2)} vs ${macroSet.fields.eco_plants}) & double-count skip... PASSED`

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { facts, factTags } from "../engine/facts/facts.js";
+import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../engine/facts/facts.js";
 import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag } from "../engine/facts/tagRegistry.js";
 
 function walkTsFiles(dir: string, out: string[]): void {
@@ -28,7 +28,8 @@ function main() {
   console.log("1. engine/facts/ maintains strict pure simulation boundary (Rule 8)... PASSED");
 
   // 2. Verify facts predicates and derived tag generation (no hard-coded #GuildDominance)
-  const famished = { food: 100, wealth: 500, unrest: 65 };
+  // Food thresholds scale with the world's size (engine/canon/scale.ts).
+  const famished = { food: FAMINE_FOOD_THRESHOLD - 1, wealth: 500, unrest: 65 };
   assert.equal(facts.famine(famished), true);
   assert.equal(facts.grainShortage(famished), false);
   assert.equal(facts.martialLaw(famished), true);
@@ -41,7 +42,7 @@ function main() {
   assert.ok(famishedOut.factionTags.includes("#UndergroundUnrest"));
   assert.ok(!famishedOut.factionTags.includes("#GuildDominance"), "Poor/martial burg must not emit #GuildDominance");
 
-  const booming = { food: 950, wealth: 9000, unrest: 10 };
+  const booming = { food: ABUNDANCE_FOOD_THRESHOLD + 150, wealth: 9000, unrest: 10 };
   const boomingOut = factTags(booming);
   assert.deepEqual(boomingOut.econTags, ["#HarvestAbundance", "#CommercialBoom"]);
   assert.deepEqual(boomingOut.factionTags, ["#GuildDominance"]);

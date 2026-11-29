@@ -1,3 +1,5 @@
+import { scaled } from "../canon/scale.js";
+
 export interface BurgFactInput {
   food: number;
   wealth: number;
@@ -6,9 +8,9 @@ export interface BurgFactInput {
   pop_attuned?: number | undefined;
 }
 
-export const FAMINE_FOOD_THRESHOLD = 150;
-export const SHORTAGE_FOOD_THRESHOLD = 350;
-export const ABUNDANCE_FOOD_THRESHOLD = 800;
+export const FAMINE_FOOD_THRESHOLD = scaled(150);
+export const SHORTAGE_FOOD_THRESHOLD = scaled(350);
+export const ABUNDANCE_FOOD_THRESHOLD = scaled(800);
 export const BLOCKADE_UNREST_THRESHOLD = 70;
 export const COMMERCIAL_BOOM_WEALTH_THRESHOLD = 8000;
 export const MARTIAL_LAW_UNREST_THRESHOLD = 60;

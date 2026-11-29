@@ -13,13 +13,14 @@
  * their faction, some flee to another people, some turn bandit. Only death takes them out of the count.
  */
 import type { UnitKind } from "../knowledge/rules.js";
+import { scaled } from "../../canon/scale.js";
 
 export const GARRISON_SIZE = 96;
 export const COMPANY_SIZE = 96;
 /** A town keeps a garrison from this urban tier (village). */
 export const GARRISON_MIN_TIER = 2;
 /** People a town needs for each company it is ordered to raise at once. */
-export const PEOPLE_PER_ORDER = 5000;
+export const PEOPLE_PER_ORDER = scaled(5000);
 export const WAR_ARMY_SHARE = 0.03;
 export const PEACE_ARMY_SHARE = 0.01;
 /** Days between a faction's reviews of its army. */

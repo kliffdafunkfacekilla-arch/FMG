@@ -10,6 +10,7 @@
  */
 
 import { ARMS_EDGE } from "./arms.js";
+import { scaled } from "../../canon/scale.js";
 
 /** Points needed for each level (index = level). Level 10 needs 850. */
 export const LEVEL_POINTS = [0, 10, 30, 60, 100, 160, 240, 340, 470, 630, 850] as const;
@@ -179,7 +180,7 @@ export function combatPower(b: Boons, armed: TechTier = b.armsTier): number {
 // ─── Earning knowledge ─────────────────────────────────────────────────────────────────────────────────────
 
 /** Faction people a faction must first reach, each worth GROWTH_POINTS. */
-export const GROWTH_THRESHOLDS = [5_000, 10_000, 25_000, 50_000, 100_000, 200_000, 400_000, 800_000] as const;
+export const GROWTH_THRESHOLDS = [5_000, 10_000, 25_000, 50_000, 100_000, 200_000, 400_000, 800_000].map(scaled);
 export const GROWTH_POINTS = 5;
 /** A town held by the faction first reaching village (2), town (3) or city (4). */
 export const TIER_POINTS: Record<number, number> = { 2: 1, 3: 3, 4: 6 };

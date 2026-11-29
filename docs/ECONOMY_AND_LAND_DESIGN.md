@@ -43,7 +43,7 @@ A town grows outward across its region in rings: a city in the middle, then farm
 ### 3.1 The unit
 - **12 people = 1 worker.** The worker is an NPC.
 - **The unit is fixed at 12 everywhere**, from a hamlet to the largest city.
-- *Today's world for scale:* about 2.7 million people, so about 225,000 workers.
+- *World size (2026-11-29):* the world is sparse, peopled at a quarter of the map's populations (`engine/canon/scale.ts`, `WORLD_SCALE`): about 820,000 people, so about 68,000 workers; the largest city about 19,000. Every rule that counts heads in absolute numbers is scaled with it (subsistence, the people per army order, the workers before a church, school or theatre, knowledge's growth milestones, the size to found outposts, famine and plenty thresholds), so the mix of villages, towns and cities stays the same. Wide wild country between towns is the norm, which is why airships matter.
 
 ### 3.2 Jobs
 A worker does one job at a time.

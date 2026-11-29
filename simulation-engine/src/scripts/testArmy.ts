@@ -15,6 +15,7 @@ import {
   garrisonFor,
   orderSlots,
   PEACE_ARMY_SHARE,
+  PEOPLE_PER_ORDER,
   raiseCost,
   reviewArmy,
   splitDisband,
@@ -41,23 +42,24 @@ function main() {
   console.log("1. Each town raises the most advanced company it may... PASSED");
 
   // 2. Orders and stand-downs.
-  check(orderSlots(23000, 3, false) === 4 && orderSlots(900, 2, false) === 1 && orderSlots(900, 1, false) === 0 && orderSlots(90000, 4, true) === 0,
-    "one company per 5,000 people; hamlets and outposts raise none");
+  check(orderSlots(PEOPLE_PER_ORDER * 4.6, 3, false) === 4 && orderSlots(200, 2, false) === 1 && orderSlots(200, 1, false) === 0 && orderSlots(90000, 4, true) === 0,
+    "one company per PEOPLE_PER_ORDER people; hamlets and outposts raise none");
   const towns = [
-    { burgId: 1, people: 30000, urbanTier: 3, isSatellite: false, openOrders: 0 },
-    { burgId: 2, people: 8000, urbanTier: 3, isSatellite: false, openOrders: 0 },
-    { burgId: 3, people: 2000, urbanTier: 2, isSatellite: false, openOrders: 0 },
+    { burgId: 1, people: PEOPLE_PER_ORDER * 6, urbanTier: 3, isSatellite: false, openOrders: 0 },
+    { burgId: 2, people: PEOPLE_PER_ORDER * 1.6, urbanTier: 3, isSatellite: false, openOrders: 0 },
+    { burgId: 3, people: PEOPLE_PER_ORDER * 0.4, urbanTier: 2, isSatellite: false, openOrders: 0 },
   ];
-  const people = 40000;
+  // A faction big enough to want 13 companies at war (3% of 41,600 is 1,248).
+  const people = 41600;
   const war = reviewArmy({ atWar: true, people, army: 0, towns });
   check(Math.round((people * WAR_ARMY_SHARE) / COMPANY_SIZE) === 13 && war.orders.length === 8 && war.orders.slice(0, 3).join() === "1,2,3",
     `at war, 3% of 40,000 wants 13 companies; these towns have room for 8 (6 + 1 + 1), the largest first: ${war.orders}`);
   check(war.orders.filter((b) => b === 3).length === 1 && war.orders.filter((b) => b === 1).length === 6, "no town is asked for more than its share");
   const ordered = reviewArmy({ atWar: true, people, army: 0, towns: towns.map((t) => ({ ...t, openOrders: t.burgId === 1 ? 5 : 0 })) });
   check(ordered.orders.join() === "1,2,3", `a town busy with orders takes only what room it has left: ${ordered.orders}`);
-  const nearly = reviewArmy({ atWar: true, people, army: 1100, towns });
-  check(nearly.orders.length === 1, `companies are ordered only for what the army still lacks (100 more: one company): ${nearly.orders}`);
-  const full = reviewArmy({ atWar: true, people, army: 1200, towns });
+  const nearly = reviewArmy({ atWar: true, people, army: 1150, towns });
+  check(nearly.orders.length === 1, `companies are ordered only for what the army still lacks (98 more: one company): ${nearly.orders}`);
+  const full = reviewArmy({ atWar: true, people, army: 1248, towns });
   check(full.orders.length === 0, "an army at strength orders nothing");
   const peace = reviewArmy({ atWar: false, people, army: 2000, towns });
   check(peace.orders.length === 0 && peace.standDown === 192, `in peace a tenth stands down, whole workers: ${peace.standDown}`);

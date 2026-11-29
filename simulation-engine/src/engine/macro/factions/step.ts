@@ -45,6 +45,7 @@ import {
   type FactionState,
   type PureFactionAction,
 } from "./actions.js";
+import { scaled } from "../../canon/scale.js";
 
 export interface FactionFinanceResult {
   grossIncome: number;
@@ -489,7 +490,7 @@ export function stepFactionPlanning(
       for (const count of Object.values(forces)) {
         squads += Number(count) || 0;
       }
-      squads += Math.max(2, Math.floor((b.pop_null || 1000) / 1000));
+      squads += Math.max(2, Math.floor((b.pop_null || scaled(1000)) / scaled(1000)));
       const fortMult = computeSiegeDefenseMultiplier(extractBurgCivicFlags(b));
       totalCombatSquads += Math.round(squads * fortMult);
     }

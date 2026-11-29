@@ -52,7 +52,9 @@ async function main() {
       return Number(res.rows[0].cnt);
     };
 
-    assert.equal(await countOf("sim_cells"), 58091, "sim_cells row count mismatch");
+    // The map's own cells; the open ocean beyond them is added after (db/marineSetup.ts).
+    const mapCells = Number((await pool.query(`SELECT COUNT(*)::int AS cnt FROM sim_cells WHERE id < 58091`)).rows[0].cnt);
+    assert.equal(mapCells, 58091, "sim_cells row count mismatch");
     assert.equal(await countOf("sim_burg_economy"), 189, "sim_burg_economy row count mismatch");
     assert.equal(await countOf("sim_cultures"), 75, "sim_cultures row count mismatch");
     assert.equal(await countOf("sim_religions"), 42, "sim_religions row count mismatch");

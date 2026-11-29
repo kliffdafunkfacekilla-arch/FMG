@@ -1,9 +1,10 @@
 import { econPop, type WorkingBurg } from "./types.js";
+import { scaled } from "../../canon/scale.js";
 
 /** Food bought per unit of wealth on the grain market (and from abroad). */
 export const GRAIN_PER_WEALTH = 25;
 /** Rations a day any town can scrape from its own land once hungry, before farms are counted. */
-export const SUBSISTENCE_BASE = 4000;
+export const SUBSISTENCE_BASE = scaled(4000);
 /** Extra subsistence rations a day per level of FARM infrastructure. */
 export const SUBSISTENCE_PER_FARM = 150;
 /** Days of a town's own food its granaries hold before the excess starts to rot (10% of it a day). */

@@ -6,6 +6,7 @@ import type {
   WorkingBurg,
   WorkingOutlaw,
 } from "./types.js";
+import { scaled } from "../../canon/scale.js";
 
 function fnv1a32(str: string): number {
   let h = 0x811c9dc5;
@@ -254,8 +255,8 @@ export function applyMaintenanceAndNeeds(opts: {
     }
   }
 
-  if (pop > 5000) {
-    const neededComfort = Math.ceil((pop - 5000) / 1000);
+  if (pop > scaled(5000)) {
+    const neededComfort = Math.ceil((pop - scaled(5000)) / scaled(1000));
     const comfortDeficit = tryConsume(
       inventory,
       ["garments", "cloth", "boots", "soap", "aether_clear", "grave_berries"],
@@ -266,8 +267,8 @@ export function applyMaintenanceAndNeeds(opts: {
       if (comfortDeficit > 15) unrestDelta += 1;
     }
   }
-  if (pop > 20000) {
-    const neededLuxury = Math.ceil((pop - 20000) / 2000);
+  if (pop > scaled(20000)) {
+    const neededLuxury = Math.ceil((pop - scaled(20000)) / scaled(2000));
     const luxuryDeficit = tryConsume(
       inventory,
       ["wine", "beer", "liquor", "jewelry", "ceramics", "perfume", "candles", "tea"],

@@ -1,4 +1,5 @@
 import type { Db } from "../../deltas/types.js";
+import { scaled } from "../../canon/scale.js";
 import { aquaticZoneCodes } from "../aquatic/peoples.js";
 import type { BurgExpansionSnapshot, ExpansionCellCandidate, ExpansionParentSnapshot } from "./step.js";
 
@@ -39,7 +40,7 @@ export async function loadBurgExpansion(
            c.faction_id, c.center_x, c.center_y
     FROM sim_burg_economy b
     JOIN sim_cells c ON b.cell_id = c.id
-    WHERE (b.pop_null + COALESCE(b.pop_attuned, 0)) >= 600
+    WHERE (b.pop_null + COALESCE(b.pop_attuned, 0)) >= ${scaled(600)}
       AND b.wealth >= 800
       AND b.food >= 600
       AND b.unrest <= 35

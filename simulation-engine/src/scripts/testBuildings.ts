@@ -53,14 +53,15 @@ function main() {
   console.log("2. Builders work projects off; spare work goes to the next... PASSED");
 
   // 3. Planning.
-  const base = { workers: 300, urbanTier: 2, infra: new Map([["GRANARY", 2], ["CHURCH", 1], ["MARKET", 1]]), projects: [] as Project[], unrest: 10 };
+  // A village too small for a school (engine/canon/scale.ts scales the workers each civic building waits for).
+  const base = { workers: 150, urbanTier: 2, infra: new Map([["GRANARY", 2], ["CHURCH", 1], ["MARKET", 1]]), projects: [] as Project[], unrest: 10 };
   const rich = () => ({ wood: 500, stone: 500, iron: 50 });
   const homes = planProject({ ...base, inventory: rich(), homeShortfall: 15, workNeeds: new Map([["FARM", 30]]) });
   check(homes?.building === "HOUSE" && homes.count === 8, `homes come first: a village builds 8 houses for 15 workers, got ${JSON.stringify(homes)}`);
   const farm = planProject({ ...base, inventory: rich(), homeShortfall: 0, workNeeds: new Map([["FARM", 30], ["CAMP", 5]]) });
   check(farm?.building === "FARM", `then the farms its hand-gatherers need (a deficit of 10 or more), got ${JSON.stringify(farm)}`);
   const civic = planProject({ ...base, inventory: rich(), homeShortfall: 0, workNeeds: new Map() });
-  check(civic === null, "a village of 300 with granaries, a church and a market for all has nothing to build");
+  check(civic === null, "a village of 150 with granaries, a church and a market for all has nothing to build");
   const grown = planProject({ ...base, workers: 800, inventory: rich(), homeShortfall: 0, workNeeds: new Map() });
   check(grown?.building === "GRANARY", `at 800 workers its two granaries fall short first, got ${JSON.stringify(grown)}`);
   const full = planProject({ ...base, inventory: rich(), homeShortfall: 15, workNeeds: new Map(),

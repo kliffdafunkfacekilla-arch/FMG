@@ -16,6 +16,7 @@ import {
 } from "../engine/economy/goodCatalog";
 import { familyName, NameBook } from "../engine/names/names";
 import { DEFAULT_SPECIES } from "../engine/canon/species";
+import { scaled, WORLD_SCALE } from "../engine/canon/scale";
 
 const ADULT_PROFESSIONS_MAINTENANCE = [
   "Stonemason", "Carpenter", "Cooper", "Cobbler", "Town Scribe", "Clockmaker", "Disenfranchised Laborer"
@@ -385,11 +386,12 @@ export async function prerenderWorldPopulation() {
         realPop = Math.round(3000 - t * 2200);
       }
 
-      realPop = Math.max(120, Math.round(realPop / 12) * 12);
+      // The world is sparse (engine/canon/scale.ts): towns hold WORLD_SCALE of this curve's people.
+      realPop = Math.max(36, Math.round((realPop * WORLD_SCALE) / 12) * 12);
       const adultRecordCount = realPop / 12;
       const childRecordCount = Math.max(1, Math.floor(adultRecordCount / 4));
 
-      const urbanTier = realPop >= 12000 ? 3 : (realPop >= 1200 ? 2 : 1);
+      const urbanTier = realPop >= scaled(12000) ? 3 : (realPop >= scaled(1200) ? 2 : 1);
       const popNull = realPop / 2;
       const popAttuned = realPop / 2;
 
