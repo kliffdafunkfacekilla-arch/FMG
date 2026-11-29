@@ -198,6 +198,11 @@ export function marinePlantCap(nutrients: number, zoneCode: number): number {
   return Math.max(4, Math.min(100, (10 + nutrients * 2.5) * (ZONE_RICHNESS[zoneCode] ?? 1)));
 }
 
+/** Fish a zone's water can carry (0..100): full on shelf and reef, fewer in the open and deep sea. */
+export function marinePreyCap(zoneCode: number): number {
+  return Math.max(20, Math.min(100, 100 * (ZONE_RICHNESS[zoneCode] ?? 1)));
+}
+
 /** Runs nutrients to a settled state (used once, when the sea's geography is first computed). */
 export function settleNutrients(cells: MarineCellIn[], adj: number[][], geo: MarineGeography, weeks = 80): Float32Array<ArrayBuffer> {
   let nut: Float32Array<ArrayBuffer> = new Float32Array(cells.length);

@@ -20,6 +20,17 @@ const FOUNDER_TRADES: Record<SatelliteType, string[]> = {
   FARMLAND: ["Farmer", "Miller", "Disenfranchised Laborer", "Brewmaster"],
   LOGGING: ["Carpenter", "Cooper", "Bowyer", "Tanner", "Disenfranchised Laborer"],
   WATCHTOWER: ["City Watchman", "Gate Sentry", "Armorer", "Bowyer", "Blacksmith"],
+  // Underwater towns (macro/aquatic/peoples.ts): fishers, pearl-divers and sea-floor quarrymen.
+  UNDERSEA: ["Fisherman"],
+};
+
+/**
+ * Trades a satellite's founders take up on arrival. A land satellite's founders keep their trades (its parent has
+ * farmers and woodcutters to send); a town under the sea can only fish and quarry the floor, so all its founders
+ * take up those trades: four fishers to each quarryman, since only fishers feed it and quarrymen raise its stone.
+ */
+const ARRIVAL_TRADES: Partial<Record<SatelliteType, string[]>> = {
+  UNDERSEA: ["Fisherman", "Fisherman", "Fisherman", "Fisherman", "Quarryman"],
 };
 
 /**
@@ -44,7 +55,8 @@ export async function settleSatellite(
     parent.burg_id,
     satellite.burg_id,
     satellite.pioneers,
-    FOUNDER_TRADES[satellite.type]
+    FOUNDER_TRADES[satellite.type],
+    ARRIVAL_TRADES[satellite.type]
   );
   if (movedPeople <= 0) return 0;
 

@@ -228,6 +228,37 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
 - Its cells hold fishing grounds, kelp beds, reefs, sea farms and, for aquatic peoples, settlements and districts.
 - Coastal towns work both the land cells and the sea cells beside them.
 
+### 7.5 Underwater towns (built 2026-11-28)
+In `macro/aquatic/peoples.ts`. Peoples who can live under water found towns in the marine zones they can live in, as land towns found hamlets:
+
+| Faction | Peoples | Zones |
+|---|---|---|
+| Coastal Theocracy | whale-, dolphin-, shark- and crab-folk | shelf, reef, kelp, pelagic, abyssal, trench. It settles the sea **before** the land ("the land is cursed") |
+| Meridian Chain | moray-kin and snail-lords | shelf, reef, kelp |
+| Devil's Island | exiled sharks and crab-engineers | shelf, reef, kelp, pelagic |
+| Sump-Kin | toad, newt and turtle folk | shelf only |
+| Opal-Wallow | hippo folk | shelf only |
+
+- **The River Folk** are freshwater fish, so they keep to their river towns, not the sea. **Nobody** settles under the ice.
+- **What they gather.** An underwater town (settlement type `UNDERSEA`) gathers its waters' goods:
+  - fish everywhere;
+  - pearls on reefs;
+  - blubber in the open and deep sea;
+  - salt on the shelf;
+  - sea-floor stone in the trenches.
+  - Fish, pearls and blubber all draw on the sea's life, and the town fishes its own cell.
+- **Where they settle.** Sea-folk take the richest water in reach: reef and kelp before the bare shelf, and the shelf before the deep.
+- **Founders.** All founders take up the sea's trades on arrival: four fishers to each quarryman. Only fishers feed the town, and quarrymen raise the stone it builds with. In the first trials, the town's founders came as labourers, and then as fishers alone, and it starved both times.
+- **Building.** Under the sea, stone stands in for timber one for one. A town builds its sea farm (a fishing camp, which doubles the catch and spares the water) once 3 workers fish by hand; on land the threshold is 10.
+- **Fish in the open sea.** Prey on land thrive above 40 plants. The sea's plant cap follows its nutrients (shelf about 25), so under that rule fish outside reefs and kelp could never recover and had died back to 2.
+  - Sea prey now thrive when the water's life stands above 60% of what it can carry, and dwindle below 30%.
+  - Each zone carries its own share of fish: 100 on shelf and reef, 70 pelagic, 35 abyssal, 25 trench.
+- **Building.** It builds on the sea floor. On its regional map the water is ground to it: farms are kelp beds and pens, and quarries and mines take the floor's ridges.
+- **Not yet:**
+  - sea-floor building materials (coral) in place of timber;
+  - underwater towns growing into roots of their own rather than satellites;
+  - drawing them on the regional map view.
+
 ---
 
 ## 8. How it fits together in a day *(proposed order)*
@@ -255,7 +286,8 @@ How much life a cell can carry depends on its nutrients, so reefs and kelp at th
 | Placement | **Built (step 2),** in `macro/regionalPlots/`. Every FARM/CAMP/QUARRY/MINE level and every 100 housed workers (a district) gets a stored plot (`sim_regional_plots`). Districts grow touching outward from the centre; work plots take the closest suitable ground (mines in the hills, quarries off the flats, camps in forest, farms near rivers); an outpost is founded 8 cells out when the nearest good ground is over 10 cells from every hub. Up to 300 new plots a day | Plots when a building is lost; outposts that become villages; regions shared with satellite towns |
 | Regional map | **Built (step 2).** The land comes from one shared generator (`maps/regionTerrain.ts`); the map view draws a town's stored plots instead of an invented layout once it has them. Rivers now come from `sim_cells.river_id` | Drawing farms, camps and mines with their own art |
 | Town tiers | **Built (step 4).** A church makes a village; church, granary and school a town; and a theatre a city. The old 20-day tier projects no longer start. Every town began with the civic buildings its tier implied, so none fell a tier | Metropolis |
-| Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it; underwater towns |
+| Oceans | **Built (step 3a).** The 23,174 open-ocean cells the map import dropped are back (ids after the pack's). Every water cell has a zone (shelf, reef, kelp, pelagic, abyssal, trench, frozen), a current (wind turned along coasts) and upwelling (rising from trenches, gathering toward shelves), set once by `db/marineSetup.ts`. Nutrients wash in at river mouths and coasts, ride currents, spread and fade weekly in the ecology step, and cap marine plant life | Fishing and sea farms drawing on it |
+| Underwater towns | **Built** (§7.5), in `macro/aquatic/`. The Theocracy, Meridian Chain, Devil's Island, Sump-Kin and Opal-Wallow found towns in the marine zones they can live in; they gather fish, pearls, blubber, salt and sea-floor stone by zone, and build on the sea floor | Coral building materials; drawing them on the map |
 | Soldiers | **Built (step 5),** in `burgOperations/soldiers.ts`. A town keeps 1% of its people under arms in peace and 3% at war (outposts none), training 12 a day from its own people when it has 10+ days of food (arms, or coin it can spare) and disbanding surplus in peace. Soldiers live in barracks (240 each) or take homes; the town feeds them and pays 1/120 coin a soldier a day. Garrisons are now saved each day, and deserters from a hungry garrison or an unpaid regiment go home to their towns. At war, every 12 days the faction levies half of each garrison above its last 12 into its smallest regiment until its regiments hold 3% of its people; in peace, a tenth of any army above 1% comes home every 12 days | Regiments coming home after a war; soldiers' own trades and skills |
 | Knowledge | **Built (step 6),** in `macro/knowledge/`. Factions earn knowledge points (never lost) from growth, towns' new tiers, battles, sieges, wars survived, disasters survived, schools, trade with wiser factions, and theft from wiser rivals (§10). Points set a level 1–10 in the three canon tiers; each level gives a small boon (battle strength, tools, building yield, stores, markets, builders, and archers, riders, mages and airships), and every faction has a signature boon at 3, 6 and 9 | Arms forged from rarer materials; the level shown in the observer |
 

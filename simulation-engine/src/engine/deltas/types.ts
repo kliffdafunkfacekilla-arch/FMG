@@ -502,7 +502,9 @@ export type Delta =
       name: string;
       parentBurgId: number;
       parentCellId: number;
-      settlementType: "HAMLET" | "FARMLAND" | "LOGGING" | "WATCHTOWER";
+      settlementType: "HAMLET" | "FARMLAND" | "LOGGING" | "WATCHTOWER" | "UNDERSEA";
+      /** What the town gathers (an underwater town's sea goods); absent, the default profile. */
+      resourceProfile?: Record<string, any> | undefined;
       popNull: number;
       popAttuned: number;
       wealth: number;

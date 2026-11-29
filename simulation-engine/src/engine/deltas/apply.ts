@@ -2001,7 +2001,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     const burgRes = await db.query(
       `INSERT INTO sim_burg_economy (
          burg_id, cell_id, name, parent_burg_id, settlement_type,
-         pop_null, pop_attuned, wealth, food, unrest, health, crime_rate,
+         pop_null, pop_attuned, wealth, food, resource_profile, unrest, health, crime_rate,
          urban_tier, military_forces, demographics, species_demographics
        )
        SELECT
@@ -2014,6 +2014,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
          unnest($7::int[]),
          unnest($8::int[]),
          unnest($9::int[]),
+         unnest($10::text[]),
          0, 85, 0, 1, '{"militia":6}'::jsonb, '{}', '{}'
        ON CONFLICT (burg_id) DO NOTHING
        RETURNING burg_id`,
@@ -2027,6 +2028,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
         satelliteCreates.map((s) => s.popAttuned),
         satelliteCreates.map((s) => s.wealth),
         satelliteCreates.map((s) => s.food),
+        satelliteCreates.map((s) => (s.resourceProfile ? JSON.stringify(s.resourceProfile) : null)),
       ]
     );
     const insertedSet =

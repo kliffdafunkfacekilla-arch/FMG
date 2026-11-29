@@ -62,7 +62,8 @@ export async function prepareAndLoadBurgOperations(
     -- The nearest water within reach (about two cells): where the town's fishers fish.
     LEFT JOIN LATERAL (
       SELECT w.id, COALESCE(w.eco_prey, 50)::float8 AS eco_prey FROM sim_cells w
-      WHERE c.elevation >= 20 AND w.elevation < 20
+      -- A coastal town fishes the nearest water; a town under the sea (macro/aquatic) fishes its own.
+      WHERE w.elevation < 20 AND (c.elevation >= 20 OR w.id = c.id)
         AND point(w.center_x, w.center_y) <@ box(point(c.center_x - 40, c.center_y - 40), point(c.center_x + 40, c.center_y + 40))
       ORDER BY point(w.center_x, w.center_y) <-> point(c.center_x, c.center_y)
       LIMIT 1
@@ -241,6 +242,7 @@ export async function prepareAndLoadBurgOperations(
           : null,
       occupationTicks: Number(b.occupation_ticks) || 0,
       resistanceStrength: Number(b.resistance_strength) || 0,
+      settlementType: b.settlement_type ? String(b.settlement_type) : null,
       parentBurgId:
         b.parent_burg_id !== null && b.parent_burg_id !== undefined
           ? Number(b.parent_burg_id)

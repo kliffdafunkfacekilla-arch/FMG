@@ -709,7 +709,7 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
           ["wealth", d.wealth],
           ["food", d.food],
         ]);
-        const validTypes = new Set(["HAMLET", "FARMLAND", "LOGGING", "WATCHTOWER"]);
+        const validTypes = new Set(["HAMLET", "FARMLAND", "LOGGING", "WATCHTOWER", "UNDERSEA"]);
         if (
           err ||
           d.burgId <= 0 ||

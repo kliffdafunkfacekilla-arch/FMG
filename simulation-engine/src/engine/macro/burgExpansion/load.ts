@@ -1,4 +1,5 @@
 import type { Db } from "../../deltas/types.js";
+import { aquaticZoneCodes } from "../aquatic/peoples.js";
 import type { BurgExpansionSnapshot, ExpansionCellCandidate, ExpansionParentSnapshot } from "./step.js";
 
 /**
@@ -84,22 +85,26 @@ export async function loadBurgExpansion(
   if (searchRows.length > 0) {
     const occupiedArr = Array.from(occupiedCellIds);
     const nbRes = await client.query(
-      `SELECT p.burg_id AS parent_burg_id, nb.id, nb.biome, nb.elevation
+      `SELECT p.burg_id AS parent_burg_id, nb.id, nb.biome, nb.elevation, nb.marine_zone
        FROM unnest(
          $1::int[],
          $2::int[],
          $3::int[],
          $4::float8[],
-         $5::float8[]
-       ) AS p(burg_id, cell_id, faction_id, cx, cy)
+         $5::float8[],
+         $7::text[]
+       ) AS p(burg_id, cell_id, faction_id, cx, cy, zones)
        CROSS JOIN LATERAL (
-         SELECT c.id, c.biome, c.elevation
+         SELECT c.id, c.biome, c.elevation,
+                CASE WHEN c.biome = '0' THEN c.marine_zone ELSE NULL END AS marine_zone
          FROM sim_cells c
          WHERE c.id <> p.cell_id
            AND (c.faction_id = p.faction_id OR c.faction_id IS NULL)
            AND NOT (c.id = ANY($6::int[]))
            AND c.elevation < 85
-           AND c.biome NOT IN ('0', '11')
+           -- Land, or water an aquatic people can live in (macro/aquatic/peoples.ts).
+           AND (c.biome NOT IN ('0', '11')
+                OR (c.biome = '0' AND p.zones <> '' AND c.marine_zone::text = ANY(string_to_array(p.zones, ','))))
            AND c.center_x BETWEEN (p.cx - 200) AND (p.cx + 200)
            AND c.center_y BETWEEN (p.cy - 200) AND (p.cy + 200)
            AND ((c.center_x - p.cx)^2 + (c.center_y - p.cy)^2) < 40000
@@ -113,6 +118,7 @@ export async function loadBurgExpansion(
         searchRows.map((p) => p.cx),
         searchRows.map((p) => p.cy),
         occupiedArr,
+        searchRows.map((p) => aquaticZoneCodes(p.factionId).join(",")),
       ]
     );
 
@@ -128,6 +134,7 @@ export async function loadBurgExpansion(
         id: Number(r.id),
         biome: Number(r.biome) || 6,
         elevation: Number(r.elevation) || 0,
+        ...(r.marine_zone !== null && r.marine_zone !== undefined && Number(r.marine_zone) > 0 ? { marineZone: Number(r.marine_zone) } : {}),
       });
     }
 

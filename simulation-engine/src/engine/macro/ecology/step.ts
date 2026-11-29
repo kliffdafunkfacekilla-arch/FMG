@@ -6,6 +6,7 @@ import {
   buildAdjacency,
   computeMarineGeography,
   marinePlantCap,
+  marinePreyCap,
   OSTRAKA_WINDS,
   stepNutrients,
   type MarineCellIn,
@@ -205,12 +206,19 @@ export function stepEcology(snap: EcologySnapshot, ctx: EcologyStepContext): Del
         : Math.max(1.0, c.eco_plants - blightDecay);
 
     // Note: in the single SQL UPDATE, CASE expressions read the old row values of eco_plants/eco_prey.
+    // On land prey thrive above 40 plants and dwindle below 25. In the sea the plant cap follows the nutrients
+    // (shelf about 25, the deep less), so prey are judged against their own water: they thrive when its life stands
+    // above 60% of what the water can carry, dwindle below 30%, and the poorer zones carry fewer fish.
+    const marine = c.marine_zone != null;
+    const thrive = marine ? 0.6 * plantCap : 40.0;
+    const dwindle = marine ? 0.3 * plantCap : 25.0;
+    const preyCap = marine ? marinePreyCap(c.marine_zone!) : 100.0;
     const nextPrey =
-      prevPlants >= 40.0
-        ? Math.min(100.0, prevPrey + 0.8)
-        : prevPlants < 25.0
+      prevPlants >= thrive
+        ? Math.min(preyCap, prevPrey + 0.8)
+        : prevPlants < dwindle
           ? Math.max(2.0, prevPrey - 0.9)
-          : prevPrey;
+          : Math.min(preyCap, prevPrey);
 
     const nextPred =
       prevPrey >= 35.0

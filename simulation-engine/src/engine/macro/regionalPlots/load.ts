@@ -13,7 +13,7 @@ export const MAX_PLOTS_PER_DAY = 300;
 export async function loadRegionalPlots(db: any, tick: number): Promise<RegionalPlotsSnapshot> {
   const [burgRes, infraRes, haveRes] = await Promise.all([
     db.query(
-      `SELECT burg_id, cell_id FROM sim_burg_economy
+      `SELECT burg_id, cell_id, settlement_type FROM sim_burg_economy
        WHERE cell_id IS NOT NULL AND COALESCE(pop_null, 0) + COALESCE(pop_attuned, 0) > 0 AND name NOT LIKE '[Ruin]%'
        ORDER BY burg_id`
     ),
@@ -34,7 +34,7 @@ export async function loadRegionalPlots(db: any, tick: number): Promise<Regional
     haveByBurg.get(id)![r.kind as PlotKind] = Number(r.n);
   }
 
-  const need: Array<{ burgId: number; cellId: number; want: Partial<Record<PlotKind, number>> }> = [];
+  const need: Array<{ burgId: number; cellId: number; want: Partial<Record<PlotKind, number>>; underwater: boolean }> = [];
   let budget = MAX_PLOTS_PER_DAY;
   for (const b of burgRes.rows) {
     const burgId = Number(b.burg_id);
@@ -43,7 +43,7 @@ export async function loadRegionalPlots(db: any, tick: number): Promise<Regional
     if (!needsPlots(want, have)) continue;
     const missing = (Object.keys(want) as PlotKind[]).reduce((s, k) => s + Math.max(0, (want[k] || 0) - (have[k] || 0)), 0);
     if (need.length > 0 && missing > budget) break;
-    need.push({ burgId, cellId: Number(b.cell_id), want });
+    need.push({ burgId, cellId: Number(b.cell_id), want, underwater: String(b.settlement_type || "") === "UNDERSEA" });
     budget -= missing;
     if (budget <= 0) break;
   }

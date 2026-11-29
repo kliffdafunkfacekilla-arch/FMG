@@ -151,14 +151,27 @@ function sum(inv: Record<string, number>, keys: string[]): number {
 }
 /** Timber that stands in for each unit of missing stone (heavy timber framing, rammed earth). */
 export const TIMBER_PER_STONE = 2;
-/** What a recipe costs this town: stone it lacks is paid in timber at TIMBER_PER_STONE; metal never has a stand-in. */
-function costFor(inv: Record<string, number>, r: Recipe, count: number): { a: number; b: number; c: number } {
+/**
+ * What a recipe costs this town: stone it lacks is paid in timber at TIMBER_PER_STONE; metal never has a stand-in.
+ * Under the sea (macro/aquatic) there is no timber: sea-floor stone and coral stand in for it, one for one.
+ */
+function costFor(inv: Record<string, number>, r: Recipe, count: number, underwater = false): { a: number; b: number; c: number } {
   const wantB = r.b * count;
-  const b = Math.min(wantB, sum(inv, MATERIAL_B));
-  return { a: r.a * count + (wantB - b) * TIMBER_PER_STONE, b, c: r.c * count };
+  const haveB = sum(inv, MATERIAL_B);
+  const b = Math.min(wantB, haveB);
+  let a = r.a * count + (wantB - b) * TIMBER_PER_STONE;
+  let bx = 0;
+  if (underwater) {
+    const haveA = sum(inv, MATERIAL_A);
+    if (a > haveA) {
+      bx = Math.min(a - haveA, haveB - b);
+      a -= bx;
+    }
+  }
+  return { a, b: b + bx, c: r.c * count };
 }
-export function canAfford(inv: Record<string, number>, r: Recipe, count = 1): boolean {
-  const cost = costFor(inv, r, count);
+export function canAfford(inv: Record<string, number>, r: Recipe, count = 1, underwater = false): boolean {
+  const cost = costFor(inv, r, count, underwater);
   return sum(inv, MATERIAL_A) >= cost.a && sum(inv, MATERIAL_C) >= cost.c;
 }
 function take(inv: Record<string, number>, keys: string[], amount: number) {
@@ -170,8 +183,8 @@ function take(inv: Record<string, number>, keys: string[], amount: number) {
     if (left <= 0) break;
   }
 }
-export function pay(inv: Record<string, number>, r: Recipe, count = 1) {
-  const cost = costFor(inv, r, count);
+export function pay(inv: Record<string, number>, r: Recipe, count = 1, underwater = false) {
+  const cost = costFor(inv, r, count, underwater);
   take(inv, MATERIAL_A, cost.a);
   take(inv, MATERIAL_B, cost.b);
   take(inv, MATERIAL_C, cost.c);
@@ -190,6 +203,8 @@ export interface PlanInput {
   unrest: number;
   /** Soldiers' worker-places of homes the barracks cannot hold (soldiers.ts). */
   soldiersHomeless?: number;
+  /** A town under the sea, which builds with stone in place of timber. */
+  underwater?: boolean;
 }
 
 /**
@@ -211,7 +226,9 @@ export function planProject(p: PlanInput): { building: BuildingType; count: numb
     }
   }
   for (const [type, deficit] of Array.from(p.workNeeds.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
-    if (deficit >= 10 && !running.has(type) && (type === "FARM" || type === "CAMP" || type === "QUARRY" || type === "MINE")) {
+    // A town under the sea lives on its catch alone, so it builds its sea farm (a fishing camp) from 3 workers.
+    const worth = p.underwater && type === "CAMP" ? 3 : 10;
+    if (deficit >= worth && !running.has(type) && (type === "FARM" || type === "CAMP" || type === "QUARRY" || type === "MINE")) {
       tries.push({ building: type as BuildingType, count: 1 });
     }
   }
@@ -224,8 +241,8 @@ export function planProject(p: PlanInput): { building: BuildingType; count: numb
   for (const t of tries) {
     const r = RECIPES[t.building];
     let count = t.count;
-    while (count > 1 && !canAfford(p.inventory, r, count)) count = Math.max(1, Math.floor(count / 2));
-    if (canAfford(p.inventory, r, count)) return { building: t.building, count };
+    while (count > 1 && !canAfford(p.inventory, r, count, !!p.underwater)) count = Math.max(1, Math.floor(count / 2));
+    if (canAfford(p.inventory, r, count, !!p.underwater)) return { building: t.building, count };
   }
   return null;
 }

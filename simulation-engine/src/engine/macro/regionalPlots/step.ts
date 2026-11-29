@@ -14,6 +14,8 @@ export interface RegionalPlotsTown {
   want: Partial<Record<PlotKind, number>>;
   existing: Plot[];
   terrain: RegionTerrainInput;
+  /** A town under the sea, which builds on the sea floor. */
+  underwater?: boolean;
 }
 
 export interface RegionalPlotsSnapshot {
@@ -40,7 +42,7 @@ export function stepRegionalPlots(snap: RegionalPlotsSnapshot): { deltas: Delta[
   let placed = 0;
   for (const town of snap.towns.slice().sort((a, b) => a.burgId - b.burgId)) {
     const terrain = generateRegionTerrain(town.terrain);
-    for (const p of placePlots({ terrain, existing: town.existing, want: town.want })) {
+    for (const p of placePlots({ terrain, existing: town.existing, want: town.want, underwater: !!town.underwater })) {
       deltas.push({ kind: "regionalPlot.create", cellId: town.cellId, burgId: town.burgId, rx: p.rx, ry: p.ry, plotKind: p.kind, tick: snap.tick });
       placed++;
     }

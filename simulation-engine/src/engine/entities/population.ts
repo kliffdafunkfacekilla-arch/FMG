@@ -684,7 +684,13 @@ export async function transferCohortsBetweenBurgs(
   parentBurgId: number,
   satelliteBurgId: number,
   pioneers: number,
-  preferredProfessions: string[]
+  preferredProfessions: string[],
+  /**
+   * Trades every adult founder takes up on arrival, handed out in turn a worker (12) at a time (an underwater
+   * town's founders become four fishers to each quarryman, whatever they did before). Absent, everyone keeps
+   * their trade.
+   */
+  arrivalTrades?: string[]
 ): Promise<{ movedPeople: number }> {
   const target = Math.max(0, Math.round(pioneers));
   if (target <= 0) return { movedPeople: 0 };
@@ -715,6 +721,7 @@ export async function transferCohortsBetweenBurgs(
   }));
 
   let adultsGoal = Math.ceil(target * 0.75);
+  let turn = 0;
   let childGoal = target - adultsGoal;
   let moved = 0;
   const ops: Array<CohortKey & { delta: number }> = [];
@@ -737,7 +744,17 @@ export async function transferCohortsBetweenBurgs(
         allegiance: r.allegiance,
       };
       ops.push({ ...base, burgId: parentBurgId, delta: -take });
-      ops.push({ ...base, burgId: satelliteBurgId, delta: take });
+      if (arrivalTrades && arrivalTrades.length > 0 && r.ageBand === "ADULT") {
+        // Split the arrivals across the new trades, a worker (12) at a time.
+        let left = take;
+        while (left > 0) {
+          const n = Math.min(12, left);
+          ops.push({ ...base, profession: arrivalTrades[turn++ % arrivalTrades.length]!, burgId: satelliteBurgId, delta: n });
+          left -= n;
+        }
+      } else {
+        ops.push({ ...base, burgId: satelliteBurgId, delta: take });
+      }
     }
     return takenHere;
   };

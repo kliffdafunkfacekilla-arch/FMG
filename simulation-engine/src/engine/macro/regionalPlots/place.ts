@@ -72,8 +72,16 @@ export function placePlots(opts: {
   existing: Plot[];
   /** How many plots of each kind the town should have in all (existing included). */
   want: Partial<Record<PlotKind, number>>;
+  /**
+   * An underwater town (macro/aquatic/peoples.ts) builds on the sea floor: its water is ground to it, its farms
+   * are kelp beds and pens, and its quarries and mines take the floor's ridges.
+   */
+  underwater?: boolean;
 }): Plot[] {
-  const t = opts.terrain;
+  const t0 = opts.terrain;
+  const t: RegionTerrain = opts.underwater
+    ? { ...t0, isWaterRegion: false, ground: t0.ground.map((g) => (g === GROUND.WATER ? GROUND.OPEN : g)) as typeof t0.ground }
+    : t0;
   const { w, h } = t;
   const n = w * h;
   if (t.isWaterRegion) return [];

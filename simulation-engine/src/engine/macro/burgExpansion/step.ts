@@ -1,6 +1,9 @@
 import type { Delta } from "../../deltas/types.js";
 
-export type SatelliteType = "HAMLET" | "FARMLAND" | "LOGGING" | "WATCHTOWER";
+import { AQUATIC_FACTIONS, underseaName, underseaProfile } from "../aquatic/peoples.js";
+import { ZONE_RICHNESS } from "../../marine/geography.js";
+
+export type SatelliteType = "HAMLET" | "FARMLAND" | "LOGGING" | "WATCHTOWER" | "UNDERSEA";
 
 export const SETTLEMENT_HAMLET_PREFIXES = [
   "Upper", "Lower", "Little", "Old", "South", "North", "West", "East",
@@ -16,6 +19,8 @@ export interface ExpansionCellCandidate {
   id: number;
   biome: number;
   elevation: number;
+  /** Marine zone code (engine/marine/geography.ts) for a water cell an aquatic people can settle; else absent. */
+  marineZone?: number;
 }
 
 export interface ExpansionParentSnapshot {
@@ -112,17 +117,32 @@ export function stepBurgExpansion(
     if (random() > 0.25) continue;
     if (parent.existingSatellites >= 3) continue;
 
-    const targetCell = parent.neighborCandidates.find((c) => !claimedCellIds.has(c.id));
+    // Peoples who prefer the deep (the Theocracy) settle the sea before the land.
+    const open = parent.neighborCandidates.filter((c) => !claimedCellIds.has(c.id));
+    const aquatic = parent.factionId ? AQUATIC_FACTIONS[parent.factionId] : undefined;
+    // Sea-folk settle the richest water in reach (reef and kelp before the bare shelf and the deep).
+    const richest = open
+      .filter((c) => (c.marineZone || 0) > 0)
+      .sort((a, b) => (ZONE_RICHNESS[b.marineZone!] ?? 0) - (ZONE_RICHNESS[a.marineZone!] ?? 0))[0];
+    const nearest = open[0];
+    const targetCell = aquatic?.prefersWater
+      ? richest ?? nearest
+      : nearest && (nearest.marineZone || 0) > 0 ? richest : nearest;
     if (!targetCell) continue;
     claimedCellIds.add(targetCell.id);
 
+    const undersea = (targetCell.marineZone || 0) > 0;
     const biome = Number(targetCell.biome) || 6;
     let satType: SatelliteType = "HAMLET";
-    if (biome === 3 || biome === 4) satType = "FARMLAND";
+    if (undersea) satType = "UNDERSEA";
+    else if (biome === 3 || biome === 4) satType = "FARMLAND";
     else if (biome >= 5 && biome <= 9) satType = random() < 0.5 ? "LOGGING" : "HAMLET";
     else if (random() < 0.25) satType = "WATCHTOWER";
 
-    const hamletName = uniqueBurgName(genHamletName(parent.name, satType, random), takenNames);
+    const hamletName = uniqueBurgName(
+      undersea ? underseaName(parent.name, targetCell.marineZone!) : genHamletName(parent.name, satType, random),
+      takenNames
+    );
     takenNames.add(hamletName);
 
     // Founders mirror the parent's Null/attuned mix (they used to be 80% Nulls, draining Nulls with
@@ -155,7 +175,8 @@ export function stepBurgExpansion(
       popAttuned: migrateAttuned,
       wealth: startWealth,
       food: startFood,
-      roadName: `${parent.name}-${hamletName} Country Lane`,
+      roadName: undersea ? `${parent.name}-${hamletName} Current Road` : `${parent.name}-${hamletName} Country Lane`,
+      ...(undersea ? { resourceProfile: underseaProfile(targetCell.marineZone!) } : {}),
     });
 
     deltas.push({
@@ -173,7 +194,9 @@ export function stepBurgExpansion(
       kind: "event.log",
       tick: snap.tick,
       type: "OUTLYING_HAMLET_FOUNDED",
-      message: `[Regional Expansion] ${parent.name} has expanded into the surrounding hinterlands! ${hamletName} (${satType.toLowerCase()}) founded in Cell ${targetCell.id} with ${migratePop} pioneers.`,
+      message: undersea
+        ? `[Regional Expansion] ${parent.name} has settled the sea: ${aquatic?.peoples || "sea-folk"} founded ${hamletName} beneath the waves in Cell ${targetCell.id} with ${migratePop} pioneers.`
+        : `[Regional Expansion] ${parent.name} has expanded into the surrounding hinterlands! ${hamletName} (${satType.toLowerCase()}) founded in Cell ${targetCell.id} with ${migratePop} pioneers.`,
       tier: "MAJOR",
       factionId: parent.factionId && parent.factionId > 0 ? parent.factionId : undefined,
       loreDate: snap.loreDate,

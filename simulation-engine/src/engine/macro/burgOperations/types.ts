@@ -82,6 +82,8 @@ export interface BurgOpSnap {
   occupierFactionId: number | null;
   occupationTicks: number;
   resistanceStrength: number;
+  /** HAMLET, FARMLAND, LOGGING, WATCHTOWER, or UNDERSEA for a town under the sea (macro/aquatic). */
+  settlementType?: string | null;
   parentBurgId: number | null;
   upstreamBurgId: number | null;
   /** Map position (sim_burg_economy.x / y); used to send migrants to the nearest town with food. */
@@ -162,6 +164,7 @@ export interface WorkingBurg {
   occupierFactionId: number | null;
   occupationTicks: number;
   resistanceStrength: number;
+  settlementType?: string | null;
   parentBurgId: number | null;
   upstreamBurgId: number | null;
   /** Map position (sim_burg_economy.x / y); used to send migrants to the nearest town with food. */

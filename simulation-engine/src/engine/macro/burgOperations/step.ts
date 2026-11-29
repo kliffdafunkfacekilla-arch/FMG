@@ -190,6 +190,7 @@ export function stepBurgOperations(
       occupierFactionId: b.occupierFactionId,
       occupationTicks: b.occupationTicks,
       resistanceStrength: b.resistanceStrength,
+      settlementType: b.settlementType ?? null,
       parentBurgId: b.parentBurgId,
       upstreamBurgId: b.upstreamBurgId,
       ...(b.x !== undefined && b.y !== undefined ? { x: b.x, y: b.y } : {}),
@@ -516,10 +517,11 @@ export function stepBurgOperations(
       workNeeds: new Map(Array.from(primaryRes.requiredInfraBuilds.entries())),
       unrest: burg.unrest || 0,
       soldiersHomeless,
+      underwater: burg.settlementType === "UNDERSEA",
     });
     if (plan) {
       const r = RECIPES[plan.building];
-      pay(inventory, r, plan.count);
+      pay(inventory, r, plan.count, burg.settlementType === "UNDERSEA");
       newProjects.push({ burgId: burg.burgId, building: plan.building, count: plan.count, work: r.work * plan.count });
     }
     // With beggars, no materials and no homes under way, the homeless rough out a hut a day from the land.
