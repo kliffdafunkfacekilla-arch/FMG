@@ -195,6 +195,8 @@ async function main() {
   // ---------------------------------------------------------------------------
   await pool.query("SAVEPOINT logistics_arrival");
   await pool.query(`DELETE FROM sim_trade_shipments`);
+  // An arrival, not an ambush (that is test 6): no bandit lair the world happens to have may sit on the road.
+  await pool.query(`DELETE FROM sim_fringe_lairs`);
   const foreignRes = await pool.query(
     `SELECT b.burg_id, b.cell_id, b.wealth, COALESCE(c.faction_id, 0)::int AS faction_id
      FROM sim_burg_economy b

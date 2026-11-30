@@ -964,6 +964,20 @@ export async function resetWorld(): Promise<{ message: string; stats: Record<str
         `UPDATE population_demographics SET allegiance_status = 'WARDEN' WHERE citizen_id = ANY($1::int[])`,
         [usedIds]
       );
+      // The wardens leave their towns for the Verge: their people leave the towns' headcount with them.
+      await pool.query(
+        `UPDATE sim_burg_economy b
+         SET pop_null = GREATEST(0, b.pop_null - v.nulls), pop_attuned = GREATEST(0, COALESCE(b.pop_attuned, 0) - v.attuned)
+         FROM (
+           SELECT settlement_id AS burg_id,
+                  SUM(CASE WHEN is_null THEN COALESCE(unit_size, 12) ELSE 0 END)::int AS nulls,
+                  SUM(CASE WHEN is_null THEN 0 ELSE COALESCE(unit_size, 12) END)::int AS attuned
+           FROM population_demographics WHERE citizen_id = ANY($1::int[]) AND settlement_id IS NOT NULL
+           GROUP BY settlement_id
+         ) v
+         WHERE b.burg_id = v.burg_id`,
+        [usedIds]
+      );
     }
 
     console.log("[resetWorld] Seeding initial Excelsis Citadel (burg_id 1) tactical sector layers...");

@@ -52,12 +52,13 @@ async function main() {
   const t0 = Date.now();
   const out = await resetWorld();
   console.log(`[testWorld] ${out.message} (${Math.round((Date.now() - t0) / 1000)} s)`);
-  // Same shape as the live world: ordinary citizens live in population_cohorts, only notables keep a row
-  // (what scripts/prunePopulationDemographics does after a live reset).
-  const { pruneNonNotableDemographics } = require("../engine/entities/population.js") as typeof import("../engine/entities/population.js");
-  const pruned = await pruneNonNotableDemographics(pool, { tick: 1 });
-  await pool.query(`VACUUM (FULL, ANALYZE) population_demographics`);
-  console.log(`[testWorld] Folded ${pruned.deletedRows} ordinary citizens into cohorts; ${pruned.keptNotables} notables keep a record.`);
+  // Same shape as the live world: one citizen record per worker (docs/CITIZEN_LEDGER_PLAN.md). The records are
+  // the people; nothing is folded away.
+  await pool.query(`VACUUM ANALYZE population_demographics`);
+  const recs = (await pool.query(
+    `SELECT COUNT(*)::int AS c FROM population_demographics WHERE allegiance_status NOT IN ('DECEASED', 'DEPARTED')`
+  )).rows[0].c;
+  console.log(`[testWorld] ${recs} living citizen records (one per worker).`);
 
   // A reset keeps player character sheets, so the live world has them and some suites need one.
   // Copy the sheets (only those: GM memories and actions are play history, not world setup).

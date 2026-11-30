@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-29T23:00:01.506Z",
-  "note": "world at a quarter scale; rebuilt test world",
+  "recordedAt": "2026-11-30T00:30:40.807Z",
+  "note": "test world keeps one record per worker (citizen ledger stage 1)",
   "fingerprint": {
-    "burgs": "c5643944530751c9739cf72eea1645f9",
-    "cells": "928ffae2184d3b95f5d9ffcea2c7a640",
-    "agents": "46ce682361c87d59adae6a3227327d68",
-    "people": "453759481aff37dbb39d343051244cd1",
-    "events": "594693a9b7174249c032a21343fe3d18",
-    "shipments": "78bc8bb8910fd51760add154ec0b0cb4",
-    "cohorts": "ef5a68be9166531b3ddb6d69ef251212",
+    "burgs": "030bb20d5b553b51e3ab6b0155528c7b",
+    "cells": "270828830684d3076f226dda2134f301",
+    "agents": "b3f7d6f43caa344c3584d69c5c44b50c",
+    "people": "4e9531ba0bf20703e3da08a54e5efb90",
+    "events": "a3edf8ecf29c4b7881c53d18f3b4477d",
+    "shipments": "c9d4ab7cffc30bafce941fe2c3b39b27",
+    "cohorts": "4b2613410d7066938ff51f4a4e25c580",
     "scheduled": ""
   }
 }

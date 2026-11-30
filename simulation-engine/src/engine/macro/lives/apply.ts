@@ -21,6 +21,12 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
        WHERE p.citizen_id = v.citizen_id`,
       [ids, plan.deaths.map((d) => d.cause)]
     );
+    // Every citizen has a record, but only notables have an entity yet: a death makes the person one (dead).
+    await upsertEntitiesBatch(db, plan.deaths.map((d) => ({
+      ref: `citizen:${d.notable.citizenId}`, kind: "person" as const, name: d.notable.name, alive: false, lod: "macro" as const,
+      cellId: d.notable.homeCellId || null, sourceTable: "population_demographics", sourceId: String(d.notable.citizenId),
+      createdTick: tick, diedTick: tick,
+    })));
     await markEntitiesDeadBatch(db, ids.map((id) => `citizen:${id}`), tick);
 
     const counters = new Map<number, { nulls: number; attuned: number }>();

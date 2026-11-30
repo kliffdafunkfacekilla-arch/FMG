@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import pool from "../db/pool.js";
 import { migrate } from "../db/migrate.js";
-import { checkCohortConservation } from "../engine/entities/population.js";
+import { getBurgLivingTotals } from "../engine/entities/population.js";
 import { getEntityByRef } from "../engine/entities/registry.js";
 import { attachLivesToNpcs, citizenIdOfNpc, getLifeStories } from "../engine/entities/lifeStory.js";
 import { applyLives } from "../engine/macro/lives/apply.js";
@@ -95,13 +95,17 @@ async function main() {
   // 6. Database round trip on a real town: a death and a birth keep the population ledger balanced.
   const snap = await loadLives(pool, 2);
   assert.ok(snap.notables.length > 50, `expected the test world's notables, got ${snap.notables.length}`);
+  // Notables: citizens with their own entity, outside the trade groups (every worker has a record now).
+  const registered = new Set<number>((await pool.query(
+    `SELECT source_id::int AS id FROM entities WHERE source_table = 'population_demographics' AND alive AND source_id ~ '^\\d+$'`
+  )).rows.map((r: any) => Number(r.id)));
   const byBurg = new Map<number, LifeNotable[]>();
-  for (const n of snap.notables) if (n.lifeStage === "ADULT") (byBurg.get(n.burgId) || byBurg.set(n.burgId, []).get(n.burgId)!).push(n);
+  for (const n of snap.notables) if (n.lifeStage === "ADULT" && registered.has(n.citizenId)) (byBurg.get(n.burgId) || byBurg.set(n.burgId, []).get(n.burgId)!).push(n);
   const [burgId, people] = Array.from(byBurg.entries()).find(([bid, list]) =>
     list.length >= 3 && snap.childCohorts.has(`${bid}:${list[1]!.species}`))!;
   assert.ok(people, "need a town with three adult notables and a child cohort");
   const [victim, p1, p2] = people as [LifeNotable, LifeNotable, LifeNotable];
-  const before = await checkCohortConservation(pool, [burgId]);
+  const before = (await getBurgLivingTotals(pool, [burgId])).get(burgId)!.people;
   const popBefore = Number((await pool.query(`SELECT pop_null + COALESCE(pop_attuned, 0) AS p FROM sim_burg_economy WHERE burg_id = $1`, [burgId])).rows[0].p);
   const cohort = snap.childCohorts.get(`${burgId}:${p1.species}`)!;
   const plan: LivesPlan = {
@@ -129,8 +133,9 @@ async function main() {
   assert.equal(logged, 2, "the death and the birth should both be in the life log");
   const popAfter = Number((await pool.query(`SELECT pop_null + COALESCE(pop_attuned, 0) AS p FROM sim_burg_economy WHERE burg_id = $1`, [burgId])).rows[0].p);
   assert.equal(popAfter, popBefore - 1, "one death takes exactly one person off the town's counter; a birth from the child cohort adds none");
-  const after = await checkCohortConservation(pool, [burgId]);
-  assert.equal(after.mismatches.length, before.mismatches.length, `ledger balance changed: ${JSON.stringify(after.mismatches)}`);
+  // The groups and the notables beside them (the people the town counts) move exactly with the counter.
+  const after = (await getBurgLivingTotals(pool, [burgId])).get(burgId)!.people;
+  assert.equal(after - before, popAfter - popBefore, `groups + notables moved ${after - before}, the counter ${popAfter - popBefore}`);
   console.log(`6. Database round trip in burg ${burgId}: death, entity, newborn, both-way family links, life log, ledger balanced... PASSED`);
 
   // 7. What the player sees: the parent's story names the child; the dead leave the map; others pass through.
