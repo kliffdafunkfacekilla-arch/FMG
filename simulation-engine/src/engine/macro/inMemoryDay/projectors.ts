@@ -1,3 +1,4 @@
+import { CREW_PER_TRADE } from "../trade/types.js";
 import { dateForTick, DAYS_PER_WEEK, isChaosPeak, isYearEnd } from "../../canon/calendar.js";
 import { STORY_REOPEN_COOLDOWN_TICKS } from "../../threads/storyCooldowns.js";
 import type { Delta } from "../../deltas/types.js";
@@ -478,7 +479,7 @@ export function prepareAndProjectBurgOperations(
   loreDate: string
 ): BurgOperationsSnapshot {
   if (isYearEnd(tick)) {
-    ageCohortsYearlyInMemory(world, ADULT_TRADE_MAP);
+    ageCohortsYearlyInMemory(world, ADULT_TRADE_MAP, tick);
   }
   const s = world.static;
   const m = world.mutable;
@@ -1208,7 +1209,7 @@ export function projectTradeSnapshot(world: WorldSnapshot, tick: number, loreDat
     }
     for (const arr of bucket.values()) {
       arr.sort((a, b) => a.citizenId - b.citizenId);
-      for (const c of arr.slice(0, 8)) {
+      for (const c of arr.slice(0, CREW_PER_TRADE)) {
         livingCrew.push({ citizenId: c.citizenId, settlementId: c.settlementId, profession: c.profession });
       }
     }
@@ -1327,9 +1328,23 @@ export function projectWardenAwakeningSnapshot(
   near.sort((a, b) => sparkOrder(a.sparkTier) - sparkOrder(b.sparkTier) || sqlShuffleRank(a.citizenId, saltC) - sqlShuffleRank(b.citizenId, saltC));
   let pick = near[0] || null;
   if (!pick && elig.length > 0) {
-    const saltG = Math.floor(random() * 2147483647);
-    const sortedG = [...elig].sort((a, b) => sqlShuffleRank(a.citizenId, saltG) - sqlShuffleRank(b.citizenId, saltG));
-    pick = sortedG[0]!;
+    const nearestBurgs30 = new Set(
+      sortedBurgs(world)
+        .map((b) => {
+          const bp = getCoordStatic(s, b.cellId);
+          const d2 = wPt && bp ? (bp.x - wPt.x) ** 2 + (bp.y - wPt.y) ** 2 : Infinity;
+          return { id: b.burgId, d2 };
+        })
+        .sort((a, b) => a.d2 - b.d2)
+        .slice(0, 30)
+        .map((x) => x.id)
+    );
+    const localElig = elig.filter((c) => nearestBurgs30.has(c.settlementId));
+    if (localElig.length > 0) {
+      const saltG = Math.floor(random() * 2147483647);
+      const sortedG = [...localElig].sort((a, b) => sqlShuffleRank(a.citizenId, saltG) - sqlShuffleRank(b.citizenId, saltG));
+      pick = sortedG[0]!;
+    }
   }
   if (!pick) {
     const cohBurgs = sortedBurgs(world)
@@ -1429,15 +1444,20 @@ export function projectWardensSnapshot(world: WorldSnapshot, tick: number, loreD
   }
 
   const hermitCandidatesByMod: Record<number, number[]> = {};
-  if (hermits.length > 0) {
-    const neededMods = new Set(hermits.map((h) => h.locationCellId % 50));
-    for (const cid of s.cellIds) {
-      const mod = cid % 50;
-      if (neededMods.has(mod)) {
-        if (!hermitCandidatesByMod[mod]) hermitCandidatesByMod[mod] = [];
-        hermitCandidatesByMod[mod]!.push(cid);
-      }
+  const hermitCandidatesById: Record<number, number[]> = {};
+  for (const h of hermits) {
+    const pt = getCoordStatic(s, h.locationCellId);
+    if (!pt) continue;
+    const boxIdx = queryBoxCellIndices(s, pt.x - 65, pt.y - 65, pt.x + 65, pt.y + 65);
+    const cids: number[] = [];
+    for (const idx of boxIdx) {
+      if (s.cellElevation[idx]! < 20) continue;
+      const dx = s.cellCenterX[idx]! - pt.x;
+      const dy = s.cellCenterY[idx]! - pt.y;
+      if (dx * dx + dy * dy <= 4225) cids.push(s.cellIds[idx]!);
     }
+    cids.sort((a, b) => a - b);
+    hermitCandidatesById[h.id] = cids;
   }
 
   return {
@@ -1449,6 +1469,7 @@ export function projectWardensSnapshot(world: WorldSnapshot, tick: number, loreD
     flowWaypoints,
     hermits,
     hermitCandidatesByMod,
+    hermitCandidatesById,
     cellCoords: {},
     getCoord: (cid) => getCoordStatic(s, cid),
     findNearestCell: (x, y) => findNearestCellStatic(s, x, y),
@@ -1570,7 +1591,7 @@ export function projectCultistsSnapshot(
         corruption: a.corruption,
         ageTicks: a.ageTicks,
       });
-    } else if (a.role === "Warden") {
+    } else if (a.role === "Warden" && a.state !== "SPIRE_CRYPT_VIGIL") {
       wardens.push({
         id: a.id,
         name: a.name,

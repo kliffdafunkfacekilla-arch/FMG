@@ -79,14 +79,20 @@ export async function loadWardenAwakening(
   );
 
   if (candidateRes.rows.length === 0) {
-    candidateRes = await client.query(`
-      SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-      FROM population_demographics
-      WHERE spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
-        AND allegiance_status = 'CIVILIAN'
-      ORDER BY ${sqlShuffle("citizen_id")}
-      LIMIT 1
-    `);
+    candidateRes = await client.query(
+      `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
+       FROM population_demographics
+       WHERE spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
+         AND allegiance_status = 'CIVILIAN'
+         AND settlement_id IN (
+           SELECT burg_id FROM sim_burg_economy
+           ORDER BY cell_dist2(cell_id, $1) ASC
+           LIMIT 30
+         )
+       ORDER BY ${sqlShuffle("citizen_id")}
+       LIMIT 1`,
+      [ward.cellId]
+    );
   }
 
   if (candidateRes.rows.length === 0) {
@@ -228,17 +234,19 @@ export async function loadWardens(
   }
 
   const hermitCandidatesByMod: Record<number, number[]> = {};
-  if (hermits.length > 0) {
-    const mods = Array.from(new Set(hermits.map((h) => h.locationCellId % 50)));
+  const hermitCandidatesById: Record<number, number[]> = {};
+  for (const h of hermits) {
+    const pt = getCellCoords(h.locationCellId);
+    if (!pt) continue;
     const hcRes = await client.query(
-      `SELECT (id % 50) AS mod_bucket, id FROM sim_cells WHERE (id % 50) = ANY($1::int[]) ORDER BY id ASC`,
-      [mods]
+      `SELECT id FROM sim_cells
+       WHERE elevation >= 20
+         AND point(center_x, center_y) <@ box(point($1 - 65, $2 - 65), point($1 + 65, $2 + 65))
+         AND ((center_x - $1) * (center_x - $1) + (center_y - $2) * (center_y - $2)) <= 4225
+       ORDER BY id ASC`,
+      [pt.x, pt.y]
     );
-    for (const r of hcRes.rows) {
-      const m = Number(r.mod_bucket);
-      if (!hermitCandidatesByMod[m]) hermitCandidatesByMod[m] = [];
-      hermitCandidatesByMod[m]!.push(Number(r.id));
-    }
+    hermitCandidatesById[h.id] = hcRes.rows.map((r: any) => Number(r.id));
   }
 
   const cellCoords: Record<number, CellPoint> = {};
@@ -266,6 +274,7 @@ export async function loadWardens(
     flowWaypoints,
     hermits,
     hermitCandidatesByMod,
+    hermitCandidatesById,
     cellCoords,
     getCoord: getCellCoords,
     findNearestCell,

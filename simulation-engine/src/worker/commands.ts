@@ -191,5 +191,14 @@ export async function processPendingCommands(
     processed++;
   }
 
+  if (processed > 0) {
+    // Keep only the latest 200 completed command rows so sim_commands stays bounded.
+    await db.query(
+      `DELETE FROM sim_commands
+       WHERE done_at IS NOT NULL
+         AND id < COALESCE((SELECT id FROM sim_commands WHERE done_at IS NOT NULL ORDER BY id DESC OFFSET 200 LIMIT 1), 0)`
+    ).catch(() => {});
+  }
+
   return processed;
 }

@@ -292,7 +292,8 @@ export async function checkStoryEscalations(
       `WITH target AS (SELECT center_x, center_y FROM sim_cells WHERE id = $1 LIMIT 1)
        SELECT c.id
        FROM sim_cells c, target t
-       WHERE ((c.center_x - t.center_x) * (c.center_x - t.center_x) + (c.center_y - t.center_y) * (c.center_y - t.center_y)) <= 1600
+       WHERE point(c.center_x, c.center_y) <@ box(point(t.center_x - 40, t.center_y - 40), point(t.center_x + 40, t.center_y + 40))
+         AND ((c.center_x - t.center_x) * (c.center_x - t.center_x) + (c.center_y - t.center_y) * (c.center_y - t.center_y)) <= 1600
        ORDER BY ((c.center_x - t.center_x) * (c.center_x - t.center_x) + (c.center_y - t.center_y) * (c.center_y - t.center_y)) ASC, c.id ASC
        LIMIT 7`,
       [Number(row.cell_id)]

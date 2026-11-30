@@ -6,7 +6,6 @@ import {
   type GroveCoord,
   type OpposingAgentSnap,
 } from "../shared/agentNav.js";
-import { recruitCultistPersona } from "../shared/personas.js";
 
 export interface CultistRecruitCitizen {
   dbCitizenId: number | null;
@@ -82,22 +81,9 @@ export function stepCultistRecruitment(
   const deltas: Delta[] = [];
 
   for (const cand of snap.candidates) {
-    const burgName = cand.burgName || `Burg #${cand.burgId}`;
-    const c =
-      cand.citizen ??
-      (() => {
-        const p = recruitCultistPersona(burgName, random);
-        return {
-          dbCitizenId: null,
-          citizenName: p.citizenName,
-          profession: p.profession,
-          species: p.species,
-          sparkTier: p.sparkTier,
-          temper: p.temper,
-          instinct: p.instinct,
-          motivation: p.motivation,
-        };
-      })();
+    // Rule 7: Never synthesize an unbacked Cultist persona if no real citizen/cohort promote exists.
+    if (!cand.citizen) continue;
+    const c = cand.citizen;
 
     if (c.dbCitizenId) {
       deltas.push({
@@ -240,6 +226,7 @@ export function stepCultists(
           subRole = "Cultist_Zealot";
           targetGroveId = nearestGrove.id;
           targetCellId = nearestGrove.cellId;
+          currentBesiegers++;
 
           if (random() < 0.25) {
             deltas.push({
@@ -265,14 +252,8 @@ export function stepCultists(
       }
 
       if (targetCellId) {
+        const prevCellId = locCellId;
         const moveResult = stepTowardCellPure(locCellId, targetCellId, 65, getCoord, findNearest, wardensByCell);
-        locCellId = moveResult.nextCellId;
-
-        deltas.push({
-          kind: "cell.adjust",
-          cellId: locCellId,
-          ecoBlight: 0.02,
-        });
 
         if (moveResult.collidedWith) {
           corruption = Math.min(100, corruption + 5);
@@ -281,26 +262,39 @@ export function stepCultists(
               kind: "event.log",
               tick: snap.tick,
               type: "CULT_WARDEN_SKIRMISH",
-              message: `⚔️ INTERCEPTION: Cultist ${citizenName} (${profession}) was intercepted by Warden Sentinel ${moveResult.collidedWith.name} at Cell #${locCellId}! The cabal was forced into a desperate retreat into the shadows.`,
+              message: `⚔️ INTERCEPTION: Cultist ${citizenName} (${profession}) was intercepted by Warden Sentinel ${moveResult.collidedWith.name} near Cell #${moveResult.nextCellId}! The cabal was forced into a desperate retreat into the shadows.`,
               tier: "MINOR",
-              cellId: locCellId,
+              cellId: moveResult.nextCellId,
               loreDate: snap.loreDate,
             });
           }
-        }
+          // Intercepted before reaching the seal: fall back to cover/infiltrating instead of arriving on the seal turn.
+          locCellId = prevCellId;
+          state = "INFILTRATING";
+          targetCellId = null;
+          targetGroveId = null;
+        } else {
+          locCellId = moveResult.nextCellId;
 
-        if (moveResult.arrived || locCellId === targetCellId) {
-          state = "BESIEGING_SEAL";
-          const dragonName = (targetGroveId && groveById.get(targetGroveId)?.dragonName) || "Chaos";
-          if (random() < 0.25) {
-            deltas.push({
-              kind: "event.log",
-              tick: snap.tick,
-              type: "SEAL_BESIEGED",
-              message: `${citizenName} (${profession}) reached the perimeter of the Prison of ${dragonName}, joining the siege circle to shatter the dragon seal!`,
-              tier: "MINOR",
-              loreDate: snap.loreDate,
-            });
+          deltas.push({
+            kind: "cell.adjust",
+            cellId: locCellId,
+            ecoBlight: 0.02,
+          });
+
+          if (moveResult.arrived || locCellId === targetCellId) {
+            state = "BESIEGING_SEAL";
+            const dragonName = (targetGroveId && groveById.get(targetGroveId)?.dragonName) || "Chaos";
+            if (random() < 0.25) {
+              deltas.push({
+                kind: "event.log",
+                tick: snap.tick,
+                type: "SEAL_BESIEGED",
+                message: `${citizenName} (${profession}) reached the perimeter of the Prison of ${dragonName}, joining the siege circle to shatter the dragon seal!`,
+                tier: "MINOR",
+                loreDate: snap.loreDate,
+              });
+            }
           }
         }
       }

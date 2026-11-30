@@ -120,6 +120,7 @@ export interface InjuryReductionResult {
 }
 
 const TIER_ORDER: readonly BrutalInjuryTier[] = ['NONE', 'GRAZE', 'MINOR', 'MAJOR', 'CRITICAL'];
+let nextWoundSeq = 1;
 
 /**
  * Applies injury tier reductions (v5.0 §5.4):
@@ -201,7 +202,7 @@ function tierSpecs(tier: BrutalInjuryTier): {
         capacityLost: 4,
         energyOwed: 2,
         downedRoundCost: 1,
-        effect: 'Adrenaline Shock: Disadvantage on next roll. Hidden wound card.'
+        effect: 'Minor Wound: Disadvantage on next roll. Face-down wound card.'
       };
     case 'MAJOR':
       return {
@@ -341,6 +342,11 @@ export function applyBrutalInjury(
       newComposure = Math.max(0, newComposure - 2);
       tookNearMiss = true;
       tookComposureInjury = true;
+      if (!isPsychicBreak && newComposure <= 0) {
+        isPsychicBreak = true;
+        psychicBreakRounds = 6;
+        isGrounded = false;
+      }
     }
 
     if (!isDown && newHealth <= 0) {
@@ -391,7 +397,7 @@ export function applyBrutalInjury(
   const activeWounds = [...state.activeWounds];
   if (finalTier !== 'GRAZE') {
     activeWounds.push({
-      id: `wound_${Math.random().toString(36).slice(2, 10)}`,
+      id: `wound_${nextWoundSeq++}_${finalTier.toLowerCase()}`,
       tier: finalTier,
       targetPool,
       capacityLost,
@@ -551,7 +557,7 @@ export function tickOngoingBleed(state: EntityInjuryState): {
 
   const bodyBleeds = state.activeWounds.filter(w => w.tier === 'MAJOR' && w.targetPool === 'HEALTH' && !w.isKnitted).length;
   const mindBleeds = state.activeWounds.filter(w => w.tier === 'MAJOR' && w.targetPool === 'COMPOSURE' && !w.isKnitted).length;
-  const effectiveBody = bodyBleeds || bleedCount;
+  const effectiveBody = (bodyBleeds === 0 && mindBleeds === 0) ? bleedCount : bodyBleeds;
 
   let next = state;
   if (effectiveBody > 0) {

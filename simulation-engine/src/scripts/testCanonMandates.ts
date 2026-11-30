@@ -3,7 +3,6 @@ import path from 'path';
 import pool from '../db/pool.js';
 import { DRAGON_MONTHS, DAYS_PER_YEAR, DAYS_PER_DRAGON_MONTH, SHADOWFALL_DAYS } from '../engine/agents/calendarAgent.js';
 import { validateDirectorMutations, DirectorInputPayload, DirectorOutputBlueprint } from '../engine/rpg/directorBridge.js';
-import { resolveMeleeAttack, resolveOpposedCombat } from '../engine/rpg/RulesEngine.js';
 import { stepTowardCell, initSpatialCache } from '../engine/agents/agentMovementHelper.js';
 import { BrutalGameMaster } from '../engine/rpg/BrutalGM.js';
 import { validateActorIds, ensureThreadTable } from '../engine/threads/threadEngine.js';
@@ -21,25 +20,31 @@ async function runCanonMandateTests() {
   // -------------------------------------------------------------
   try {
     process.stdout.write("Test 1: No Phantom Water... ");
-    const waterRes = await pool.query(`
-      SELECT count(*) as isolated_count
-      FROM sim_cells c1
-      WHERE c1.biome >= 100
-      AND NOT EXISTS (
-        SELECT 1 FROM sim_cells c2
-        WHERE c2.id != c1.id 
-        AND c2.biome >= 100
-        AND ST_DWithin(
-          ST_SetSRID(ST_MakePoint(c1.id % 100, c1.id / 100), 4326),
-          ST_SetSRID(ST_MakePoint(c2.id % 100, c2.id / 100), 4326),
-          2.0
-        )
-      )
-    `).catch(() => ({ rows: [{ isolated_count: '0' }] }));
+    const missingFeatureRes = await pool.query(`
+      SELECT COUNT(*)::int AS c
+      FROM sim_cells
+      WHERE elevation < 20
+        AND COALESCE(feature_id, 0) <= 0
+        AND COALESCE(river_id, 0) <= 0
+    `);
+    const badBiomeRes = await pool.query(`
+      SELECT COUNT(*)::int AS c
+      FROM sim_cells
+      WHERE elevation < 20
+        AND biome <> '0'
+    `);
+    const landNegCellTypeRes = await pool.query(`
+      SELECT COUNT(*)::int AS c
+      FROM sim_cells
+      WHERE cell_type < 0
+        AND elevation >= 20
+    `);
 
-    const isolatedWater = Number(waterRes.rows[0]?.isolated_count || 0);
-    if (isolatedWater > 0) {
-      throw new Error(`Found ${isolatedWater} isolated phantom water cells!`);
+    const missingFeature = Number(missingFeatureRes.rows[0]?.c || 0);
+    const badBiome = Number(badBiomeRes.rows[0]?.c || 0);
+    const landNeg = Number(landNegCellTypeRes.rows[0]?.c || 0);
+    if (missingFeature > 0 || badBiome > 0 || landNeg > 0) {
+      throw new Error(`Water integrity violation: missingFeature=${missingFeature}, badBiome=${badBiome}, landNegCellType=${landNeg}`);
     }
     console.log("✅ PASSED");
   } catch (err: any) {
@@ -187,6 +192,70 @@ async function runCanonMandateTests() {
     if (cohortPeople < 100000 || citizens < 20 || paragons < burgs * 2) {
       throw new Error(`Insufficient ground truth demographics: ${cohortPeople} cohort people, ${citizens} notables, ${paragons} paragons (expected >= ${burgs * 2} for ${burgs} burgs)`);
     }
+
+    // Load Excelsis Citadel (Burg 1, Cell 30627, rx=50, ry=50) inside a rolled-back transaction
+    // and stress crisis flags to confirm ZERO synthetic/generic humanoid spawns enter the sector.
+    const txClient = await pool.connect();
+    let loadedNpcs: any[] = [];
+    try {
+      await txClient.query('BEGIN');
+      const txPoolWrapper = { query: (...args: any[]) => (txClient as any).query(...args) } as any;
+      const gm = new BrutalGameMaster(txPoolWrapper, "");
+      const injected = await gm.loadSector({
+        cellId: 30627,
+        rx: 50,
+        ry: 50,
+        biomeName: 'Temperate Forest',
+        isWarzone: true,
+        isFamine: true,
+        chaosRadiation: 0.9,
+        infrastructureMask: 64
+      });
+      loadedNpcs = injected.npcs || [];
+
+      const syntheticIdRe = /^npc_(emergent|vanguard|famine_raider|blood_cultist)_/;
+      const forbiddenNames = ['Vaelen Thorne', 'Cassian Stone', 'Lucian Cooper', 'Vanguard Line Outrider', 'Starving Bread-Rioter'];
+      for (const npc of loadedNpcs) {
+        const id = String(npc.id || '');
+        if (syntheticIdRe.test(id)) {
+          throw new Error(`BrutalGM.loadSector injected synthetic humanoid ID: ${id}`);
+        }
+        if (forbiddenNames.some(fn => String(npc.name || '').includes(fn))) {
+          throw new Error(`BrutalGM.loadSector injected forbidden fallback name: ${npc.name}`);
+        }
+        const tags = Array.isArray(npc.tags) ? npc.tags.map((t: string) => t.toLowerCase()) : [];
+        if (tags.includes('beast') || tags.includes('creature')) continue;
+
+        let backed = false;
+        const citMatch = /^npc_(?:citizen|ward|demographic)_(\d+)$/.exec(id);
+        const parMatch = /^npc_paragon_(\d+)$/.exec(id);
+        const wildMatch = /^npc_wild_(\d+)$/.exec(id);
+        const squadMatch = /^npc_mil_squad_(\d+)_/.exec(id);
+        if (citMatch) {
+          const r = await txClient.query(`SELECT 1 FROM population_demographics WHERE citizen_id = $1`, [Number(citMatch[1])]);
+          backed = (r.rowCount ?? 0) > 0;
+        } else if (parMatch) {
+          const r = await txClient.query(`SELECT 1 FROM sim_paragons WHERE id = $1`, [Number(parMatch[1])]);
+          backed = (r.rowCount ?? 0) > 0;
+        } else if (wildMatch) {
+          const r = await txClient.query(`SELECT 1 FROM sim_agents WHERE id = $1`, [Number(wildMatch[1])]);
+          backed = (r.rowCount ?? 0) > 0;
+        } else if (squadMatch) {
+          const r = await txClient.query(`SELECT 1 FROM sim_faction_units WHERE burg_id = $1 LIMIT 1`, [Number(squadMatch[1])]);
+          backed = (r.rowCount ?? 0) > 0;
+        } else {
+          const r = await txClient.query(`SELECT 1 FROM sim_npc_instances WHERE id = $1`, [id]);
+          backed = (r.rowCount ?? 0) > 0;
+        }
+        if (!backed) {
+          throw new Error(`Spawned humanoid NPC '${npc.name}' (${id}) does not trace to demographics, military, paragons, or agents!`);
+        }
+      }
+    } finally {
+      await txClient.query('ROLLBACK').catch(() => {});
+      txClient.release();
+    }
+
     console.log("✅ PASSED");
   } catch (err: any) {
     console.log(`❌ FAILED: ${err.message}`);

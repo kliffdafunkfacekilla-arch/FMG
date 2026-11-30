@@ -4,9 +4,24 @@
  * homes hold. Pure: the snapshot carries the land and the plots already standing.
  */
 import type { Delta } from "../../deltas/types.js";
-import { generateRegionTerrain, type RegionTerrainInput } from "../../maps/regionTerrain.js";
+import { generateRegionTerrain, type RegionTerrain, type RegionTerrainInput } from "../../maps/regionTerrain.js";
 import { DISTRICT_WORKERS, placePlots, WORK_KINDS, type Plot, type PlotKind } from "./place.js";
 import { HOME_TYPES, HOMES } from "../burgOperations/housing.js";
+
+const terrainCache = new Map<string, RegionTerrain>();
+function getCachedRegionTerrain(input: RegionTerrainInput): RegionTerrain {
+  const key = `${input.cellId}:${input.elevation}:${input.biome}:${input.hasRiver ? 1 : 0}:${input.neighbors.length}`;
+  let t = terrainCache.get(key);
+  if (!t) {
+    t = generateRegionTerrain(input);
+    if (terrainCache.size >= 256) {
+      const first = terrainCache.keys().next().value;
+      if (first !== undefined) terrainCache.delete(first);
+    }
+    terrainCache.set(key, t);
+  }
+  return t;
+}
 
 export interface RegionalPlotsTown {
   burgId: number;
@@ -41,7 +56,7 @@ export function stepRegionalPlots(snap: RegionalPlotsSnapshot): { deltas: Delta[
   const deltas: Delta[] = [];
   let placed = 0;
   for (const town of snap.towns.slice().sort((a, b) => a.burgId - b.burgId)) {
-    const terrain = generateRegionTerrain(town.terrain);
+    const terrain = getCachedRegionTerrain(town.terrain);
     for (const p of placePlots({ terrain, existing: town.existing, want: town.want, underwater: !!town.underwater })) {
       deltas.push({ kind: "regionalPlot.create", cellId: town.cellId, burgId: town.burgId, rx: p.rx, ry: p.ry, plotKind: p.kind, tick: snap.tick });
       placed++;

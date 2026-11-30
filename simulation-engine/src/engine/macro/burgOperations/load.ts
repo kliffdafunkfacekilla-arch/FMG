@@ -3,11 +3,8 @@ import { DAYS_PER_WEEK, isYearEnd } from "../../canon/calendar.js";
 import { loadCellTagMap } from "../../cellTags.js";
 import type { Db } from "../../deltas/types.js";
 import { goodKeyFromName, GOOD_ROLE_BY_ID } from "../../economy/goodCatalog.js";
-import {
-  ageCohortsYearly,
-  getBurgCohortWorkforce,
-  getBurgLivingTotals,
-} from "../../entities/population.js";
+import { getBurgCohortWorkforce, getBurgLivingTotals } from "../../entities/population.js";
+import { ageCitizensYearly } from "../../entities/citizens.js";
 import { recordLedger } from "./populationLedger.js";
 import {
   ADULT_TRADE_MAP,
@@ -41,7 +38,7 @@ export async function prepareAndLoadBurgOperations(
   loreDate: string = ""
 ): Promise<BurgOperationsSnapshot> {
   if (isYearEnd(tick)) {
-    await ageCohortsYearly(client, ADULT_TRADE_MAP);
+    await ageCitizensYearly(client, ADULT_TRADE_MAP, tick);
   }
 
   const burgRes = await client.query(`

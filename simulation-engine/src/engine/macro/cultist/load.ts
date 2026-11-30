@@ -184,7 +184,7 @@ export async function loadCultists(
         corruption: Number(r.corruption) || 0,
         ageTicks: Number(r.age_ticks) || 0,
       });
-    } else if (r.role === "Warden") {
+    } else if (r.role === "Warden" && String(r.state || "") !== "SPIRE_CRYPT_VIGIL") {
       wardens.push({
         id: Number(r.id),
         name: String(r.name),

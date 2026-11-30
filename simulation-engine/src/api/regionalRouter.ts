@@ -10,6 +10,14 @@ import { enqueueCommand, isWorkerActive, waitForCommand } from "../worker/comman
 export const regionalRouter = Router();
 
 export const activeRegions = new Map<number, RegionalInstance>();
+const MAX_ACTIVE_REGIONS_CACHE = 20;
+
+export function clearActiveRegionsCache() {
+  for (const instance of activeRegions.values()) {
+    try { instance.destroy(); } catch {}
+  }
+  activeRegions.clear();
+}
 
 export function stepActiveRegions(currentTick: number) {
   for (const instance of activeRegions.values()) {
@@ -140,6 +148,13 @@ export async function getOrCreateRegionalInstance(cellId: number): Promise<Regio
     plots
   };
   const instance = new RegionalInstance(cellId, globalData);
+  if (activeRegions.size >= MAX_ACTIVE_REGIONS_CACHE) {
+    const oldestKey = activeRegions.keys().next().value;
+    if (oldestKey !== undefined) {
+      try { activeRegions.get(oldestKey)?.destroy(); } catch {}
+      activeRegions.delete(oldestKey);
+    }
+  }
   activeRegions.set(cellId, instance);
   return instance;
 }
@@ -300,10 +315,13 @@ regionalRouter.get("/manifest/:cell_id", async (req, res) => {
 
 // Explicit endpoint to retrieve a sector from sim_sector_layers
 regionalRouter.get("/sector/:cell_id", async (req, res) => {
-  const cellId = parseInt(req.params.cell_id);
-  const rx = parseInt(req.query.x as string) || 50;
-  const ry = parseInt(req.query.y as string) || 50;
-  const z = parseInt(req.query.z as string) || 0;
+  const cellId = Number(req.params.cell_id);
+  const rx = req.query.x !== undefined ? Number(req.query.x) : 50;
+  const ry = req.query.y !== undefined ? Number(req.query.y) : 50;
+  const z = req.query.z !== undefined ? Number(req.query.z) : 0;
+  if (!Number.isInteger(cellId) || cellId <= 0 || !Number.isInteger(rx) || !Number.isInteger(ry) || !Number.isInteger(z)) {
+    return res.status(400).json({ error: "Invalid cell_id or sector coordinates" });
+  }
 
   try {
     const layerRes = await pool.query(
@@ -345,7 +363,8 @@ regionalRouter.get("/sector/:cell_id", async (req, res) => {
 });
 
 regionalRouter.get("/cell/:cell_id", async (req, res) => {
-  const cellId = parseInt(req.params.cell_id);
+  const cellId = Number(req.params.cell_id);
+  if (!Number.isInteger(cellId) || cellId <= 0) return res.status(400).json({ error: "Invalid cell ID" });
   try {
     const [cellRes, burgRes, factionRes, calRes] = await Promise.all([
       pool.query(`SELECT id, faction_id, biome, center_x, center_y, elevation, current_temp, eco_plants, eco_prey, eco_predators, eco_health, eco_max FROM sim_cells WHERE id = $1`, [cellId]),
@@ -469,7 +488,14 @@ regionalRouter.post("/stop/:cell_id", async (req, res) => {
  * POST /api/regional/attempt_crossing - Handles full global-cell scale traversal of a Chaos Flow
  */
 regionalRouter.post("/attempt_crossing", async (req, res) => {
-  const { cellId, playerId, method } = req.body;
+  const { cellId: rawCellId, playerId: rawPlayerId, method } = req.body;
+  const cellId = Number(rawCellId);
+  const playerId = Number(rawPlayerId);
+  if (!Number.isInteger(cellId) || cellId <= 0 || !Number.isInteger(playerId) || playerId <= 0) {
+    return res.status(400).json({ error: "Invalid cellId or playerId" });
+  }
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const flows = await getActiveChaosFlows(pool);
     const cellCoordRes = await pool.query("SELECT center_x, center_y FROM sim_cells WHERE id = $1", [cellId]);
@@ -478,13 +504,25 @@ regionalRouter.post("/attempt_crossing", async (req, res) => {
     const prox = evaluatePointChaosFlowProximity(cx, cy, flows);
     const flow = prox.nearestFlow || flows[0];
 
-    const playerRes = await pool.query("SELECT * FROM sim_player_character WHERE id = $1", [playerId]);
-    if (playerRes.rowCount === 0) return res.status(404).json({ error: "Player not found" });
+    await client.query("BEGIN");
+    inTx = true;
+    const playerRes = await client.query("SELECT * FROM sim_player_character WHERE id = $1 FOR UPDATE", [playerId]);
+    if (playerRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+      inTx = false;
+      return res.status(404).json({ error: "Player not found" });
+    }
     const player = playerRes.rows[0];
-    const inventory = typeof player.inventory === "string" ? JSON.parse(player.inventory) : (player.inventory || []);
+    let inventory: any[] = [];
+    if (Array.isArray(player.inventory)) inventory = player.inventory;
+    else if (typeof player.inventory === "string") {
+      try { const parsed = JSON.parse(player.inventory); if (Array.isArray(parsed)) inventory = parsed; } catch {}
+    }
 
     if (method === "AIRSHIP_OWNED") {
-      const hasAirship = inventory.some((it: string) => /airship|skyship|sky vessel|cloud cruiser/i.test(it));
+      await client.query("COMMIT");
+      inTx = false;
+      const hasAirship = inventory.some((it: string) => /airship|skyship|sky vessel|cloud cruiser/i.test(String(it)));
       if (!hasAirship) {
         return res.status(400).json({ error: "No personal airship found in adventurer inventory." });
       }
@@ -493,7 +531,7 @@ regionalRouter.post("/attempt_crossing", async (req, res) => {
         method: "AIRSHIP_OWNED",
         damageTaken: 0,
         xpAwarded: 150,
-        narrative: `Taking to the skies aboard your ${inventory.find((i: string) => /airship|skyship/i.test(i)) || "Aetheric Skyship"}, you soar high above the swirling primordial abyss of ${flow?.name}. The hundreds-of-leagues wide torrent lashes fruitlessly beneath your sealed hull as you cross safely into the new territory!`,
+        narrative: `Taking to the skies aboard your ${inventory.find((i: string) => /airship|skyship/i.test(String(i))) || "Aetheric Skyship"}, you soar high above the swirling primordial abyss of ${flow?.name}. The hundreds-of-leagues wide torrent lashes fruitlessly beneath your sealed hull as you cross safely into the new territory!`,
         mutation: null
       });
     }
@@ -502,9 +540,13 @@ regionalRouter.post("/attempt_crossing", async (req, res) => {
       const currentGold = Number(player.gold) || 0;
       const FERRY_COST = 80;
       if (currentGold < FERRY_COST) {
+        await client.query("ROLLBACK");
+        inTx = false;
         return res.status(400).json({ error: `Insufficient gold for Imperial Sky-Ferry charter (requires ${FERRY_COST}g, you have ${currentGold}g).` });
       }
-      await pool.query("UPDATE sim_player_character SET gold = GREATEST(0, gold - $1) WHERE id = $2", [FERRY_COST, playerId]);
+      await client.query("UPDATE sim_player_character SET gold = GREATEST(0, gold - $1) WHERE id = $2", [FERRY_COST, playerId]);
+      await client.query("COMMIT");
+      inTx = false;
       return res.json({
         success: true,
         method: "AIRSHIP_CHARTER",
@@ -525,16 +567,18 @@ regionalRouter.post("/attempt_crossing", async (req, res) => {
 
     const baseDmg = passed ? 25 : Math.floor(35 + Math.random() * 30);
     const newHp = Math.max(0, (Number(player.current_hp) || 20) - baseDmg);
-    await pool.query("UPDATE sim_player_character SET current_hp = $1 WHERE id = $2", [newHp, playerId]);
+    await client.query("UPDATE sim_player_character SET current_hp = $1 WHERE id = $2", [newHp, playerId]);
 
     const { applyPlayerChaosMutation } = await import("../engine/agents/chaosFlowAgent.js");
     const mutation = await applyPlayerChaosMutation(
-      pool,
+      client,
       playerId,
       flow?.elementalPower || "Flux",
       1,
       `Suicidal Foot Crossing (${flow?.name})`
     );
+    await client.query("COMMIT");
+    inTx = false;
 
     return res.json({
       success: passed,
@@ -551,6 +595,9 @@ regionalRouter.post("/attempt_crossing", async (req, res) => {
         : `Disaster strikes within the churning expanse of ${flow?.name}! The sheer raw fury of ${flow?.elementalPower} aether tears through your body, inflicting ${baseDmg} catastrophic damage! You collapse in agonizing spasms on the far border, your vessel violently mutated: ${mutation.name}!`
     });
   } catch (err: any) {
+    if (inTx) await client.query("ROLLBACK").catch(() => {});
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });

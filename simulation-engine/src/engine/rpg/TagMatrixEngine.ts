@@ -761,6 +761,14 @@ export class TagMatrixEngine {
 
       if (!verbMatch && !tagMatch) continue;
 
+      // Check target requirements before resistance overrides so unsuited targets do not report RESISTED
+      if (rule.targetRequiresAny && !rule.targetRequiresAny.some(t => target.tags.has(t))) {
+        continue;
+      }
+      if (rule.targetRequiresAll && !rule.targetRequiresAll.every(t => target.tags.has(t))) {
+        continue;
+      }
+
       // Check target resistance
       if (rule.targetResistsAny && rule.targetResistsAny.some(t => target.tags.has(t))) {
         status = "RESISTED";
@@ -768,14 +776,6 @@ export class TagMatrixEngine {
           logs.push(rule.resistedLog(target.name));
         }
         matchedAnyRule = true;
-        continue;
-      }
-
-      // Check target requirements
-      if (rule.targetRequiresAny && !rule.targetRequiresAny.some(t => target.tags.has(t))) {
-        continue;
-      }
-      if (rule.targetRequiresAll && !rule.targetRequiresAll.every(t => target.tags.has(t))) {
         continue;
       }
 

@@ -1,6 +1,7 @@
 import type { CommodityCategory } from "../../economy/factionSpecialties.js";
 import type { Delta } from "../../deltas/types.js";
 import type { CohortKey } from "../../entities/population.js";
+import type { RetireRequest } from "../../entities/citizens.js";
 
 export const ADULT_TRADE_MAP: Record<string, string> = {
   "Forge Apprentice": "Blacksmith",
@@ -297,7 +298,7 @@ export interface StepBurgOperationsOptions {
 export interface BurgOperationsStepOutput {
   deltas: Delta[];
   cohortGrowthOps: Array<CohortKey & { delta: number }>;
-  cohortRetireReqs: Array<{ burgId: number; people: number }>;
+  cohortRetireReqs: RetireRequest[];
   /** Workers retrained between trades in a town (labour.ts). */
   cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }>;
   emptiedFamineBurgs: number[];

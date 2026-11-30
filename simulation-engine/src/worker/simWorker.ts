@@ -118,14 +118,33 @@ if (require.main === module) {
 
     await migrate(pool);
     await ensureWorldClock(pool);
+    // Clear any stale lock flag and uncompleted commands left over from an abrupt kill/crash.
+    await setClockTickInProgress(pool, false).catch(() => {});
+    await pool.query(
+      `UPDATE sim_commands
+       SET done_at = now(), result = '{"ok":false,"error":"Aborted by worker restart"}'::jsonb
+       WHERE done_at IS NULL`
+    ).catch(() => {});
     const initial = await readWorldClock(pool);
     console.log(`[worker] Ostraka simulation worker active (tick=${initial.tick}, mode=${initial.mode}, running=${initial.running}).`);
 
     let shuttingDown = false;
+    let inFlightIter: Promise<any> | null = null;
+    const onLockLost = (reason: string) => {
+      if (shuttingDown) return;
+      console.error(`[worker] Advisory lock connection lost (${reason}); stopping worker loop to prevent split-brain.`);
+      shuttingDown = true;
+    };
+    lockClient.on("error", (err: any) => onLockLost(err?.message || "socket error"));
+    lockClient.on("end", () => onLockLost("connection ended"));
+
     const shutdown = async () => {
       if (shuttingDown) return;
       shuttingDown = true;
       console.log("[worker] Shutting down and releasing advisory lock...");
+      if (inFlightIter) {
+        await inFlightIter.catch(() => {});
+      }
       await releaseWorkerLock(lockClient);
       lockClient.release();
       await pool.end().catch(() => {});
@@ -137,9 +156,12 @@ if (require.main === module) {
     while (!shuttingDown) {
       let waitMs = 250;
       try {
-        const iter = await runWorkerIteration(pool);
+        inFlightIter = runWorkerIteration(pool);
+        const iter = await inFlightIter;
+        inFlightIter = null;
         waitMs = iter.running ? Math.max(0, iter.speedMs - iter.tickDurationMs) : 250;
       } catch (err: any) {
+        inFlightIter = null;
         console.error(`[worker] Iteration error: ${err?.message || err}`);
         waitMs = 1000;
       }
@@ -147,6 +169,10 @@ if (require.main === module) {
         await new Promise((r) => setTimeout(r, waitMs));
       }
     }
+    await releaseWorkerLock(lockClient);
+    lockClient.release();
+    await pool.end().catch(() => {});
+    process.exit(1);
   })().catch((err) => {
     console.error("[worker] Fatal startup error:", err);
     process.exit(1);

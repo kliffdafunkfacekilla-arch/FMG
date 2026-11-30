@@ -997,7 +997,6 @@ export async function checkCohortConservation(
       FROM population_demographics p
       WHERE p.allegiance_status NOT IN ('DECEASED', 'DEPARTED')
         AND p.settlement_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
       GROUP BY p.settlement_id
     )
     SELECT b.burg_id,

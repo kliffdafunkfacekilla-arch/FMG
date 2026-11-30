@@ -1,4 +1,5 @@
 import type { Delta } from "../../deltas/types.js";
+import { chooseCitizens, citizenJitter, YEARLY_AGING, type Candidate, type RetireRequest } from "../../entities/citizens.js";
 import { planRetrainOps, takeProportional, type CohortKey } from "../../entities/population.js";
 import type { PromoteBatchSpec } from "../../lod/promote.js";
 import type {
@@ -94,8 +95,56 @@ export function computeWorkforceForBurgInMemory(
 
 export function ageCohortsYearlyInMemory(
   world: WorldSnapshot,
-  adultTradeMap: Record<string, string>
+  adultTradeMap: Record<string, string>,
+  tick: number = 0
 ): void {
+  const hasCitizens = world.mutable.citizens.size > 0;
+  if (hasCitizens) {
+    const towns = new Map<number, Record<string, Array<{ cit: InMemoryCitizen; notable: boolean }>>>();
+    for (const c of world.mutable.citizens.values()) {
+      if (c.allegianceStatus === "DECEASED" || c.allegianceStatus === "DEPARTED") continue;
+      c.age += 1;
+      if (c.settlementId <= 0 || c.allegianceStatus !== "CIVILIAN") continue;
+      if (c.lifeStage !== "CHILD" && c.lifeStage !== "ADULT" && c.lifeStage !== "ELDER") continue;
+      let t = towns.get(c.settlementId);
+      if (!t) towns.set(c.settlementId, (t = { CHILD: [], ADULT: [], ELDER: [] }));
+      t[c.lifeStage]!.push({ cit: c, notable: c.unitSize === 1 && c.traits.length === 0 ? false : false });
+    }
+    const oldest = (list: Array<{ cit: InMemoryCitizen }>, n: number) =>
+      [...list]
+        .sort((a, b) => b.cit.age - a.cit.age || citizenJitter(a.cit.citizenId, tick) - citizenJitter(b.cit.citizenId, tick) || a.cit.citizenId - b.cit.citizenId)
+        .slice(0, n);
+    const ops: Array<CohortKey & { delta: number }> = [];
+    for (const t of towns.values()) {
+      for (const { cit: c } of oldest(t.CHILD!, Math.floor(t.CHILD!.length / YEARLY_AGING.comeOfAge))) {
+        const trade = adultTradeMap[c.profession] || "Laborer";
+        const u = Math.max(1, c.unitSize);
+        ops.push({ burgId: c.settlementId, species: c.species, profession: c.profession, ageBand: "CHILD", sparkTier: c.sparkTier, isNull: c.isNull, allegiance: "CIVILIAN", delta: -u });
+        ops.push({ burgId: c.settlementId, species: c.species, profession: trade, ageBand: "ADULT", sparkTier: c.sparkTier, isNull: c.isNull, allegiance: "CIVILIAN", delta: u });
+        c.lifeStage = "ADULT";
+        c.profession = trade;
+        const b = world.mutable.burgs.get(c.settlementId);
+        if (b) { if (c.isNull) b.popNull += u; else b.popAttuned += u; }
+      }
+      for (const { cit: c } of oldest(t.ADULT!, Math.floor(t.ADULT!.length / YEARLY_AGING.growOld))) {
+        const u = Math.max(1, c.unitSize);
+        ops.push({ burgId: c.settlementId, species: c.species, profession: c.profession, ageBand: "ADULT", sparkTier: c.sparkTier, isNull: c.isNull, allegiance: "CIVILIAN", delta: -u });
+        ops.push({ burgId: c.settlementId, species: c.species, profession: c.profession, ageBand: "ELDER", sparkTier: c.sparkTier, isNull: c.isNull, allegiance: "CIVILIAN", delta: u });
+        c.lifeStage = "ELDER";
+      }
+      for (const { cit: c } of oldest(t.ELDER!, Math.floor(t.ELDER!.length / YEARLY_AGING.dieOfAge))) {
+        const u = Math.max(1, c.unitSize);
+        ops.push({ burgId: c.settlementId, species: c.species, profession: c.profession, ageBand: "ELDER", sparkTier: c.sparkTier, isNull: c.isNull, allegiance: "CIVILIAN", delta: -u });
+        c.allegianceStatus = "DECEASED";
+        c.causeOfDeath = "Died of old age.";
+        const b = world.mutable.burgs.get(c.settlementId);
+        if (b) { if (c.isNull) b.popNull = Math.max(0, b.popNull - u); else b.popAttuned = Math.max(0, b.popAttuned - u); }
+      }
+    }
+    applyCohortOpsInMemory(world, ops);
+    return;
+  }
+
   for (const c of world.mutable.citizens.values()) {
     if (c.allegianceStatus !== "DECEASED" && c.allegianceStatus !== "DEPARTED") {
       c.age += 1;
@@ -142,6 +191,42 @@ export function ageCohortsYearlyInMemory(
   applyCohortOpsInMemory(world, ops);
 }
 
+/** In-memory Stage 2 birth mirroring `birthCitizensBatch`. */
+export function birthCitizensInMemory(
+  world: WorldSnapshot,
+  growthOps: Array<CohortKey & { delta: number }>
+): void {
+  const ops = growthOps.filter((o) => Math.round(o.delta) > 0);
+  if (ops.length === 0) return;
+  if (world.mutable.citizens.size > 0) {
+    for (const o of ops) {
+      const citizenId = world.mutable.nextCitizenId++;
+      const burg = world.mutable.burgs.get(o.burgId);
+      const stage = o.ageBand || "ADULT";
+      world.mutable.citizens.set(citizenId, {
+        citizenId,
+        settlementId: o.burgId,
+        homeCellId: burg?.cellId || 0,
+        name: `${o.profession} #${citizenId}`,
+        profession: o.profession,
+        species: o.species,
+        sparkTier: o.sparkTier,
+        isNull: o.isNull,
+        lifeStage: stage,
+        age: stage === "CHILD" ? 0 : stage === "ELDER" ? 60 : 18,
+        temper: "CURIOUS",
+        instinct: "WARY",
+        motivation: `Raised in ${burg?.name || `Burg #${o.burgId}`} to the trade of ${o.profession.toLowerCase()}.`,
+        allegianceStatus: "CIVILIAN",
+        unitSize: Math.round(o.delta),
+        traits: ["CURIOUS", "WARY"],
+        causeOfDeath: null,
+      });
+    }
+  }
+  applyCohortOpsInMemory(world, ops);
+}
+
 export function applyCohortOpsInMemory(
   world: WorldSnapshot,
   ops: Array<CohortKey & { delta: number }>
@@ -169,17 +254,93 @@ export function applyCohortOpsInMemory(
 
 export function retireCohortsInMemory(
   world: WorldSnapshot,
-  requests: Array<{ burgId: number; people: number }>
+  requests: RetireRequest[],
+  tick: number = 0
 ): void {
-  const byBurg = new Map<number, number>();
-  for (const r of requests) {
-    const p = Math.round(r.people);
-    if (p > 0) byBurg.set(r.burgId, (byBurg.get(r.burgId) || 0) + p);
+  const reqs = requests.filter((r) => Math.round(r.people) > 0).map((r) => ({ ...r, people: Math.round(r.people) }));
+  if (reqs.length === 0) return;
+
+  // Group working-age civilian citizens per burg; burgs with citizens mirror `retireCitizensBatch`,
+  // while synthetic worlds without citizen records fall back to proportional cohort retirement.
+  const candByBurg = new Map<number, Candidate[]>();
+  const citById = world.mutable.citizens;
+  for (const c of citById.values()) {
+    if (c.allegianceStatus !== "CIVILIAN") continue;
+    if (c.lifeStage !== "ADULT" && c.lifeStage !== "ELDER") continue;
+    let list = candByBurg.get(c.settlementId);
+    if (!list) candByBurg.set(c.settlementId, (list = []));
+    list.push({
+      citizenId: c.citizenId,
+      burgId: c.settlementId,
+      species: c.species,
+      profession: c.profession,
+      lifeStage: c.lifeStage,
+      sparkTier: c.sparkTier,
+      isNull: c.isNull,
+      unitSize: Math.max(1, c.unitSize),
+      age: c.age,
+      temper: c.temper,
+      instinct: c.instinct,
+      notable: false,
+    });
   }
-  if (byBurg.size === 0) return;
+
+  const citizenReqs: RetireRequest[] = [];
+  const fallbackByBurg = new Map<number, number>();
+  for (const r of reqs) {
+    if (candByBurg.has(r.burgId)) {
+      citizenReqs.push(r);
+    } else {
+      fallbackByBurg.set(r.burgId, (fallbackByBurg.get(r.burgId) || 0) + r.people);
+      if (r.reason === "recruit" && r.toBurgId) {
+        const dest = world.mutable.burgs.get(r.toBurgId);
+        if (dest) dest.popNull += r.people;
+      }
+    }
+  }
 
   const ops: Array<CohortKey & { delta: number }> = [];
-  for (const [bid, wanted] of byBurg) {
+  if (citizenReqs.length > 0) {
+    const picks = chooseCitizens(candByBurg, citizenReqs, tick);
+    for (const { req, chosen } of picks) {
+      const reason = req.reason || "departure";
+      let people = 0;
+      for (const c of chosen) {
+        people += c.unitSize;
+        const memCit = citById.get(c.citizenId);
+        const key: CohortKey = {
+          burgId: c.burgId,
+          species: c.species,
+          profession: c.profession,
+          ageBand: c.lifeStage,
+          sparkTier: c.sparkTier,
+          isNull: c.isNull,
+          allegiance: "CIVILIAN",
+        };
+        ops.push({ ...key, delta: -c.unitSize });
+        if (reason === "recruit" && req.toBurgId) {
+          const trade = req.trade || c.profession;
+          ops.push({ ...key, burgId: req.toBurgId, profession: trade, delta: c.unitSize });
+          const destBurg = world.mutable.burgs.get(req.toBurgId);
+          if (memCit) {
+            memCit.settlementId = req.toBurgId;
+            if (destBurg) memCit.homeCellId = destBurg.cellId;
+            memCit.profession = trade;
+          }
+          if (destBurg) {
+            if (c.isNull) destBurg.popNull += c.unitSize;
+            else destBurg.popAttuned += c.unitSize;
+          }
+        } else if (memCit) {
+          memCit.allegianceStatus = reason === "death" || reason === "famine" ? "DECEASED" : reason === "soldier" ? "SOLDIER" : "DEPARTED";
+        }
+      }
+      const fromBurg = world.mutable.burgs.get(req.burgId);
+      if (fromBurg) fromBurg.popDeparturePool = Math.max(0, (fromBurg.popDeparturePool || 0) + req.people - people);
+    }
+  }
+
+  for (const [bid, wanted] of fallbackByBurg) {
     const rows: InMemoryCohort[] = [];
     for (const c of world.mutable.cohorts.values()) {
       if (c.burgId === bid && c.allegiance === "CIVILIAN" && c.count > 0) rows.push(c);
@@ -204,28 +365,75 @@ export function retireCohortsInMemory(
   applyCohortOpsInMemory(world, ops);
 }
 
-/** Retrains workers between trades in memory, as retrainCohortsBatch does in the database. */
+/** Retrains workers between trades in memory, mirroring `retrainCitizensBatch` when citizen records exist. */
 export function retrainCohortsInMemory(
   world: WorldSnapshot,
-  reqs: Array<{ burgId: number; from: string; to: string; people: number }>
+  reqs: Array<{ burgId: number; from: string; to: string; people: number }>,
+  tick: number = 0
 ): void {
-  if (reqs.length === 0) return;
-  const burgs = new Set(reqs.map((r) => r.burgId));
-  const froms = new Set(reqs.map((r) => r.from));
-  const rows: InMemoryCohort[] = [];
-  for (const c of world.mutable.cohorts.values()) {
-    if (burgs.has(c.burgId) && froms.has(c.profession) && c.allegiance === "CIVILIAN" && c.ageBand === "ADULT" && c.count > 0) rows.push({ ...c });
+  const live = reqs.filter((r) => r.people > 0 && r.from !== r.to);
+  if (live.length === 0) return;
+
+  const candByBurg = new Map<number, InMemoryCitizen[]>();
+  for (const c of world.mutable.citizens.values()) {
+    if (c.allegianceStatus === "CIVILIAN" && c.lifeStage === "ADULT") {
+      let list = candByBurg.get(c.settlementId);
+      if (!list) candByBurg.set(c.settlementId, (list = []));
+      list.push(c);
+    }
   }
-  rows.sort(
-    (a, b) =>
-      a.burgId - b.burgId ||
-      b.count - a.count ||
-      a.profession.localeCompare(b.profession) ||
-      a.species.localeCompare(b.species) ||
-      a.sparkTier.localeCompare(b.sparkTier) ||
-      (a.isNull === b.isNull ? 0 : a.isNull ? -1 : 1)
-  );
-  applyCohortOpsInMemory(world, planRetrainOps(rows, reqs));
+
+  const citReqs = live.filter((r) => candByBurg.has(r.burgId));
+  const fallbackReqs = live.filter((r) => !candByBurg.has(r.burgId));
+  const ops: Array<CohortKey & { delta: number }> = [];
+
+  if (citReqs.length > 0) {
+    const taken = new Set<number>();
+    for (const q of citReqs) {
+      const pool = (candByBurg.get(q.burgId) || []).filter((c) => c.profession === q.from && !taken.has(c.citizenId));
+      pool.sort((a, b) => a.age - b.age || citizenJitter(a.citizenId, tick) - citizenJitter(b.citizenId, tick) || a.citizenId - b.citizenId);
+      let people = 0;
+      for (const c of pool) {
+        const u = Math.max(1, c.unitSize);
+        if (people + u / 2 > q.people) break;
+        taken.add(c.citizenId);
+        people += u;
+        const key: CohortKey = {
+          burgId: c.settlementId,
+          species: c.species,
+          profession: c.profession,
+          ageBand: c.lifeStage,
+          sparkTier: c.sparkTier,
+          isNull: c.isNull,
+          allegiance: "CIVILIAN",
+        };
+        ops.push({ ...key, delta: -u });
+        ops.push({ ...key, profession: q.to, delta: u });
+        c.profession = q.to;
+      }
+    }
+  }
+
+  if (fallbackReqs.length > 0) {
+    const burgs = new Set(fallbackReqs.map((r) => r.burgId));
+    const froms = new Set(fallbackReqs.map((r) => r.from));
+    const rows: InMemoryCohort[] = [];
+    for (const c of world.mutable.cohorts.values()) {
+      if (burgs.has(c.burgId) && froms.has(c.profession) && c.allegiance === "CIVILIAN" && c.ageBand === "ADULT" && c.count > 0) rows.push({ ...c });
+    }
+    rows.sort(
+      (a, b) =>
+        a.burgId - b.burgId ||
+        b.count - a.count ||
+        a.profession.localeCompare(b.profession) ||
+        a.species.localeCompare(b.species) ||
+        a.sparkTier.localeCompare(b.sparkTier) ||
+        (a.isNull === b.isNull ? 0 : a.isNull ? -1 : 1)
+    );
+    ops.push(...planRetrainOps(rows, fallbackReqs));
+  }
+
+  if (ops.length > 0) applyCohortOpsInMemory(world, ops);
 }
 
 export function zeroBurgsCohortsInMemory(

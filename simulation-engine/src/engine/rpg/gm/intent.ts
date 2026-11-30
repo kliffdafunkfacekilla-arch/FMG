@@ -71,8 +71,8 @@ Parse the action into JSON. Output ONLY valid JSON with keys:
         }
       }
 
-      const resolvedTargetId = bestMatch ? bestMatch.id : (parsed.targetId || "");
-      const resolvedTargetName = bestMatch ? bestMatch.name : (parsed.targetName || "Surroundings");
+      const resolvedTargetId = bestMatch ? bestMatch.id : "";
+      const resolvedTargetName = bestMatch ? bestMatch.name : "Surroundings";
       return {
         category,
         verb,

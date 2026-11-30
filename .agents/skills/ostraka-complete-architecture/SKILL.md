@@ -14,28 +14,28 @@ Refer to the master documents: [AGENT_RULES.md](../../../AGENT_RULES.md), [SYSTE
 ## 1. THE 4 PILLARS & ARCHITECTURAL BOUNDARIES
 
 1. **Pillar 1: The Simulation Engine (`simulation-engine/`)**:
-   - Master Tick: **1 Tick = 1 In-Game Day** executed sequentially by `masterOrchestrator.ts`.
-   - Single Centralized Source of Truth: PostgreSQL (`postgres://postgres@localhost:5432/postgres`).
-   - 352 Burg Economies, 207k Living Demographics in strict 12:1 ratio (`unit_size = 12`).
+   - Master Tick: **1 Tick = 1 In-Game Day** executed sequentially by `masterOrchestrator.ts` (and mirrored cleanly in `src/engine/macro/inMemoryDay/`).
+   - Single Centralized Source of Truth: PostgreSQL (`DATABASE_URL`, with 19 advisory-locked migrations in `src/db/migrations/0001..0019_perf_indexes.sql`).
+   - 189 Burg Economies (`sim_burg_economy`), Living Demographics (`population_demographics` + `population_cohorts` Stage 2 ledger, `WORLD_SCALE = 0.25`, `unit_size = 12`).
    - 10 Criminal Syndicates & Outlaw Cartels, Subterranean Vice Dens (`sim_fringe_lairs`).
    - 12 Primordial Chaos Flows (`sim_chaos_flows`) and 12 Self-Sustaining Dragon Prisons (`sim_sacred_groves`).
-   - 72 Grey Wardens (including 12 Eyeless Crypt Elders in the under-spire tomb) and 288 Void Cultists.
+   - 72 Grey Wardens (including Eyeless Crypt Elders in the under-spire tomb) and 288 Void Cultists.
 
 2. **Pillar 2: The Player Interface (Observer Dashboard, `simulation-engine/src/observer/`)**: the standalone `player-client/` is parked (see PARKING_LOT.md).
-   - Port 5173. Pure read-only visual projection. Never hallucinate fake map data unbacked by simulation ground-truth.
+   - Port 5174 (`http://127.0.0.1:5174`, proxied to Express on `http://127.0.0.1:3000`). Pure read-only visual projection. Never hallucinate fake map data unbacked by simulation ground-truth.
 
 3. **Pillar 3: Independent B.R.U.T.A.L. GM Rules Engine (`simulation-engine/src/engine/rpg/`)**:
-   - Deterministic mechanical engine: `BrutalGM.ts`, `RulesEngine.ts`, `TagMatrixEngine.ts`, `combatEngine.ts`.
+   - Deterministic mechanical engine (Draft v5.0): `BrutalGM.ts`, `customRulesEngine.ts`, `combatResolutionEngine.ts`, `injuryEngine.ts`, `foeStack.ts`, `socialCombat.ts`, `TagMatrixEngine.ts`, `combatEngine.ts`.
    - 12 Attributes: Might, Endurance, Finesse, Reflex, Vitality, Fortitude, Knowledge, Logic, Awareness, Intuition, Charm, Willpower.
-   - 4 Derived Pools: Health, Stamina, Composure, Focus.
-   - Opposed 1d20 resolution: `Attacker (1d20 + Stat + Mod) vs Defender (1d20 + Stat + Mod)`.
-   - Universal Tag Matrix: Physical Triad (Type, Material, Affordances), Citizen Persona/Status Tags, Event Collision Cascades.
+   - 4 Derived Pools: Health, Composure, Stamina, Focus.
+   - Opposed `1d12` resolution: `Attacker (1d12 + Stat + Weapon) vs Guard (Stat + Armor) or 1/round Active Defense (1d12 + Stat + Armor)`.
+   - Universal Tag Matrix: Physical Triad (Type, Material, Affordances), Citizen Persona/Status Tags, 23 declarative `TAG_REACTION_RULES` collision cascades.
    - Zero LLM Hallucinations: All numbers, damages, DC checks, and item degradations are pure TypeScript functions.
 
-4. **Pillar 4: AI Story Generator & Event Narration (`simulation-engine/src/api/directorRouter.ts`)**:
-   - Gemini LLM translation: Reads mechanical GM outputs and renders immersive sensory prose.
-   - Free-Speech Intent Parser: Translates natural language player intent into structured B.R.U.T.A.L. actions.
-   - Emergent Narrative Weaving: Dynamically connects any two entities in the database through simulation history.
+4. **Pillar 4: AI Story Generator & Event Narration (`simulation-engine/src/api/directorRouter.ts`, `directorBridge.ts`)**:
+   - Local Ollama translation (`src/engine/llm.ts`, default `gemma2:9b` via `OLLAMA_MODEL`): Reads mechanical GM outputs and renders immersive sensory prose without sending data off-machine.
+   - Free-Speech Intent Parser (`gm/intent.ts`): Translates natural language player intent into structured B.R.U.T.A.L. actions grounded in live scene IDs.
+   - Emergent Narrative Weaving: Dynamically connects any two entities in the database through simulation history (`sim_threads`).
    - Chronicler: Logs historical milestones to `sim_events` (CRITICAL, MAJOR, MINOR, BACKGROUND).
 
 ---
@@ -53,7 +53,7 @@ Refer to the master documents: [AGENT_RULES.md](../../../AGENT_RULES.md), [SYSTE
                                       (Subterranean Cellars, Sewers, Crypts, Vice Dens)
 ```
 
-1. **Global Layer (Macro LOD)**: ~16,000 Voronoi polygonal cells (`sim_cells`). Simulated continually worldwide in background.
+1. **Global Layer (Macro LOD)**: 58,091 land/pack cells (`81,265` total rows including ocean in `sim_cells` from read-only `world/Ostraka_full.map`), 189 burgs, 27 factions. Simulated continually worldwide in background.
 2. **Regional Layer (Meso LOD)**: Overland map of **exactly 10,000 regional cells** ($100 \times 100$ grid: `rx: 0..99, ry: 0..99`, centered at `rx: 50, ry: 50`).
    - **FOCUSED LOD SIMULATION RULE**: Individual agent movements, tactical squad paths, and fine-grained meso updates are **ONLY simulated when the regional map contains the player's location (or an explicitly focused cell)**.
 3. **Local Layer (Micro LOD - Tactical Battle Map)**: 256x256 tactical tile grid at the player's regional cell `(rx, ry)`.
@@ -71,22 +71,22 @@ Refer to the master documents: [AGENT_RULES.md](../../../AGENT_RULES.md), [SYSTE
 ## 3. MASTER ORCHESTRATOR 11-STEP TICK FLOW
 
 Every master tick (`executeMasterTick()` in `masterOrchestrator.ts`) wraps an atomic database transaction:
-1. `calendarAgent.ts`: Increments tick, computes the 589-day canon calendar from `canon/calendar.ts` (12 months of 48 days + 13-day Shadowfall).
-2. `weatherAgent.ts` & `trophicEcologyAgent.ts`: Updates planetary temperature, storms, flora, prey, predator, and blight balances.
-3. `chaosFlowAgent.ts`: Updates 12 meandering Chaos Leys, tidal surge cycles, and leyway crossing points.
-4. `burgOperationsAgent.ts`: 12:1 worker ratio harvesting raw materials, refining goods, consuming food, and updating unrest.
-5. `paragonPlanningAgent.ts`: 714 unique civic, military, and underworld paragons executing trait-based decisions.
-6. `factionPlanningAgent.ts`: 19 nations evaluating geopolitical utility AI on monthly bureaucratic turns (`(tick + id*7) % 44 === 0`).
-7. `burgExpansionAgent.ts`: Prosperous burgs founding agricultural and mining outposts.
+1. `macro/calendar/`: Increments tick, computes the 589-day canon calendar from `canon/calendar.ts` (12 months of 48 days + 13-day Shadowfall).
+2. `macro/weather/` & `macro/ecology/`: Updates planetary temperature, storms, flora, prey, predator, and blight balances.
+3. `macro/chaosFlow/`: Updates 12 meandering Chaos Leys, tidal surge cycles, and leyway crossing points.
+4. `burgOperationsAgent.ts` (`macro/burgOperations/`): 12:1 worker ratio harvesting raw materials, refining goods, consuming food, and updating unrest & citizen ledger cohorts.
+5. `paragonPlanningAgent.ts`: Unique civic, military, and underworld paragons executing trait-based decisions.
+6. `factionPlanningAgent.ts` (`macro/factions/`): 27 nations evaluating geopolitical utility AI on monthly bureaucratic turns (`tick % DAYS_PER_MONTH === 0`).
+7. `burgExpansionAgent.ts` & `macro/regionalPlots/`: Prosperous burgs founding agricultural/mining outposts and plotting regional buildings.
 8. `wardenAgent.ts`: 72 Grey Wardens patrolling flow corridors, charging ancient path wards, and flow-seers hunting cults.
 9. `cultistAgent.ts`: 288 Shlaar cultists infiltrating burgs and besieging dragon seals. Triggers `WORLD_ENDING_APOCALYPSE` if seal reaches 0%.
 10. `mandateAgent.ts`: Chain zealots hunting sparkborn and draining arcana to reinforce containment.
 11. `cartelAgent.ts`: 10 criminal syndicates establishing vice dens, drug networks, and Ghostwind phantom airship strikes.
-12. `grindCanyonAgent.ts`: Opens and closes dynamic eldritch wilderness chasms with dragonstone digs.
-13. `encounterAgent.ts` & `npcRoutineAgent.ts`: Tactical random encounters and diurnal schedules for active NPCs.
-14. `backgroundDirector.ts`: Simulates unobserved sector tag collisions and propagates regional aftermaths.
-15. `chroniclerAgent.ts`: Records world events to `sim_events`.
-16. `The Reaper`: Strips depopulated burgs into ruins, purging empty infrastructure and stockpiles.
+12. `macro/grindCanyon/`: Opens and closes dynamic eldritch wilderness chasms with dragonstone digs.
+13. `macro/encounter/` & `macro/npcRoutines/`: Tactical roaming encounters and diurnal schedules for active NPCs.
+14. `backgroundDirector.ts` & `macro/autonomousDrama/`: Simulates unobserved sector tag collisions, autonomous drama, and story thread clocks.
+15. `chroniclerAgent.ts` & `macro/lives/`: Records world events to `sim_events` and advances citizen life stories (`population_demographics`).
+16. `macro/reaper/`: Strips depopulated burgs into ruins, purging empty infrastructure and stockpiles.
 
 ---
 
@@ -111,17 +111,18 @@ All entities and events interact deterministically via three tag layers:
 
 | Directory / File | Core Responsibility | Key Exports & Functions |
 |---|---|---|
-| `src/server.ts` | Express entrypoint (port 3001) | Registers all API routers, CORS, and JSON middleware |
-| `src/api/dmRouter.ts` | Player action & sector API | `/sector`, `/act`, `/chat`, `/inventory`, `/sub_map`, `/camp` |
-| `src/api/observerRouter.ts` | Live telemetry & simulation API | `/state`, `/sectors`, `/ecology`, `/chaos_flows`, `/autoplay`, `/tick`, `/reset` |
-| `src/api/directorRouter.ts` | AI Story Director API | `/blueprint`, `/objectives`, `/emergent_dialogue` |
+| `src/server.ts` | Express entrypoint (`127.0.0.1:3000`) | Registers all API routers, runs advisory-locked migrations, CORS, JSON error handling |
+| `src/api/dmRouter.ts` | Player action & sector API | `/sector_load`, `/sector_layer`, `/action_stream`, `/party_session/*`, `/trade/*`, `/save`, `/load` |
+| `src/api/observerRouter.ts` | Live telemetry & simulation API | `/status`, `/state`, `/map`, `/map_live`, `/sectors`, `/chaos_flows`, `/tick`, `/autoplay`, `/reset` |
+| `src/api/directorRouter.ts` | AI Story Director API | `/context_payload`, `/generate_arc`, `/manifest_beat`, `/inject_pass` |
 | `src/engine/masterOrchestrator.ts` | Master simulation tick runner | `executeMasterTick()` |
-| `src/engine/rpg/BrutalGM.ts` | Independent mechanical GM | `handlePlayerAction()`, `resolveOpposedCombat()` |
-| `src/engine/rpg/RulesEngine.ts` | 12-stat B.R.U.T.A.L. rules | `resolveMeleeAttack()`, `resolveOpposedCombat()` |
-| `src/engine/rpg/TagMatrixEngine.ts` | Physical tag cascades | `resolveInteraction()`, `applyEnvironmentalDamage()` |
+| `src/engine/rpg/BrutalGM.ts` | Independent mechanical GM | `executeTurn()`, `loadSector()`, `resolveContestedAttack()`, `applyFoeResolveLoss()` |
+| `src/engine/customRulesEngine.ts` | B.R.U.T.A.L. v5.0 pools & senses | `calculateDerivedPools()`, `calculateDerivedSenses()`, `calculateDoublingFee()` |
+| `src/engine/combatResolutionEngine.ts` | Opposed `1d12` & Clash math | `resolveContestedAttack()`, `resolveClashTie()`, `rollD12()` |
+| `src/engine/rpg/TagMatrixEngine.ts` | 23-rule physical tag cascades | `resolveInteraction()`, `evaluateSectorReactions()` |
 | `src/engine/rpg/narrativeReactionEngine.ts` | Event collision engine | `processDataCollisions()`, `evaluateSectorReactions()` |
-| `src/engine/maps/SectorMapGenerator.ts` | Micro LOD tilemaps | `generateSectorMap()`, `build3TierVerticalStack()` |
-| `src/engine/agents/citizenPersonaHelper.ts` | Citizen generator & tagging | `tagBurgCitizens()`, `recruitInsideMan()`, `tagSectorEnvironment()` |
+| `src/engine/maps/SectorMapGenerator.ts` | Micro LOD tilemaps | `generateBurgSectorLayers()` |
+| `src/engine/agents/citizenPersonaHelper.ts` | Agent persona backfill | `backfillBlankPersonas()` |
 | `src/engine/agents/agentMovementHelper.ts` | Spatial cache & navigation | `initSpatialCache()`, `stepTowardCell()`, `findNearestCell()` |
 | `src/db/pool.ts` | PostgreSQL connection pool | `pool.query()` |
 

@@ -1,5 +1,6 @@
 import type { Db } from "../deltas/types.js";
 import { adjustCohortCount } from "../entities/population.js";
+import { shiftGroupRecords } from "../entities/citizens.js";
 
 export interface UnfocusAreaOptions {
   cellIds: number[];
@@ -141,19 +142,18 @@ export async function unfocusArea(db: Db, opts: UnfocusAreaOptions): Promise<Unf
       continue;
     }
 
-    await adjustCohortCount(
-      db,
-      {
-        burgId: Number(s.burg_id),
-        species: String(s.species),
-        profession: String(s.profession),
-        ageBand: String(s.age_band),
-        sparkTier: String(s.spark_tier),
-        isNull: Boolean(s.is_null),
-        allegiance: String(s.allegiance),
-      },
-      unitSize
-    );
+    const backKey = {
+      burgId: Number(s.burg_id),
+      species: String(s.species),
+      profession: String(s.profession),
+      ageBand: String(s.age_band),
+      sparkTier: String(s.spark_tier),
+      isNull: Boolean(s.is_null),
+      allegiance: String(s.allegiance),
+    };
+    await adjustCohortCount(db, backKey, unitSize);
+    // Back into a worker of the group they came from.
+    await shiftGroupRecords(db, [{ ...backKey, delta: unitSize }]);
     await db.query(`DELETE FROM promoted_slots WHERE citizen_id = $1`, [citizenId]);
     await db.query(`DELETE FROM entities WHERE ref = $1`, [entityRef]);
     await db.query(`DELETE FROM population_demographics WHERE citizen_id = $1`, [citizenId]);

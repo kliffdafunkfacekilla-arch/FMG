@@ -7,6 +7,17 @@ import { mapNpcIdToEntityRef } from '../entities/refs.js';
 import { getEntityByRef } from '../entities/registry.js';
 import { buildStoryContext, renderStoryContext, type StoryContext } from '../story/context.js';
 import { DEFAULT_SPECIES } from "../canon/species.js";
+import { STAT_WEAPON_GROUPS, STAT_ARMOR_GROUPS } from "./EquipmentRegistry.js";
+
+const VALID_TAG_RE = /^#?[A-Za-z0-9][A-Za-z0-9_ \-]{0,62}$/;
+const KNOWN_EQUIPMENT_NAMES = new Set<string>([
+    ...Object.values(STAT_WEAPON_GROUPS).flat().map(w => w.name.toLowerCase()),
+    ...Object.values(STAT_ARMOR_GROUPS).flat().map(a => a.name.toLowerCase()),
+]);
+
+function isValidMutationTag(tag: unknown): tag is string {
+    return typeof tag === 'string' && VALID_TAG_RE.test(tag.trim());
+}
 
 // =========================================================================
 // 1. DATA CONTRACTS (JSON-to-JSON Pipeline)
@@ -144,31 +155,62 @@ export function validateDirectorMutations(
 
     const rejectedNpcIds: string[] = [];
     const rejectedPropIds: string[] = [];
+    let validationWarnings = 0;
 
     const sanitizedNpcAlterations: NpcAlteration[] = [];
     const sanitizedPropAlterations: PropAlteration[] = [];
 
-    // 1. Verify NPC alterations
+    // 1. Verify NPC alterations & sanitize append_tags
     for (const alteration of (blueprint.database_mutations?.npc_alterations || [])) {
-        if (validNpcIds.has(alteration.target_id)) {
-            sanitizedNpcAlterations.push(alteration);
-        } else {
+        if (!validNpcIds.has(alteration.target_id)) {
             rejectedNpcIds.push(alteration.target_id);
+            validationWarnings++;
             console.warn(`[Director Validation Guard] Rejected hallucinated NPC ID: ${alteration.target_id}`);
+            continue;
         }
+        const rawTags = Array.isArray(alteration.append_tags) ? alteration.append_tags : [];
+        const cleanTags = rawTags.filter(isValidMutationTag).map(t => t.trim());
+        if (cleanTags.length !== rawTags.length) {
+            validationWarnings++;
+            console.warn(`[Director Validation Guard] Stripped malformed append_tags on NPC ${alteration.target_id}`);
+        }
+        sanitizedNpcAlterations.push({
+            ...alteration,
+            append_tags: cleanTags,
+        });
     }
 
-    // 2. Verify Prop alterations
+    // 2. Verify Prop alterations, append_tags, & injected_loot_item_id
     for (const alteration of (blueprint.database_mutations?.prop_alterations || [])) {
-        if (validPropIds.has(alteration.target_id)) {
-            sanitizedPropAlterations.push(alteration);
-        } else {
+        if (!validPropIds.has(alteration.target_id)) {
             rejectedPropIds.push(alteration.target_id);
+            validationWarnings++;
             console.warn(`[Director Validation Guard] Rejected hallucinated Prop ID: ${alteration.target_id}`);
+            continue;
         }
+        const rawTags = Array.isArray(alteration.append_tags) ? alteration.append_tags : [];
+        const cleanTags = rawTags.filter(isValidMutationTag).map(t => t.trim());
+        if (cleanTags.length !== rawTags.length) {
+            validationWarnings++;
+            console.warn(`[Director Validation Guard] Stripped malformed append_tags on Prop ${alteration.target_id}`);
+        }
+        let cleanOverrides = alteration.metadata_overrides ? { ...alteration.metadata_overrides } : undefined;
+        if (cleanOverrides?.injected_loot_item_id !== undefined) {
+            const rawLoot = String(cleanOverrides.injected_loot_item_id || "").trim();
+            if (!rawLoot || !KNOWN_EQUIPMENT_NAMES.has(rawLoot.toLowerCase())) {
+                validationWarnings++;
+                console.warn(`[Director Validation Guard] Rejected unknown injected_loot_item_id: ${rawLoot}`);
+                delete cleanOverrides.injected_loot_item_id;
+            }
+        }
+        sanitizedPropAlterations.push({
+            ...alteration,
+            append_tags: cleanTags,
+            ...(cleanOverrides ? { metadata_overrides: cleanOverrides } : {}),
+        });
     }
 
-    const warningCount = rejectedNpcIds.length + rejectedPropIds.length;
+    const warningCount = validationWarnings;
 
     const sanitizedBlueprint: DirectorOutputBlueprint = {
         ...(blueprint.source ? { source: blueprint.source } : {}),
@@ -706,18 +748,24 @@ Reply with JSON only:
     });
     if (!parsed?.narrativeSummary) return fallback();
     if (parsed.followUpThread) {
-        // Rule 7 / W5: validate actor_id against tile assets AND the unified entity registry
+        // Rule 7 / W5: validate actor_id against tile assets AND the unified entity registry; drop hallucinated threads.
         const rawAid = String(parsed.followUpThread.actor_id || "");
         const ref = rawAid.startsWith("npc_") ? mapNpcIdToEntityRef(rawAid) : rawAid;
         const regEntity = rawAid ? await getEntityByRef(pool, ref) : null;
         if (!validNpcIds.has(rawAid) && !regEntity) {
-            const fallbackActor = eligibleNpcs[0]?.id || thread.actor_ids[0];
-            if (fallbackActor) parsed.followUpThread.actor_id = String(fallbackActor);
-            else delete (parsed as any).followUpThread;
+            console.warn(`[Director Validation Guard] Dropped followUpThread referencing unknown actor_id: ${rawAid}`);
+            delete (parsed as any).followUpThread;
         }
         if (parsed.followUpThread) parsed.followUpThread.clock_max = Math.max(2, Math.min(8, Number(parsed.followUpThread.clock_max) || 4));
     }
-    parsed.forensicTags = Array.isArray(parsed.forensicTags) ? parsed.forensicTags.filter(t => typeof t === 'string' && t.startsWith('#')).slice(0, 6) : [];
-    parsed.lootRewards = Array.isArray(parsed.lootRewards) ? parsed.lootRewards.slice(0, 4) : [];
+    parsed.forensicTags = Array.isArray(parsed.forensicTags)
+        ? parsed.forensicTags.filter(t => typeof t === 'string' && /^#[A-Za-z0-9_]{1,60}$/.test(t.trim())).slice(0, 6)
+        : [];
+    parsed.lootRewards = Array.isArray(parsed.lootRewards)
+        ? parsed.lootRewards
+            .filter(r => r && typeof r.name === 'string' && r.name.trim().length > 0 && typeof r.tag === 'string' && r.tag.trim().length > 0)
+            .map(r => ({ name: r.name.trim().slice(0, 80), tag: r.tag.trim().slice(0, 48), quantity: Math.max(1, Math.min(99, Number(r.quantity) || 1)) }))
+            .slice(0, 4)
+        : [];
     return parsed;
 }

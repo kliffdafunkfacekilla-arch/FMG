@@ -24,6 +24,11 @@ DROP TABLE IF EXISTS map_overlays CASCADE;
 DROP TABLE IF EXISTS entities CASCADE;
 DROP TABLE IF EXISTS world_deltas CASCADE;
 DROP TABLE IF EXISTS schema_version CASCADE;
+DROP TABLE IF EXISTS sim_regional_plots CASCADE;
+DROP TABLE IF EXISTS sim_build_projects CASCADE;
+DROP TABLE IF EXISTS sim_army_orders CASCADE;
+DROP TABLE IF EXISTS sim_npc_instances CASCADE;
+DROP TABLE IF EXISTS sim_gm_memories CASCADE;
 DROP TABLE IF EXISTS sim_active_projects CASCADE;
 DROP TABLE IF EXISTS sim_faction_units CASCADE;
 DROP TABLE IF EXISTS sim_faction_borders CASCADE;
@@ -69,8 +74,6 @@ DROP VIEW IF EXISTS sim_story_arcs CASCADE;
 DROP TABLE IF EXISTS storyline_beats, storyline_actors, storylines CASCADE;
 DROP TABLE IF EXISTS sim_threads CASCADE;
 DROP TABLE IF EXISTS sim_story_arcs CASCADE;
-
-DROP TABLE IF EXISTS sim_active_projects CASCADE;
 
 CREATE TABLE IF NOT EXISTS sim_active_projects (
     id SERIAL PRIMARY KEY,
@@ -872,11 +875,13 @@ CREATE TABLE IF NOT EXISTS sim_cell_tags (
 
 export async function resetWorld(): Promise<{ message: string; stats: Record<string, number> }> {
   const client = await pool.connect();
+  let released = false;
 
   try {
     console.log("[resetWorld] Ensuring database schema and tables exist...");
     await client.query(DDL);
     client.release();
+    released = true;
     await migrate(pool);
 
     console.log("[resetWorld] Ingesting authentic Ostraka_full.map atlas & world datasets...");
@@ -1059,5 +1064,7 @@ export async function resetWorld(): Promise<{ message: string; stats: Record<str
   } catch (err: any) {
     console.error("[resetWorld] Error during world reset:", err);
     throw err;
+  } finally {
+    if (!released) client.release();
   }
 }

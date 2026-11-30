@@ -12,7 +12,7 @@ import { SHADOWFALL_MONTH, isChaosPeak } from "../canon/calendar.js";
  * - gm/consequences.ts: write-backs, action ledger, backfeed & episodic memory
  */
 
-import { ollamaGenerate, ollamaGenerateStrict } from "../llm.js";
+import { ollamaGenerate, ollamaGenerateStrict, llmDisabled } from "../llm.js";
 import { promoteFromCohort } from "../lod/promote.js";
 import { attachLivesToNpcs } from "../entities/lifeStory.js";
 import { Pool } from "pg";
@@ -43,10 +43,8 @@ import {
   FoeResolveLossReason
 } from "./foeStack.js";
 import { StatKey } from "./EquipmentRegistry.js";
-import { ProceduralNPCGenerator, SeededPRNG } from "./ProceduralNPCGenerator.js";
 import { getActiveChaosFlows, evaluatePointChaosFlowProximity, applyPlayerChaosMutation } from "../agents/chaosFlowAgent.js";
 import { generateChaosSurge } from "./chaosSurgeEngine.js";
-import { recruitCultistPersona, recruitWardenPersona, recruitMandatePersona } from "../agents/citizenPersonaHelper.js";
 import { getOpenThreads } from "../threads/threadEngine.js";
 import { parsePlayerIntent } from "./gm/intent.js";
 import { resolveTurnMechanics } from "./gm/resolve.js";
@@ -228,14 +226,14 @@ export class BrutalGameMaster {
     // Populate cosmological data from sim_calendar if not provided in context
     try {
       const calRes = await this.pool.query(
-        "SELECT month, moon_phase, active_flow, dragon_domain, is_eclipse FROM sim_calendar ORDER BY id DESC LIMIT 1"
+        "SELECT month, moon_phase, active_flow, dragon_domain, is_shadow_week FROM sim_calendar ORDER BY id DESC LIMIT 1"
       );
       if (calRes.rows.length > 0) {
         const cal = calRes.rows[0];
         context.activeFlow = context.activeFlow || cal.active_flow;
         context.dragonDomain = context.dragonDomain || cal.dragon_domain;
         context.moonPhase = context.moonPhase || cal.moon_phase;
-        if (cal.month === SHADOWFALL_MONTH || cal.is_eclipse || isChaosPeak(cal.moon_phase)) {
+        if (cal.month === SHADOWFALL_MONTH || cal.is_shadow_week || isChaosPeak(cal.moon_phase)) {
           context.chaosRadiation = Math.max(context.chaosRadiation || 0, 0.85);
           (context as any).isEclipse = true;
         }
@@ -368,15 +366,15 @@ export class BrutalGameMaster {
           );
 
           let agentData: any = null;
-          let roleType: "Cultist" | "Warden" | "Chain_Zealot";
+          let roleType: "Cultist" | "Warden" | "Chain_Zealot" = "Cultist";
 
           if ((liveAgentRes.rowCount ?? 0) > 0) {
-            agentData = liveAgentRes.rows[0];
+            agentData = { ...liveAgentRes.rows[0], agent_id: liveAgentRes.rows[0].id };
             roleType = agentData.role;
           } else {
             // Query kept/notable citizen first, or promote from local burg's cohorts
             let popRes = await this.pool.query(
-              "SELECT * FROM population_demographics WHERE home_cell_id = $1 AND allegiance_status = 'CIVILIAN' ORDER BY RANDOM() LIMIT 1",
+              "SELECT * FROM population_demographics WHERE home_cell_id = $1 AND allegiance_status = 'CIVILIAN' ORDER BY citizen_id ASC LIMIT 1",
               [cellId]
             );
             if (popRes.rows.length === 0) {
@@ -391,6 +389,7 @@ export class BrutalGameMaster {
             if (popRes.rows.length > 0) {
               const row = popRes.rows[0];
               agentData = {
+                citizen_id: row.citizen_id,
                 citizen_name: row.name,
                 profession: row.profession,
                 species: row.species,
@@ -401,115 +400,112 @@ export class BrutalGameMaster {
               };
             }
 
-            const roll = Math.random();
+            const roll = ((cellId * 31 + rx * 7 + ry * 13) % 100) / 100;
             roleType = roll < 0.45 ? "Cultist" : roll < 0.75 ? "Warden" : "Chain_Zealot";
           }
 
-          let encounterNPC: InjectedNPC;
+          // Rule 7: Never synthesize unbacked generic/fallback NPCs when no real citizen or tracked agent exists.
+          if (agentData && (agentData.citizen_id || agentData.agent_id)) {
+            const npcId = agentData.citizen_id ? `npc_citizen_${agentData.citizen_id}` : `npc_wild_${agentData.agent_id}`;
+            const entityRef = agentData.citizen_id ? `citizen:${agentData.citizen_id}` : `agent:${agentData.agent_id}`;
+            if (!persistedNPCs.some(n => n.id === npcId)) {
+              const citizenName = agentData.citizen_name || agentData.name;
+              const profession = agentData.profession || "Citizen";
+              const temper = agentData.personality_temper || "STOIC";
+              const species = agentData.species || DEFAULT_SPECIES;
+              const motivation = agentData.motivation || "Enduring the frontier";
 
-          if (roleType === "Cultist") {
-            const persona = agentData || recruitCultistPersona(`Sector (${rx}, ${ry})`);
-            const isPriest = agentData?.sub_role === "Cult_Priest" || Math.random() < 0.3;
-            const citizenName = persona.citizen_name || persona.citizenName || "Vaelen Thorne";
-            const profession = persona.profession || "Weaver";
-            const temper = persona.personality_temper || persona.temper || "DESPERATE";
-            const species = persona.species || DEFAULT_SPECIES;
-            const motivation = persona.motivation || "Seeking salvation in the primordial dark";
-
-            encounterNPC = {
-              id: `npc_cultist_${agentData?.id || Date.now()}`,
-              name: `${citizenName} the ${profession} (${isPriest ? "Cult High Priest" : "Cult Infiltrator"})`,
-              role: isPriest ? "Cult High Priest" : "Chaos Cultist",
-              pos: [126, 126],
-              tags: ["cultist", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "humanoid", "armed", isPriest ? "priest" : "infiltrator"],
-              faction: "Chaos Cultist Covenant",
-              hp: isPriest ? 28 : 20,
-              maxHp: isPriest ? 28 : 20,
-              disposition: -2,
-              alive: true,
-              equippedWeapon: isPriest ? "Occult Chaos Scepter" : "Void Runic Dagger",
-              equippedArmor: isPriest ? "Hierophant Obsidian Robes" : "Silk Cultist Vestments",
-              statAffinity: "willpower",
-              kingdom: "Mammal",
-              species: species,
-              lineage: "Townsfolk",
-              memoryNotes: [
-                `Citizen Identity: Former ${profession} (${species})`,
-                `Temperament: ${temper}`,
-                `Motivation: ${motivation}`,
-                `Spark Status: ${persona.spark_tier || persona.sparkTier || "DORMANT_SPARK"}`
-              ],
-              inventory: isPriest ? ["Forbidden Dragon Effigy", "Blackstone Shard", "Phial of Dragon Blood"] : ["Forbidden Dragon Effigy", "Pouch of Siphoned Gold"]
-            };
-          } else if (roleType === "Warden") {
-            const persona = agentData || recruitWardenPersona();
-            const isCorrupted = agentData?.sub_role === "Warden_Martyr" || Math.random() < 0.25;
-            const citizenName = persona.citizen_name || persona.citizenName || "Cassian Stone";
-            const profession = persona.profession || "Apothecary";
-            const temper = persona.personality_temper || persona.temper || "STOIC";
-            const species = persona.species || DEFAULT_SPECIES;
-            const motivation = persona.motivation || "Swore an oath at the Spire to hold the dragon seals";
-
-            encounterNPC = {
-              id: `npc_warden_${agentData?.id || Date.now()}`,
-              name: `${citizenName} the ${profession} (${isCorrupted ? "Corrupted Warden Martyr" : "Grey Warden Sentinel"})`,
-              role: isCorrupted ? "Warden Martyr" : "Grey Warden Sentinel",
-              pos: [126, 126],
-              tags: ["warden", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "humanoid", "armed", isCorrupted ? "kamikaze" : "sentinel"],
-              faction: "The Grey Wardens",
-              hp: isCorrupted ? 32 : 26,
-              maxHp: isCorrupted ? 32 : 26,
-              disposition: isCorrupted ? -1 : 1,
-              alive: true,
-              equippedWeapon: isCorrupted ? "Overcharged Unstable Sigil" : "Sun-Forged Halberd",
-              equippedArmor: "Steel Plated Cuirass",
-              statAffinity: isCorrupted ? "fortitude" : "might",
-              kingdom: "Mammal",
-              species: species,
-              lineage: "Townsfolk",
-              memoryNotes: [
-                `Citizen Identity: Former ${profession} (${species})`,
-                `Temperament: ${temper}`,
-                `Motivation: ${motivation}`,
-                `Spark Status: ${persona.spark_tier || persona.sparkTier || "SENSITIVE"}`
-              ],
-              inventory: isCorrupted ? ["Volatile Sigil Core", "Purifying Draught"] : ["Warden Binding Ward", "Healing Draught"]
-            };
-          } else {
-            const persona = agentData || recruitMandatePersona(`Hinterlands (${rx}, ${ry})`);
-            const citizenName = persona.citizen_name || persona.citizenName || "Lucian Cooper";
-            const profession = persona.profession || "Stonemason";
-            const temper = persona.personality_temper || persona.temper || "VENGEFUL";
-            const species = persona.species || DEFAULT_SPECIES;
-            const motivation = persona.motivation || "Believes sparks are an unholy plague destroying mortal peace";
-
-            encounterNPC = {
-              id: `npc_mandate_${agentData?.id || Date.now()}`,
-              name: `${citizenName} the ${profession} (Mandate Chain-Inquisitor)`,
-              role: "Mandate Inquisitor",
-              pos: [126, 126],
-              tags: ["mandate", "null", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "inquisitor", "zealot", "armed"],
-              faction: "The Mandate of the Chain",
-              hp: 24,
-              maxHp: 24,
-              disposition: -1,
-              alive: true,
-              equippedWeapon: "Elemental Binding Shackles",
-              equippedArmor: "Dampening Lead-Studded Gambeson",
-              statAffinity: "endurance",
-              kingdom: "Mammal",
-              species: species,
-              lineage: "Townsfolk",
-              memoryNotes: [
-                `Citizen Identity: Former ${profession} (${species})`,
-                `Temperament: ${temper}`,
-                `Motivation: ${motivation}`,
-                "Spark Status: TRUE NULL"
-              ],
-              inventory: ["Elemental Siphon Chain", "Vial of Extracted Spark", "Witch-Hunter Null Brand"]
-            };
+              let encounterNPC: InjectedNPC;
+              if (roleType === "Cultist") {
+                const isPriest = agentData.sub_role === "Cult_Priest";
+                encounterNPC = {
+                  id: npcId,
+                  entity_ref: entityRef,
+                  ...(agentData.citizen_id ? { citizenId: Number(agentData.citizen_id) } : {}),
+                  name: `${citizenName} the ${profession} (${isPriest ? "Cult High Priest" : "Cult Infiltrator"})`,
+                  role: isPriest ? "Cult High Priest" : "Chaos Cultist",
+                  pos: [126, 126],
+                  tags: ["cultist", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "humanoid", "armed", isPriest ? "priest" : "infiltrator"],
+                  faction: "Chaos Cultist Covenant",
+                  hp: isPriest ? 28 : 20,
+                  maxHp: isPriest ? 28 : 20,
+                  disposition: -2,
+                  alive: true,
+                  equippedWeapon: isPriest ? "Occult Chaos Scepter" : "Void Runic Dagger",
+                  equippedArmor: isPriest ? "Hierophant Obsidian Robes" : "Silk Cultist Vestments",
+                  statAffinity: "willpower",
+                  kingdom: "Mammal",
+                  species,
+                  lineage: "Townsfolk",
+                  memoryNotes: [
+                    `Citizen Identity: Former ${profession} (${species})`,
+                    `Temperament: ${temper}`,
+                    `Motivation: ${motivation}`,
+                    `Spark Status: ${agentData.spark_tier || "DORMANT_SPARK"}`
+                  ],
+                  inventory: isPriest ? ["Forbidden Dragon Effigy", "Blackstone Shard", "Phial of Dragon Blood"] : ["Forbidden Dragon Effigy", "Pouch of Siphoned Gold"]
+                };
+              } else if (roleType === "Warden") {
+                const isCorrupted = agentData.sub_role === "Warden_Martyr";
+                encounterNPC = {
+                  id: npcId,
+                  entity_ref: entityRef,
+                  ...(agentData.citizen_id ? { citizenId: Number(agentData.citizen_id) } : {}),
+                  name: `${citizenName} the ${profession} (${isCorrupted ? "Corrupted Warden Martyr" : "Grey Warden Sentinel"})`,
+                  role: isCorrupted ? "Warden Martyr" : "Grey Warden Sentinel",
+                  pos: [126, 126],
+                  tags: ["warden", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "humanoid", "armed", isCorrupted ? "kamikaze" : "sentinel"],
+                  faction: "The Grey Wardens",
+                  hp: isCorrupted ? 32 : 26,
+                  maxHp: isCorrupted ? 32 : 26,
+                  disposition: isCorrupted ? -1 : 1,
+                  alive: true,
+                  equippedWeapon: isCorrupted ? "Overcharged Unstable Sigil" : "Sun-Forged Halberd",
+                  equippedArmor: "Steel Plated Cuirass",
+                  statAffinity: isCorrupted ? "fortitude" : "might",
+                  kingdom: "Mammal",
+                  species,
+                  lineage: "Townsfolk",
+                  memoryNotes: [
+                    `Citizen Identity: Former ${profession} (${species})`,
+                    `Temperament: ${temper}`,
+                    `Motivation: ${motivation}`,
+                    `Spark Status: ${agentData.spark_tier || "SENSITIVE"}`
+                  ],
+                  inventory: isCorrupted ? ["Volatile Sigil Core", "Purifying Draught"] : ["Warden Binding Ward", "Healing Draught"]
+                };
+              } else {
+                encounterNPC = {
+                  id: npcId,
+                  entity_ref: entityRef,
+                  ...(agentData.citizen_id ? { citizenId: Number(agentData.citizen_id) } : {}),
+                  name: `${citizenName} the ${profession} (Mandate Chain-Inquisitor)`,
+                  role: "Mandate Inquisitor",
+                  pos: [126, 126],
+                  tags: ["mandate", "null", profession.toLowerCase(), species.toLowerCase(), temper.toLowerCase(), "inquisitor", "zealot", "armed"],
+                  faction: "The Mandate of the Chain",
+                  hp: 24,
+                  maxHp: 24,
+                  disposition: -1,
+                  alive: true,
+                  equippedWeapon: "Elemental Binding Shackles",
+                  equippedArmor: "Dampening Lead-Studded Gambeson",
+                  statAffinity: "endurance",
+                  kingdom: "Mammal",
+                  species,
+                  lineage: "Townsfolk",
+                  memoryNotes: [
+                    `Citizen Identity: Former ${profession} (${species})`,
+                    `Temperament: ${temper}`,
+                    `Motivation: ${motivation}`,
+                    "Spark Status: TRUE NULL"
+                  ],
+                  inventory: ["Elemental Siphon Chain", "Vial of Extracted Spark", "Witch-Hunter Null Brand"]
+                };
+              }
+              persistedNPCs.push(encounterNPC);
+            }
           }
-          persistedNPCs.push(encounterNPC);
         }
 
         // Inject Ford Prop if at narrow constriction
@@ -547,15 +543,13 @@ export class BrutalGameMaster {
       console.warn("Could not query chaos flows in loadSector:", err);
     }
 
-    const seedVal = (cellId * 73856093) ^ (rx * 19349663) ^ (ry * 83492791);
     const beat = this.storyEngine.generateBeatFromSector(context);
 
-    // Synthesize real-time emergent situation using the local model (with deterministic fallback)
-    let parsedEmergentProps: any[] = [];
-    let parsedEmergentNPCs: any[] = [];
-    try {
-      const activeLife = (context.entitiesPresent || []).map(e => `${e.type} (${e.state})`).join(", ");
-      const prompt = `LIVE SIMULATION CONTEXT:
+    // Synthesize prose framing via the local model without inventing NPCs or props (Rule 7).
+    if (!llmDisabled()) {
+      try {
+        const activeLife = (context.entitiesPresent || []).map(e => `${e.type} (${e.state})`).join(", ");
+        const prompt = `LIVE SIMULATION CONTEXT:
 Sector Coordinates: (${rx}, ${ry}) in Cell ${cellId}
 Biome: ${context.biomeName || "Wilderness"}
 Active Cosmic Chaos Flow: ${context.activeFlow || "Ordo"} (Cruorbus Phase: ${context.moonPhase || "The Halo"})
@@ -567,143 +561,45 @@ Provincial Crime Rate: ${context.crimeRate || 0}%
 Infrastructure Mask: ${context.infrastructureMask || 0}
 Roaming Life in Sector: ${activeLife || "Indigenous beasts & wayfarers"}
 
-You are the Master Story Director for a completely unscripted, dynamic dark-fantasy sandbox simulation.
-The player has just stepped into this sector. DO NOT use cliché tropes or predetermined scripts.
-Synthesize an authentic, unexpected, living emergent moment occurring right now that organically erupts from the collision of these live simulation pressures (cosmic chaos flow + dragon seal resonance + provincial famine + roaming factions/creatures).
+You are the Story Director for a dark-fantasy sandbox simulation.
+Summarize the emergent tension in prose ONLY — never invent NPCs, items, doors, or props.
 
 Return ONLY valid JSON matching this schema:
 {
   "title": "<3 to 6 word situational title>",
   "hook": "<2 to 3 vivid sentences describing what is happening right now in sensory detail>",
-  "pivotDecision": "<1 sentence presenting the immediate tactical, moral, or survival dilemma>",
-  "emergentProps": [
-    {
-      "name": "<name of interactive physical object/landmark>",
-      "tags": ["<tag1>", "<tag2>", "<tag3>"],
-      "hp": 25,
-      "description": "<short physical description>"
-    }
-  ],
-  "emergentNPCs": [
-    {
-      "name": "<name and epithet>",
-      "role": "<situational role>",
-      "tags": ["<tag1>", "<tag2>", "<tag3>"],
-      "disposition": -1,
-      "primaryStat": "might|finesse|reflex|endurance|willpower|charm",
-      "equippedWeapon": "<weapon>",
-      "equippedArmor": "<armor>",
-      "inventory": ["<item1>", "<item2>"]
-    }
-  ],
-  "leads": [
-    "<immediate tactical/discovery opportunity 1>",
-    "<immediate tactical/discovery opportunity 2>"
-  ]
+  "pivotDecision": "<1 sentence presenting the immediate tactical, moral, or survival dilemma>"
 }`;
 
-      const aiJson = await this.callModel(
-        [{ role: "user", parts: [{ text: prompt }] }],
-        "You are the B.R.U.T.A.L. Game Master for a living simulation sandbox RPG. Output valid JSON only, no markdown formatting.",
-        500,
-        0.8
-      );
+        const aiJson = await this.callModel(
+          [{ role: "user", parts: [{ text: prompt }] }],
+          "You are the B.R.U.T.A.L. Game Master for a living simulation sandbox RPG. Output valid JSON only, no markdown formatting.",
+          300,
+          0.7
+        );
 
-      if (aiJson) {
-        const clean = aiJson.replace(/```json|```/g, "").trim();
-        const parsed = JSON.parse(clean);
-        if (parsed.title && typeof parsed.title === "string") {
-          beat.title = parsed.title;
+        if (aiJson) {
+          const clean = aiJson.replace(/```json|```/g, "").trim();
+          const parsed = JSON.parse(clean);
+          if (parsed.title && typeof parsed.title === "string") {
+            beat.title = parsed.title;
+          }
+          if (parsed.hook && typeof parsed.hook === "string") {
+            beat.hook = parsed.hook;
+          }
+          if (parsed.pivotDecision && typeof parsed.pivotDecision === "string") {
+            beat.pivotDecision = parsed.pivotDecision;
+          }
         }
-        if (parsed.hook && typeof parsed.hook === "string") {
-          beat.hook = parsed.hook;
-        }
-        if (parsed.pivotDecision && typeof parsed.pivotDecision === "string") {
-          beat.pivotDecision = parsed.pivotDecision;
-        }
-        if (Array.isArray(parsed.leads) && parsed.leads.length > 0) {
-          beat.objectives = parsed.leads.map((lead: string, idx: number) => ({
-            id: `lead_${rx}_${ry}_${idx}`,
-            type: "EXPLORE_POI",
-            description: lead,
-            targetId: `target_lead_${idx}`,
-            requiredCount: 1,
-            currentCount: 0,
-            completed: false
-          }));
-        }
-        if (Array.isArray(parsed.emergentProps)) {
-          parsedEmergentProps = parsed.emergentProps;
-        }
-        if (Array.isArray(parsed.emergentNPCs)) {
-          parsedEmergentNPCs = parsed.emergentNPCs;
-        }
+      } catch (_aiErr) {
+        // Deterministic algorithmic beat serves as seamless fallback
       }
-    } catch (aiErr) {
-      // Deterministic algorithmic beat serves as seamless fallback
     }
 
     const injected = this.storyEngine.injectWorldStateForBeat(beat, context, persistedNPCs, tick);
 
-    // Inject AI-synthesized emergent props onto the 256x256 grid
-    if (parsedEmergentProps.length > 0) {
-      parsedEmergentProps.forEach((ep: any, idx: number) => {
-        if (!ep.name || !Array.isArray(ep.tags)) return;
-        const pId = `prop_emergent_${rx}_${ry}_${idx}`;
-        const pPos: [number, number] = [
-          Math.min(240, Math.max(15, 128 + ((idx % 2 === 0 ? 1 : -1) * (18 + idx * 14)))),
-          Math.min(240, Math.max(15, 128 + ((idx % 3 === 0 ? 1 : -1) * (15 + idx * 12))))
-        ];
-        const prop = TagMatrixEngine.createProp(
-          pId,
-          ep.name,
-          pPos,
-          ep.tags,
-          ep.hp || 25
-        );
-        injected.props.push(prop);
-      });
-    }
-
-    // Inject AI-synthesized emergent NPCs onto the grid if not already populated with persisted NPCs
-    if (persistedNPCs.length === 0 && parsedEmergentNPCs.length > 0) {
-      parsedEmergentNPCs.forEach((en: any, idx: number) => {
-        if (!en.name || !en.role) return;
-        const nId = `npc_emergent_${cellId}_${rx}_${ry}_${idx}`;
-        const nPos: [number, number] = [
-          Math.min(240, Math.max(15, 132 + ((idx % 2 === 0 ? 1 : -1) * (14 + idx * 10)))),
-          Math.min(240, Math.max(15, 132 + ((idx % 3 === 0 ? 1 : -1) * (12 + idx * 12))))
-        ];
-        const statKey: StatKey = (en.primaryStat || "might") as StatKey;
-        const subRng = new SeededPRNG(seedVal + idx * 83);
-        const stats = ProceduralNPCGenerator.generateStatsForProfile(statKey, "endurance", subRng);
-        const maxHp = 16 + (stats.vitality || 5) + (stats.endurance || 5);
-        const npcObj: InjectedNPC = {
-          id: nId,
-          name: en.name,
-          role: en.role,
-          pos: nPos,
-          tags: Array.isArray(en.tags) ? en.tags : ["mammal", "organic"],
-          faction: context.factionOwner || "Frontier",
-          hp: maxHp,
-          maxHp,
-          disposition: typeof en.disposition === "number" ? en.disposition : -1,
-          alive: true,
-          equippedWeapon: en.equippedWeapon || "Workday Blade",
-          equippedArmor: en.equippedArmor || "Padded Gambeson",
-          statAffinity: statKey,
-          stats,
-          kingdom: "Mammal",
-          species: DEFAULT_SPECIES,
-          inventory: Array.isArray(en.inventory) ? en.inventory : ["Trail Provisions"]
-        };
-        injected.npcs.push(npcObj);
-      });
-    }
-
-    // Option 4: Living Planetary Simulation Backfeed Injections
+    // Living Planetary Simulation Environmental Props (no synthetic humanoid spawns; real actors come from DB tables).
     if (context.isWarzone) {
-      // Frontline barricade & vanguard soldier
       injected.props.push(TagMatrixEngine.createProp(
         `prop_warzone_barricade_${rx}_${ry}`,
         "Frontline Spiked Barricade",
@@ -711,31 +607,9 @@ Return ONLY valid JSON matching this schema:
         ["wood", "spikes", "cover_heavy", "barrier", "flammable"],
         30
       ));
-      if (!injected.npcs.some(n => n.role?.includes("Vanguard") || n.role?.includes("Soldier"))) {
-        injected.npcs.push({
-          id: `npc_vanguard_${cellId}_${rx}_${ry}`,
-          name: "Vanguard Line Outrider",
-          role: "Faction Skirmisher",
-          pos: [136, 128],
-          tags: ["mammal", "soldier", "vanguard", "armed"],
-          faction: (context as any).warringFactions?.split(" vs ")?.[0] || "Border Guard",
-          hp: 22,
-          maxHp: 22,
-          disposition: -2,
-          alive: true,
-          equippedWeapon: "Titanium Bastion Spear",
-          equippedArmor: "Glacial Iron Hauberk",
-          statAffinity: "finesse",
-          stats: { might: 7, finesse: 8, reflex: 6, endurance: 6, vitality: 6, fortitude: 5, knowledge: 4, logic: 4, awareness: 7, intuition: 5, charm: 4, willpower: 5 },
-          kingdom: "Mammal",
-          species: DEFAULT_SPECIES,
-          inventory: ["Frontline Rations", "Iron Dagger"]
-        });
-      }
     }
 
     if (context.isFamine) {
-      // Pillaged grain cart & starving bread rioter
       injected.props.push(TagMatrixEngine.createProp(
         `prop_famine_cart_${rx}_${ry}`,
         "Pillaged Grain Wagon",
@@ -743,31 +617,9 @@ Return ONLY valid JSON matching this schema:
         ["wood", "container", "ruined", "flammable"],
         20
       ));
-      if (!injected.npcs.some(n => n.tags?.includes("raider") || n.tags?.includes("starving"))) {
-        injected.npcs.push({
-          id: `npc_famine_raider_${cellId}_${rx}_${ry}`,
-          name: "Starving Bread-Rioter",
-          role: "Desperate Outlaw",
-          pos: [120, 134],
-          tags: ["mammal", "raider", "starving", "desperate"],
-          faction: "Disenfranchised Peasants",
-          hp: 14,
-          maxHp: 14,
-          disposition: -1,
-          alive: true,
-          equippedWeapon: "Workday Blade",
-          equippedArmor: "Padded Gambeson",
-          statAffinity: "might",
-          stats: { might: 6, finesse: 5, reflex: 5, endurance: 4, vitality: 4, fortitude: 4, knowledge: 4, logic: 4, awareness: 5, intuition: 5, charm: 3, willpower: 6 },
-          kingdom: "Mammal",
-          species: DEFAULT_SPECIES,
-          inventory: ["Moldy Crusts", "Crude Shank"]
-        });
-      }
     }
 
     if ((context.chaosRadiation || 0) >= 0.7) {
-      // Cruorbus Blood-Altar & Dark Cultist
       injected.props.push(TagMatrixEngine.createProp(
         `prop_blood_altar_${rx}_${ry}`,
         "Blood-Altar of Lophex",
@@ -775,35 +627,6 @@ Return ONLY valid JSON matching this schema:
         ["stone", "altar", "magic", "runes", "unholy"],
         45
       ));
-      if (!injected.npcs.some(n => n.tags?.includes("cultist"))) {
-        const persona = recruitCultistPersona(`Sector (${rx}, ${ry})`);
-        injected.npcs.push({
-          id: `npc_blood_cultist_${cellId}_${rx}_${ry}`,
-          name: `${persona.citizenName} the ${persona.profession} (Cruorbus Blood-Cultist)`,
-          role: "Chaos Zealot",
-          pos: [129, 122],
-          tags: ["cultist", persona.profession.toLowerCase(), persona.species.toLowerCase(), persona.temper.toLowerCase(), "magic", "chaos"],
-          faction: "Order of the Bleeding Eye",
-          hp: 20,
-          maxHp: 20,
-          disposition: -2,
-          alive: true,
-          equippedWeapon: "Cursed Bone Wand",
-          equippedArmor: "Padded Gambeson",
-          statAffinity: "willpower",
-          stats: { might: 4, finesse: 5, reflex: 5, endurance: 5, vitality: 5, fortitude: 4, knowledge: 7, logic: 6, awareness: 6, intuition: 7, charm: 4, willpower: 8 },
-          kingdom: "Mammal",
-          species: persona.species,
-          lineage: "Townsfolk",
-          memoryNotes: [
-            `Citizen Identity: Former ${persona.profession} (${persona.species})`,
-            `Temperament: ${persona.temper} [${persona.instinct}]`,
-            `Motivation: ${persona.motivation}`,
-            `Spark Status: ${persona.sparkTier}`
-          ],
-          inventory: ["Phial of Dragon Blood", "Occult Talisman", "Pouch of Siphoned Gold"]
-        });
-      }
     }
 
     this.activeProps.clear();
@@ -1133,6 +956,8 @@ Return ONLY valid JSON matching this schema:
       lootAwarded: mech.lootAwarded,
       xpGained: mech.xpGained,
       initialSystemLog: mech.systemLog,
+      playerInjuryState: this.playerInjuryStates.get(playerId),
+      onUpdateInjuryState: (next) => { this.playerInjuryStates.set(playerId, next); },
     });
     playerComposure = consequences.playerComposure;
     const systemLog = consequences.systemLog;

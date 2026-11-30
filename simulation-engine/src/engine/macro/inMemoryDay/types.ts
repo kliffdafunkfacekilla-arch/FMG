@@ -1,6 +1,7 @@
 import type { Delta } from "../../deltas/types.js";
 import type { TransportMode } from "../../economy/routeGraphRouter.js";
 import type { CohortKey } from "../../entities/population.js";
+import type { RetireRequest } from "../../entities/citizens.js";
 import type { PromoteBatchSpec } from "../../lod/promote.js";
 import type { DirectorSectorSnapshot } from "../backgroundDirector/step.js";
 import type { ChaosFlowAnchor, LiveChaosFlowState } from "../chaosFlow/step.js";
@@ -498,7 +499,7 @@ export interface StepCreatedSyntheticIds {
 export interface InMemoryDaySideEffects {
   yearlyAgingAdultMap: Record<string, string> | null;
   cohortGrowthOps: Array<CohortKey & { delta: number }>;
-  cohortRetireReqs: Array<{ burgId: number; people: number }>;
+  cohortRetireReqs: RetireRequest[];
   /** Workers retrained between trades in a town (labour.ts). */
   cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }>;
   zeroBurgsPrePromote: ZeroBurgCohortsSideEffect[];

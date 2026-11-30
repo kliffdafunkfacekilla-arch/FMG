@@ -30,6 +30,13 @@ const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http:
   .filter(Boolean);
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && err.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Invalid JSON request body' });
+    return;
+  }
+  next(err);
+});
 app.use(express.static(path.join(__dirname, '../dist-client')));
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -51,22 +58,37 @@ const PORT = Number(process.env.PORT) || 3000;
 // Bind to loopback by default so other machines on the network can't reach
 // unauthenticated routes like /api/observer/reset. Set HOST=0.0.0.0 to expose it.
 const HOST = process.env.HOST || '127.0.0.1';
-app.listen(PORT, HOST, () => {
-  console.log(`Simulation Engine Server running on http://${HOST}:${PORT}`);
-  // Tables added after a world was created (live databases are never reset just to add one).
-  ensureCellTagsTable(pool).catch((e) => console.error(`[db] Could not ensure sim_cell_tags: ${e.message}`));
-  ensureArcTable(pool).catch((e) => console.error(`[db] Could not ensure sim_story_arcs: ${e.message}`));
-  migrate(pool).catch((e) => console.error(`[db] Could not run database migrations: ${e.message}`));
+let httpServer: ReturnType<typeof app.listen> | null = null;
+
+async function startServer() {
+  // Ensure schema and tables are ready before serving requests.
+  await ensureCellTagsTable(pool).catch((e) => console.error(`[db] Could not ensure sim_cell_tags: ${e.message}`));
+  await ensureArcTable(pool).catch((e) => console.error(`[db] Could not ensure sim_story_arcs: ${e.message}`));
+  await migrate(pool).catch((e) => console.error(`[db] Could not run database migrations: ${e.message}`));
+  httpServer = app.listen(PORT, HOST, () => {
+    console.log(`Simulation Engine Server running on http://${HOST}:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  process.exit(1);
 });
 
-// Ctrl+C or closing the server: free the model's memory on the way out (STOP.bat's taskkill skips this,
-// so STOP.bat unloads it itself; LLM_KEEP_ALIVE is the last-resort timeout).
+// Ctrl+C or closing the server: free the model's memory and drain DB connections on the way out.
 let shuttingDown = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) {
   process.on(sig, () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    unloadModel().finally(() => process.exit(0));
+    const closeHttp = () =>
+      new Promise<void>((resolve) => {
+        if (!httpServer) return resolve();
+        httpServer.close(() => resolve());
+      });
+    Promise.all([closeHttp(), unloadModel().catch(() => {})])
+      .then(() => pool.end().catch(() => {}))
+      .finally(() => process.exit(0));
   });
 }
 

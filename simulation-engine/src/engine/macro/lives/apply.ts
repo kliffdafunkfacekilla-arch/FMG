@@ -3,18 +3,27 @@ import { adjustCohortsBatch, type CohortKey } from "../../entities/population.js
 import { markEntitiesDeadBatch, upsertEntitiesBatch } from "../../entities/registry.js";
 import { INSTINCTS, TEMPERS } from "../../lod/promote.js";
 import { deriveCitizenMotives } from "../../rpg/paragonMotives.js";
-import type { LifeLink, LivesPlan } from "./step.js";
+import type { LifeLink, LifeNotable, LivesPlan } from "./step.js";
+import { shiftGroupRecords, adjustHeadcounts } from "../../entities/citizens.js";
+import { getWorkplaceForProfession } from "../../economy/goodCatalog.js";
+import { ADULT_TRADE_MAP } from "../burgOperations/types.js";
+import { familyName, loadTownNameBooks } from "../../names/names.js";
 
 /**
  * Writes a LivesPlan. The population ledger stays balanced (pop_null + pop_attuned = cohorts + notable records):
- * - a death takes one person off the town's counter, and the rest of the record's unit (when a record
- *   stands for more than one person) goes back into the matching adult cohort;
+ * - a death takes one person off the town's counter; when the record stood for more people (a worker of 12), the
+ *   rest carry on as a new record of the same family (an heir), and the groups move by both records;
  * - a birth draws one child out of the town's child cohort, so the town's total is unchanged.
  */
 export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate: string, random: () => number = Math.random): Promise<{ deaths: number; births: number; ties: number }> {
   // 1. Deaths
   if (plan.deaths.length > 0) {
     const ids = plan.deaths.map((d) => d.notable.citizenId);
+    // Ordinary citizens are in the trade groups; notables (with an entity) live beside them.
+    const notable = new Set<number>((await db.query(
+      `SELECT source_id::int AS id FROM entities WHERE source_table = 'population_demographics' AND source_id = ANY($1::text[])`,
+      [ids.map(String)]
+    )).rows.map((r: any) => Number(r.id)));
     await db.query(
       `UPDATE population_demographics p SET allegiance_status = 'DECEASED', cause_of_death = v.cause
        FROM (SELECT unnest($1::int[]) AS citizen_id, unnest($2::text[]) AS cause) v
@@ -31,42 +40,118 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
 
     const counters = new Map<number, { nulls: number; attuned: number }>();
     const returns: Array<CohortKey & { delta: number }> = [];
+    const heirs: Array<{ d: LifeNotable; heirAge: number; heirStage: string }> = [];
     for (const d of plan.deaths) {
       const n = d.notable;
-      const c = counters.get(n.burgId) || { nulls: 0, attuned: 0 };
-      if (n.isNull) c.nulls += 1; else c.attuned += 1;
-      counters.set(n.burgId, c);
+      // Headcount counts working-age people only (ADULT/ELDER), never CHILD.
+      if (n.lifeStage !== "CHILD") {
+        const c = counters.get(n.burgId) || { nulls: 0, attuned: 0 };
+        if (n.isNull) c.nulls += 1; else c.attuned += 1;
+        counters.set(n.burgId, c);
+      }
+      const key = { burgId: n.burgId, species: n.species, profession: n.profession, ageBand: n.lifeStage, sparkTier: n.sparkTier, isNull: n.isNull, allegiance: "CIVILIAN" };
+      if (!notable.has(n.citizenId)) returns.push({ ...key, delta: -n.unitSize });
       if (n.unitSize > 1) {
-        returns.push({
-          burgId: n.burgId, species: n.species, profession: n.profession,
-          ageBand: n.lifeStage === "CHILD" ? "CHILD" : "ADULT", sparkTier: n.sparkTier, isNull: n.isNull,
-          allegiance: "CIVILIAN", delta: n.unitSize - 1,
-        });
+        // One person died; the rest of their household carries on under a new head of the same family.
+        const heirAge = n.lifeStage === "CHILD" ? 10 : Math.max(16, n.age - 25);
+        const heirStage = n.lifeStage === "CHILD" ? "CHILD" : heirAge >= 55 ? "ELDER" : "ADULT";
+        returns.push({ ...key, ageBand: heirStage, delta: n.unitSize - 1 });
+        heirs.push({ d: n, heirAge, heirStage });
+        // If an elder's heir is ADULT (still working age), working-age headcount is unchanged.
+        if (n.lifeStage === "CHILD" && heirStage !== "CHILD") {
+          const c = counters.get(n.burgId) || { nulls: 0, attuned: 0 };
+          if (n.isNull) c.nulls -= (n.unitSize - 1); else c.attuned -= (n.unitSize - 1);
+          counters.set(n.burgId, c);
+        }
       }
     }
+    if (heirs.length > 0) await insertHeirs(db, heirs, tick, random);
     const bids = Array.from(counters.keys()).sort((a, b) => a - b);
-    await db.query(
-      `UPDATE sim_burg_economy b SET pop_null = GREATEST(0, b.pop_null - v.n), pop_attuned = GREATEST(0, COALESCE(b.pop_attuned, 0) - v.a)
-       FROM (SELECT unnest($1::int[]) AS burg_id, unnest($2::int[]) AS n, unnest($3::int[]) AS a) v
-       WHERE b.burg_id = v.burg_id`,
-      [bids, bids.map((b) => counters.get(b)!.nulls), bids.map((b) => counters.get(b)!.attuned)]
-    );
+    if (bids.length > 0) {
+      await db.query(
+        `UPDATE sim_burg_economy b SET pop_null = GREATEST(0, b.pop_null + v.n), pop_attuned = GREATEST(0, COALESCE(b.pop_attuned, 0) + v.a)
+         FROM (SELECT unnest($1::int[]) AS burg_id, unnest($2::int[]) AS n, unnest($3::int[]) AS a) v
+         WHERE b.burg_id = v.burg_id`,
+        [bids, bids.map((b) => -counters.get(b)!.nulls), bids.map((b) => -counters.get(b)!.attuned)]
+      );
+    }
     if (returns.length > 0) await adjustCohortsBatch(db, returns);
   }
 
-  // 2. Coming of age
+  // 2. Coming of age (move CHILD -> ADULT in records, trade groups, and working-age headcounts)
   if (plan.comingOfAge.length > 0) {
-    await db.query(`UPDATE population_demographics SET life_stage = 'ADULT' WHERE citizen_id = ANY($1::int[])`, [plan.comingOfAge]);
+    const coaRes = await db.query(
+      `SELECT p.citizen_id, p.settlement_id, COALESCE(p.species, 'Avian') AS species, COALESCE(p.profession, 'Laborer') AS profession,
+              COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier, COALESCE(p.is_null, true) AS is_null,
+              COALESCE(p.unit_size, 1)::int AS unit_size, b.name AS burg_name,
+              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+       FROM population_demographics p
+       LEFT JOIN sim_burg_economy b ON b.burg_id = p.settlement_id
+       WHERE p.citizen_id = ANY($1::int[]) AND p.life_stage = 'CHILD'`,
+      [plan.comingOfAge]
+    );
+    if (coaRes.rows.length > 0) {
+      const coaOps: Array<CohortKey & { delta: number }> = [];
+      const coaHeads = new Map<number, { n: number; a: number }>();
+      const updIds: number[] = [];
+      const updProfs: string[] = [];
+      const updWpTypes: string[] = [];
+      const updWpNames: string[] = [];
+      for (const r of coaRes.rows) {
+        const cid = Number(r.citizen_id);
+        const bid = Number(r.settlement_id);
+        const oldProf = String(r.profession);
+        const newProf = ADULT_TRADE_MAP[oldProf] || oldProf;
+        const unit = Math.max(1, Number(r.unit_size));
+        const isNull = Boolean(r.is_null);
+        const wp = getWorkplaceForProfession(newProf, String(r.burg_name || ""));
+        updIds.push(cid);
+        updProfs.push(newProf);
+        updWpTypes.push(wp.type);
+        updWpNames.push(wp.name);
+        if (!r.notable) {
+          const baseKey: CohortKey = {
+            burgId: bid,
+            species: String(r.species),
+            profession: oldProf,
+            ageBand: "CHILD",
+            sparkTier: String(r.spark_tier),
+            isNull,
+            allegiance: "CIVILIAN",
+          };
+          coaOps.push({ ...baseKey, delta: -unit });
+          coaOps.push({ ...baseKey, ageBand: "ADULT", profession: newProf, delta: unit });
+        }
+        if (bid > 0) {
+          const h = coaHeads.get(bid) || { n: 0, a: 0 };
+          if (isNull) h.n += unit; else h.a += unit;
+          coaHeads.set(bid, h);
+        }
+      }
+      await db.query(
+        `UPDATE population_demographics p SET life_stage = 'ADULT', profession = v.prof, workplace_type = v.wp_type, workplace_name = v.wp_name
+         FROM (SELECT unnest($1::int[]) AS citizen_id, unnest($2::text[]) AS prof, unnest($3::text[]) AS wp_type, unnest($4::text[]) AS wp_name) v
+         WHERE p.citizen_id = v.citizen_id`,
+        [updIds, updProfs, updWpTypes, updWpNames]
+      );
+      if (coaOps.length > 0) await adjustCohortsBatch(db, coaOps);
+      await adjustHeadcounts(db, coaHeads);
+    }
   }
 
-  // 3. Changed ties (full lists), before births append parent/child links below.
+  // 3. Changed ties (full lists of the ties this step keeps), before births append parent/child links below. The
+  //    older id-less links from world generation stay as they are in the database.
   if (plan.links.size > 0) {
     const ids = Array.from(plan.links.keys()).sort((a, b) => a - b);
+    const own = (l: any) => l && Number(l.citizenId) > 0;
     await db.query(
-      `UPDATE population_demographics p SET social_links = v.links
+      `UPDATE population_demographics p SET social_links = COALESCE((
+           SELECT jsonb_agg(l) FROM jsonb_array_elements(COALESCE(p.social_links, '[]'::jsonb)) l
+           WHERE NOT COALESCE((l->>'citizenId') ~ '^[1-9][0-9]*$', false)
+         ), '[]'::jsonb) || v.links
        FROM (SELECT unnest($1::int[]) AS citizen_id, unnest($2::jsonb[]) AS links) v
        WHERE p.citizen_id = v.citizen_id`,
-      [ids, ids.map((id) => JSON.stringify(plan.links.get(id)))]
+      [ids, ids.map((id) => JSON.stringify((plan.links.get(id) || []).filter(own)))]
     );
   }
 
@@ -74,10 +159,13 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
 
   // 4. Births (a few a day at most, so one insert each keeps the new ids exact).
   if (plan.births.length > 0) {
-    await adjustCohortsBatch(db, plan.births.map((b) => ({
+    const fromChildren = plan.births.map((b) => ({
       burgId: b.burgId, species: b.cohort.species, profession: b.cohort.profession, ageBand: "CHILD",
       sparkTier: b.cohort.sparkTier, isNull: b.cohort.isNull, allegiance: "CIVILIAN", delta: -1,
-    })));
+    }));
+    await adjustCohortsBatch(db, fromChildren);
+    // The named child is one of a child record's people.
+    await shiftGroupRecords(db, fromChildren);
     const entities = [];
     for (const b of plan.births) {
       const temper = TEMPERS[Math.floor(random() * TEMPERS.length)] || "CURIOUS";
@@ -150,4 +238,49 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
 
 function parentLink(pid: number, name: string, tick: number): LifeLink {
   return { targetNpcId: `citizen:${pid}`, citizenId: pid, name, relation: "parent", relationship: "parent", trust: 0.9, since: tick };
+}
+
+/** The households of the dead carry on: one new record each, of the dead's family, trade and town, with the rest of the people. */
+async function insertHeirs(
+  db: Db,
+  dead: Array<{ d: LifeNotable; heirAge: number; heirStage: string }>,
+  tick: number,
+  random: () => number
+): Promise<void> {
+  const burgIds = [...new Set(dead.map((x) => x.d.burgId))];
+  const books = await loadTownNameBooks(db, burgIds);
+  const townRes = await db.query(`SELECT burg_id, name FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`, [burgIds]);
+  const townNames = new Map<number, string>(townRes.rows.map((r: any) => [Number(r.burg_id), String(r.name || "")]));
+  const rows = dead.map(({ d, heirAge, heirStage }) => {
+    const temper = TEMPERS[Math.floor(random() * TEMPERS.length)] || "STOIC";
+    const instinct = INSTINCTS[Math.floor(random() * INSTINCTS.length)] || "WARY";
+    const motives = deriveCitizenMotives({ profession: d.profession, temper, instinct, allegiance_status: "CIVILIAN" } as any);
+    const name = books.get(d.burgId)?.make(d.species, random, familyName(d.name)) || `${familyName(d.name)} heir`;
+    const wp = heirStage === "CHILD"
+      ? { type: "APPRENTICESHIP", name: `${townNames.get(d.burgId) || "Town"} Trade Guildhall` }
+      : getWorkplaceForProfession(d.profession, townNames.get(d.burgId) || "");
+    return { d, heirAge, heirStage, temper, instinct, motives, name, wp };
+  });
+  await db.query(
+    `INSERT INTO population_demographics (
+       settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, attunement_level, chaos_attraction_index,
+       temper, instinct, motivation, traits, social_links, allegiance_status, unit_size, life_stage, age,
+       childhood_background, is_immigrant, birthplace, workplace_type, workplace_name, want, flaw, line_wont_cross
+     )
+     SELECT u.burg, u.cell, u.name, u.prof, u.species, u.is_null, u.spark, CASE WHEN u.is_null THEN 0 ELSE 0.3 END,
+            CASE WHEN u.is_null THEN 0 ELSE 1.5 END, u.temper, u.instinct, u.motivation, jsonb_build_array(u.temper, u.instinct),
+            u.links::jsonb, 'CIVILIAN', u.unit, u.stage, u.age, u.childhood, false, u.burg::text, u.wp_type, u.wp_name, u.want, u.flaw, u.line
+     FROM unnest($1::int[], $2::int[], $3::text[], $4::text[], $5::text[], $6::boolean[], $7::text[], $8::text[], $9::text[],
+                 $10::text[], $11::text[], $12::int[], $13::text[], $14::int[], $15::text[], $16::text[], $17::text[], $18::text[], $19::text[], $20::text[])
+          AS u(burg, cell, name, prof, species, is_null, spark, temper, instinct, motivation, links, unit, stage, age, childhood, wp_type, wp_name, want, flaw, line)`,
+    [
+      rows.map((r) => r.d.burgId), rows.map((r) => r.d.homeCellId || null), rows.map((r) => r.name), rows.map((r) => r.d.profession),
+      rows.map((r) => r.d.species), rows.map((r) => r.d.isNull), rows.map((r) => r.d.sparkTier), rows.map((r) => r.temper),
+      rows.map((r) => r.instinct), rows.map((r) => `Keeping the household of ${r.d.name} going.`),
+      rows.map((r) => JSON.stringify([{ targetNpcId: `citizen:${r.d.citizenId}`, citizenId: r.d.citizenId, name: r.d.name, relation: "parent", relationship: "parent", trust: 0.9, since: tick }])),
+      rows.map((r) => r.d.unitSize - 1), rows.map((r) => r.heirStage), rows.map((r) => r.heirAge),
+      rows.map((r) => `Took over the household when ${r.d.name} died.`), rows.map((r) => r.wp.type), rows.map((r) => r.wp.name),
+      rows.map((r) => r.motives.want), rows.map((r) => r.motives.flaw), rows.map((r) => r.motives.lineWontCross),
+    ]
+  );
 }

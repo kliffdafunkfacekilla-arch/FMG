@@ -429,6 +429,8 @@ export async function resolveTurnMechanics(params: {
           targetProp.isDestroyed = true;
           targetProp.hp = 0;
         }
+        player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
+        player.inventory.push(foragedItem);
         lootAwarded = { gold: 0, item: foragedItem };
         systemLog = `[${intent.statUsed.toUpperCase()} FORAGE${toolBonusNotice}: ${totalRoll} vs DC ${dynamicDC} | SUCCESS: Harvested ${foragedItem}!]`;
       } else {
@@ -507,8 +509,27 @@ export async function resolveTurnMechanics(params: {
       const totalRoll = playerRoll + playerStatVal + dynamicToolBonus;
       difference = totalRoll - dcOrDefenderRoll;
       hit = difference >= 0;
-      player.current_hp = Number(player.max_hp) || 22;
+      const curInjury = ops.getPlayerInjuryState(playerId, player, input.playerStats);
+      const maxHp = Number(player.max_hp) || curInjury.maxHealth || 22;
+      player.current_hp = maxHp;
       const restoredComposure = playerMaxComposure;
+      ops.setPlayerInjuryState(playerId, {
+        ...curInjury,
+        health: maxHp,
+        maxHealth: maxHp,
+        composure: restoredComposure,
+        maxComposure: restoredComposure,
+        owed: { stamina: 0, focus: 0 },
+        spent: { stamina: false, focus: false },
+        bleed: 0,
+        isDown: false,
+        isPsychicBreak: false,
+        psychicBreakRounds: null,
+        dyingRounds: null,
+        shockRolledThisRound: false,
+        disadvantageNextRoll: false,
+        activeWounds: []
+      });
       systemLog = `[${intent.statUsed.toUpperCase()} REST: ${totalRoll} vs DC ${dynamicDC} | RECOVERED: Camped by fire; restored full HP (${player.current_hp}/${player.max_hp}) and anchored mental Composure (${restoredComposure}/${playerMaxComposure})!]`;
       return {
         playerRoll,
@@ -656,27 +677,93 @@ export async function resolveTurnMechanics(params: {
     }
 
   } else if (intent.category === "MAGIC") {
-    dcOrDefenderRoll = dynamicDC;
-    const totalRoll = playerRoll + playerStatVal + dynamicToolBonus;
-    difference = totalRoll - dcOrDefenderRoll;
-    hit = difference >= 0;
-    injuryPoints = hit ? 3 : 0;
+    if (targetNPC) {
+      const npcFoeStack = ensureNpcFoeStack(targetNPC);
+      const defArmor = getArmor(targetNPC.equippedArmor || "Glacial Iron Hauberk");
+      const defStatVal: number = targetNPC.stats?.[defArmor.stat] ?? 5;
+      const playerInjury = ops.getPlayerInjuryState(playerId, player, input.playerStats);
+      const playerSpentFocus = playerInjury.focus <= 0 || Boolean(playerInjury.spent?.focus);
 
-    if (targetObj) {
-      tagResult = TagMatrixEngine.resolveInteraction(
-        player.name || "Hero",
-        intent.verb,
-        targetObj,
-        ["magic", intent.verb.toLowerCase()],
-        Array.from(activeProps.values())
+      const spellRes = ops.resolveContestedAttack(
+        {
+          attackerStat: playerStatVal,
+          weaponValue: Math.max(1, dynamicToolBonus + 1),
+          hasAdvantage: Boolean(input.isStealthed),
+          hasDisadvantage: playerSpentFocus || Boolean(playerInjury.disadvantageNextRoll),
+          attackerSpent: playerSpentFocus,
+          withinReach: false
+        },
+        {
+          defenseStat: defStatVal,
+          armorValue: defArmor.mod,
+          useGuard: true
+        }
       );
+      playerInjury.disadvantageNextRoll = false;
+      dcOrDefenderRoll = spellRes.defenderTotal;
+      difference = spellRes.margin;
+      hit = spellRes.outcome === "ATTACKER_SUCCESS";
 
-      if (targetNPC && hit) {
-        targetNPC.hp = Math.max(0, targetNPC.hp - (injuryPoints * 4));
-        if (targetNPC.hp === 0) targetNPC.alive = false;
+      let magicStatusNote = "";
+      if (hit && spellRes.tier !== "NONE") {
+        if (!npcFoeStack.isBoss) {
+          const hitOut = ops.applyHitToFoe(npcFoeStack, spellRes.tier);
+          targetNPC.foeStack = hitOut.foe;
+          const remainingCards = getTotalFoeCards(hitOut.foe);
+          targetNPC.hp = hitOut.foe.status === "down" ? 0 : Math.max(1, remainingCards * 2);
+          injuryPoints = hitOut.shred.shreddedCount || (spellRes.tier === "GRAZE" ? 1 : 0);
+          if (hitOut.foe.status === "down") {
+            targetNPC.alive = false;
+            targetNPC.hp = 0;
+            if (!targetNPC.tags.includes("#Dead")) targetNPC.tags.push("#Dead");
+            xpGained += 60;
+          } else if (hitOut.foe.status === "seeking_exit" || hitOut.foe.status === "broken") {
+            targetNPC.disposition = Math.max(1, targetNPC.disposition || 0);
+            if (!targetNPC.tags.includes("#Yielded")) targetNPC.tags.push("#Yielded");
+            xpGained += 50;
+          }
+          magicStatusNote = `${spellRes.tier} | Shredded ${hitOut.shred.shreddedCount} cards (${remainingCards} left) | Resolve ${hitOut.foe.resolve}/${hitOut.foe.maxResolve}`;
+        } else {
+          const bossDmg = Math.max(1, spellRes.capacityLost || 2);
+          injuryPoints = bossDmg;
+          targetNPC.hp = Math.max(0, targetNPC.hp - bossDmg);
+          targetNPC.foeStack = { ...npcFoeStack, health: targetNPC.hp };
+          if (targetNPC.hp === 0) {
+            targetNPC.alive = false;
+            if (!targetNPC.tags.includes("#Dead")) targetNPC.tags.push("#Dead");
+            xpGained += 150;
+          }
+          magicStatusNote = `${spellRes.tier} | Boss Health ${targetNPC.hp}/${targetNPC.maxHp}`;
+        }
       }
+      if (hit && targetObj) {
+        tagResult = TagMatrixEngine.resolveInteraction(
+          player.name || "Hero",
+          intent.verb,
+          targetObj,
+          ["magic", intent.verb.toLowerCase()],
+          Array.from(activeProps.values())
+        );
+      }
+      systemLog = `[${intent.statUsed.toUpperCase()} MAGIC: ${spellRes.attackerTotal} vs GUARD ${spellRes.defenderTotal} | ${hit ? `SUCCESS: ${magicStatusNote}` : "DISPELLED"}] ${tagResult?.logs?.slice(1).join(" ") || ""}`.trim();
+    } else {
+      dcOrDefenderRoll = dynamicDC;
+      const totalRoll = playerRoll + playerStatVal + dynamicToolBonus;
+      difference = totalRoll - dcOrDefenderRoll;
+      hit = difference >= 0;
+      injuryPoints = hit ? 3 : 0;
+
+      if (hit && targetObj) {
+        tagResult = TagMatrixEngine.resolveInteraction(
+          player.name || "Hero",
+          intent.verb,
+          targetObj,
+          ["magic", intent.verb.toLowerCase()],
+          Array.from(activeProps.values())
+        );
+      }
+      systemLog = `[${intent.statUsed.toUpperCase()} MAGIC: ${totalRoll} vs DC ${dynamicDC} | ${hit ? "SUCCESS: Spell manifested" : "DISPELLED"} | ${injuryPoints} Magic Damage]`;
     }
-    systemLog = `[${intent.statUsed.toUpperCase()} MAGIC: ${totalRoll} vs DC ${dynamicDC} | ${hit ? "SUCCESS: Spell manifested" : "DISPELLED"} | ${injuryPoints} Magic Damage]`;
 
   } else if (intent.category === "CREATIVE_CHECK" || intent.verb === "CUSTOM_CHECK") {
     dcOrDefenderRoll = dynamicDC > 0 ? dynamicDC : 11;
@@ -790,6 +877,10 @@ export async function resolveTurnMechanics(params: {
           effectiveTier = "NONE";
           playerInjury.stamina = Math.max(0, playerInjury.stamina - clashRes.staminaCostEach);
           playerInjury.focus = Math.max(0, playerInjury.focus - clashRes.focusCostEach);
+          playerInjury.spent = {
+            stamina: Boolean(playerInjury.spent?.stamina) || playerInjury.stamina <= 0,
+            focus: Boolean(playerInjury.spent?.focus) || playerInjury.focus <= 0
+          };
           ops.setPlayerInjuryState(playerId, playerInjury);
           clashNote = ` | [CLASH STALEMATE: ${clashRes.narrative}]`;
         }
@@ -849,6 +940,8 @@ export async function resolveTurnMechanics(params: {
             const lootGold = Math.floor(Math.random() * 25) + 15;
             player.gold = (player.gold || 0) + lootGold;
             const droppedItem = Math.random() < 0.5 ? defWeapon.name : defArmor.name;
+            player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
+            player.inventory.push(droppedItem);
             lootAwarded = { gold: lootGold, item: droppedItem };
             const isApex = (targetNPC.role && targetNPC.role.includes("Apex")) || (targetNPC.tags && targetNPC.tags.includes("predator"));
             const isPrey = targetNPC.tags && (targetNPC.tags.includes("prey") || targetNPC.tags.includes("game"));
@@ -872,6 +965,8 @@ export async function resolveTurnMechanics(params: {
             if (!targetNPC.tags.includes("#Dead")) targetNPC.tags.push("#Dead");
             const lootGold = Math.floor(Math.random() * 40) + 30;
             player.gold = (player.gold || 0) + lootGold;
+            player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
+            player.inventory.push(defWeapon.name);
             lootAwarded = { gold: lootGold, item: defWeapon.name };
             xpGained += 150;
           }
@@ -881,13 +976,15 @@ export async function resolveTurnMechanics(params: {
         injuryPoints = 0;
       }
 
-      tagResult = TagMatrixEngine.resolveInteraction(
-        player.name || "Hero",
-        intent.verb,
-        targetObj!,
-        playerWeapon.tags,
-        Array.from(activeProps.values())
-      );
+      if (hit && targetObj) {
+        tagResult = TagMatrixEngine.resolveInteraction(
+          player.name || "Hero",
+          intent.verb,
+          targetObj,
+          playerWeapon.tags,
+          Array.from(activeProps.values())
+        );
+      }
 
       systemLog = `[ATTACK (v5.0 ${attackStatKey.toUpperCase()} - ${playerWeapon.name}${playerWeaponSpecRank > 0 ? ` [Spec R${playerWeaponSpecRank}]` : ""}): ${combatRes.attackerTotal} vs GUARD (${defStatKey.toUpperCase()} - ${defArmor.name}): ${combatRes.defenderTotal} | ${hit ? `HIT: ${foeStatusNote}` : "DEFLECTED"}]${clashNote} ${tagResult?.logs?.slice(1).join(" ") || ""}`.trim();
 
@@ -897,9 +994,10 @@ export async function resolveTurnMechanics(params: {
       if (targetNPC.alive && targetNPC.hp > 0 && targetNPC.disposition <= -1 && foeStillFighting) {
         const npcAtkStatVal = targetNPC.stats?.[defWeapon.stat] ?? 5;
         const playerDefStatVal = Number(player[playerArmor.stat]) || 5;
+        const playerCanActiveDefend = Boolean(input.useActiveDefense) && !playerInjury.spent?.stamina;
         const retaliationRes = ops.resolveContestedAttack(
           { attackerStat: npcAtkStatVal, weaponValue: defWeapon.mod, withinReach: true },
-          { defenseStat: playerDefStatVal, armorValue: playerArmor.mod + (playerArmorSpecRank >= 2 ? 1 : 0), useGuard: true }
+          { defenseStat: playerDefStatVal, armorValue: playerArmor.mod + (playerArmorSpecRank >= 2 ? 1 : 0), useGuard: !playerCanActiveDefend }
         );
 
         if (retaliationRes.outcome === "ATTACKER_SUCCESS") {

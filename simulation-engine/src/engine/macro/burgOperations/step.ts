@@ -2,6 +2,7 @@ import type { Delta } from "../../deltas/types.js";
 import { GOOD_ROLE_BY_ID, goodKeyFromName } from "../../economy/goodCatalog.js";
 import { evaluateBurgInventoryEffects } from "../../economy/itemSystemicMatrix.js";
 import type { CohortKey } from "../../entities/population.js";
+import type { RetireRequest } from "../../entities/citizens.js";
 import { applyFoodAndTributeFlows, applyGranaryAndCirculationCaps, resolveStarvation } from "./food.js";
 import {
   applyChaosAndSpecialtyRemedies,
@@ -325,7 +326,7 @@ export function stepBurgOperations(
   const cellFactionSets = new Map<number, number | null>();
   const newActiveProjects: ActiveProjectCreateSpec[] = [];
   const cohortGrowthOps: Array<CohortKey & { delta: number }> = [];
-  const cohortRetireReqs: Array<{ burgId: number; people: number }> = [];
+  const cohortRetireReqs: RetireRequest[] = [];
   // Workers go where their town needs them (labour.ts): farm crews and food trades first.
   const cohortRetrainReqs: Array<{ burgId: number; from: string; to: string; people: number }> = [];
   const recruitOffers: RecruitOffer[] = [];
@@ -684,7 +685,7 @@ export function stepBurgOperations(
       military[kind] = (military[kind] || 0) + gd.trained;
       popNullDelta -= gd.trained;
       if (process.env.TICK_PROFILE === "1") popFlowTally.toGarrison += gd.trained;
-      cohortRetireReqs.push({ burgId: burg.burgId, people: gd.trained });
+      cohortRetireReqs.push({ burgId: burg.burgId, people: gd.trained, reason: "soldier" });
       workforceDirtyBurgs.add(burg.burgId);
     }
     if (gd.disbanded > 0) {
@@ -745,7 +746,7 @@ export function stepBurgOperations(
           }
         }
         popNullDelta -= COMPANY_SIZE;
-        cohortRetireReqs.push({ burgId: burg.burgId, people: COMPANY_SIZE });
+        cohortRetireReqs.push({ burgId: burg.burgId, people: COMPANY_SIZE, reason: "soldier" });
         workforceDirtyBurgs.add(burg.burgId);
         armyDeltas.push({ kind: "armyOrder.update", orderId: o.id, status: "TRAINING", daysLeft: spec.trainDays + buildDays, unitKind: spec.kind });
       } else if (o.status === "TRAINING") {
@@ -931,8 +932,8 @@ export function stepBurgOperations(
       const nullTake = Math.round((r.people * (from.popNull || 0)) / pop);
       from.popNull = Math.max(0, (from.popNull || 0) - nullTake);
       from.popAttuned = Math.max(0, (from.popAttuned || 0) - (r.people - nullTake));
-      cohortRetireReqs.push({ burgId: r.fromBurgId, people: r.people });
-      to.popGrowthPool = (to.popGrowthPool || 0) + r.people;
+      // The worker moves as a citizen: it joins its new town's headcount when it arrives (entities/citizens.ts).
+      cohortRetireReqs.push({ burgId: r.fromBurgId, people: r.people, reason: "recruit", toBurgId: r.toBurgId, trade: r.trade });
       if (r.paidByFaction) {
         const f = burgById.get(r.toBurgId)?.factionId || 0;
         factionPaid.set(f, (factionPaid.get(f) || 0) + r.bounty);

@@ -15,7 +15,6 @@ import {
   getRandomArmorForStat,
   StatKey
 } from "./EquipmentRegistry.js";
-import { ProceduralNPCGenerator } from "./ProceduralNPCGenerator.js";
 import { CANON_DRAGON_PRISONS } from "../canon/dragonPrisons.js";
 import type { FoeStackState, FoeStake } from "./foeStack.js";
 
@@ -1186,27 +1185,10 @@ export class WhatElseStoryEngine {
       );
     }
 
-    // -------------------------------------------------------------
-    // PROCEDURAL LIVING ENTITIES (NO HARDCODED DATA)
-    // -------------------------------------------------------------
-    const persistedMap = new Map<string, InjectedNPC>();
+    // Grounded persisted / DB-backed entities only (Rule 7: zero generic spawns).
     if (persistedNPCs && persistedNPCs.length > 0) {
-      persistedNPCs.forEach((n) => persistedMap.set(n.id, n));
+      npcs.push(...persistedNPCs);
     }
-
-    const synthesizedNPCs = ProceduralNPCGenerator.generateNPCsForSector(
-      context || {
-        cellId: 30627,
-        biomeName: "Temperate Forest",
-        isWarzone: false,
-        isFamine: false,
-        chaosRadiation: 0,
-        infrastructureMask: 0
-      },
-      persistedMap,
-      worldTick
-    );
-    npcs.push(...synthesizedNPCs);
 
     return { props, npcs, activeBeat: beat };
   }

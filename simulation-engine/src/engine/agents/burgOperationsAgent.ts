@@ -1,12 +1,8 @@
 import type { Db } from "../deltas/types.js";
 import { flushStepDeltas } from "../deltas/index.js";
 import { getWorkplaceForProfession } from "../economy/goodCatalog.js";
-import {
-  adjustCohortsBatch,
-  retireFromCohortsBatch,
-  retrainCohortsBatch,
-  zeroBurgsCohorts,
-} from "../entities/population.js";
+import { zeroBurgsCohorts } from "../entities/population.js";
+import { birthCitizensBatch, retireCitizensBatch, retrainCitizensBatch } from "../entities/citizens.js";
 import { prepareAndLoadBurgOperations } from "../macro/burgOperations/load.js";
 import { recordLedger, splitByShare } from "../macro/burgOperations/populationLedger.js";
 import { computeClimateHarvestModifier } from "../macro/burgOperations/production.js";
@@ -39,13 +35,13 @@ export async function runBurgOperationsAgent(
     await flushStepDeltas(client, "agent:burgOperations", tick, out.deltas);
   }
   if (out.cohortGrowthOps.length > 0) {
-    await adjustCohortsBatch(client, out.cohortGrowthOps);
+    await birthCitizensBatch(client, out.cohortGrowthOps, tick);
   }
   if (out.cohortRetireReqs.length > 0) {
-    await retireFromCohortsBatch(client, out.cohortRetireReqs);
+    await retireCitizensBatch(client, out.cohortRetireReqs, tick);
   }
   if (out.cohortRetrainReqs.length > 0) {
-    await retrainCohortsBatch(client, out.cohortRetrainReqs);
+    await retrainCitizensBatch(client, out.cohortRetrainReqs, tick);
   }
   if (out.emptiedFamineBurgs.length > 0) {
     await zeroBurgsCohorts(client, out.emptiedFamineBurgs, "DECEASED", "Perished in famine.");

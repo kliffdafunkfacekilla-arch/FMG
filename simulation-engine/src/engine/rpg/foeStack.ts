@@ -510,6 +510,7 @@ export function applyHitToFoe(
   if (tier === 'GRAZE') resolveReason = 'GRAZE';
   else if (tier === 'MAJOR') resolveReason = 'MAJOR_HIT';
   else if (tier === 'CRITICAL') resolveReason = 'CRITICAL_HIT';
+  else if (shred.foe.status === 'down' && shred.foe.stake === 'leader') resolveReason = 'LEADER_DOWN';
 
   const resolveResult = resolveReason
     ? applyFoeResolveLoss(shred.foe, resolveReason, { squad: options.squad })

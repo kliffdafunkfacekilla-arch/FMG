@@ -26,8 +26,8 @@ import type { TradeRouter } from "../trade/types.js";
 import { planWardenAwakening, stepWardenAwakening, stepWardens } from "../warden/step.js";
 import { stepWeather } from "../weather/step.js";
 import {
-  applyCohortOpsInMemory,
   applyDeltasInMemory,
+  birthCitizensInMemory,
   promoteFromCohortInMemory,
   retireCohortsInMemory,
   retrainCohortsInMemory,
@@ -232,15 +232,15 @@ export function runInMemoryDay(
       const snap = prepareAndProjectBurgOperations(world, tick, loreDate);
       const out = stepBurgOperations(snap, { random: rnd });
       if (out.cohortGrowthOps.length > 0) {
-        applyCohortOpsInMemory(world, out.cohortGrowthOps);
+        birthCitizensInMemory(world, out.cohortGrowthOps);
         sideEffects.cohortGrowthOps.push(...out.cohortGrowthOps);
       }
       if (out.cohortRetireReqs.length > 0) {
-        retireCohortsInMemory(world, out.cohortRetireReqs);
+        retireCohortsInMemory(world, out.cohortRetireReqs, tick);
         sideEffects.cohortRetireReqs.push(...out.cohortRetireReqs);
       }
       if (out.cohortRetrainReqs.length > 0) {
-        retrainCohortsInMemory(world, out.cohortRetrainReqs);
+        retrainCohortsInMemory(world, out.cohortRetrainReqs, tick);
         sideEffects.cohortRetrainReqs.push(...out.cohortRetrainReqs);
       }
       if (out.emptiedFamineBurgs.length > 0) {
@@ -325,19 +325,21 @@ export function runInMemoryDay(
   runStep("autonomousDrama", () => stepAutonomousDrama(projectAutonomousDramaSnapshot(world, tick, loreDate)).deltas);
   runStep("chronicler", () => stepChronicler(projectChroniclerSnapshot(world, tick, loreDate)));
 
+    let ruinedBurgIdsPost: number[] = [];
     runStep("reaper", () => {
       const snap = projectReaperSnapshot(world, tick);
       const out = stepReaper(snap);
-      if (out.ruinedBurgIds.length > 0) {
-        zeroBurgsCohortsInMemory(world, out.ruinedBurgIds, "DEPARTED", "Abandoned a ruined settlement.");
-        sideEffects.zeroBurgsPost.push({
-          burgIds: [...out.ruinedBurgIds],
-          status: "DEPARTED",
-          motivation: "Abandoned a ruined settlement.",
-        });
-      }
+      ruinedBurgIdsPost = out.ruinedBurgIds;
       return out.deltas;
     });
+    if (ruinedBurgIdsPost.length > 0) {
+      zeroBurgsCohortsInMemory(world, ruinedBurgIdsPost, "DEPARTED", "Abandoned a ruined settlement.");
+      sideEffects.zeroBurgsPost.push({
+        burgIds: [...ruinedBurgIdsPost],
+        status: "DEPARTED",
+        motivation: "Abandoned a ruined settlement.",
+      });
+    }
   } finally {
     world.mutable.pendingPromotions = undefined;
   }

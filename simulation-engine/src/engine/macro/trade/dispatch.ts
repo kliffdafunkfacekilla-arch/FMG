@@ -1,3 +1,4 @@
+import { CREW_PER_TRADE } from "./types.js";
 import { FACTION_SPECIALTIES, type CommodityCategory, getGoodsByCategory } from "../../economy/factionSpecialties.js";
 import { AIR_CAPABLE_FACTION_IDS } from "../../economy/goodCatalog.js";
 import type { RoutePlan, TransportMode } from "../../economy/routeGraphRouter.js";
@@ -181,7 +182,7 @@ export function planTradeDispatches(
     if (hasSurplus) surplusBurgSet.add(b.burgId);
   }
 
-  // 2. Build living crew queues + cohort placeholder slots for surplus burgs (matching SQL LIMIT 8 per prof)
+  // 2. Build living crew queues for surplus burgs (matching SQL LIMIT CREW_PER_TRADE per prof)
   const crewQueuesByBurg = new Map<number, TradeCrewQueues>();
   const cohortCrewSpecsByToken = new Map<number, PromoteBatchSpec>();
   let nextCohortToken = -1;
@@ -213,7 +214,7 @@ export function planTradeDispatches(
     const perBurgEntries: Array<{ settlementId: number; profession: string; citizenId: number }> = [];
     for (const entry of byBurgProf.values()) {
       entry.ids.sort((a, b) => a - b);
-      for (const cid of entry.ids.slice(0, 8)) {
+      for (const cid of entry.ids.slice(0, CREW_PER_TRADE)) {
         perBurgEntries.push({
           settlementId: entry.burgId,
           profession: entry.profession,
@@ -232,7 +233,9 @@ export function planTradeDispatches(
       pushCrewMember(getOrCreateQueues(crewQueuesByBurg, c.settlementId), c.profession, c.citizenId);
     }
 
-    const cohRows = snap.cohortCrewCounts
+    // Every worker has a citizen record, so the crews are those citizens: none are promoted out of the trade
+    // groups any more (that counted the same people twice).
+    const cohRows = ([] as typeof snap.cohortCrewCounts)
       .filter((r) => surplusBurgSet.has(r.burgId) && r.count > 0 && LOGISTICS_PROFESSIONS.has(r.profession))
       .sort((a, b) => {
         if (a.burgId !== b.burgId) return a.burgId - b.burgId;

@@ -42,11 +42,11 @@ This skill governs the bottom tier of Ostraka's fractal hierarchy: the tactical 
 
 ## 4. Verification Workflow
 When making changes to local sectors:
-1. Verify database layer generation:
-   `SELECT cell_id, rx, ry, z_layer, layer_name FROM sim_sector_layers WHERE cell_id = 13408 AND rx = 50 AND ry = 50;`
+1. Verify database layer generation (Excelsis Citadel cell `30627`):
+   `SELECT cell_id, rx, ry, z_layer, layer_name FROM sim_sector_layers WHERE cell_id = 30627 AND rx = 50 AND ry = 50;`
 2. Test vertical transition endpoint:
-   `curl "http://localhost:3000/api/dm/sector_layer?cellId=13408&rx=50&ry=50&z=0"`
-   `curl "http://localhost:3000/api/dm/sector_layer?cellId=13408&rx=50&ry=50&z=-1"`
-   `curl "http://localhost:3000/api/dm/sector_layer?cellId=13408&rx=50&ry=50&z=1"`
+   `curl "http://127.0.0.1:3000/api/dm/sector_layer?cellId=30627&rx=50&ry=50&z=0"`
+   `curl "http://127.0.0.1:3000/api/dm/sector_layer?cellId=30627&rx=50&ry=50&z=-1"`
+   `curl "http://127.0.0.1:3000/api/dm/sector_layer?cellId=30627&rx=50&ry=50&z=1"`
 3. Confirm the engine compiles and the tests pass (`npm --prefix simulation-engine test`).
 

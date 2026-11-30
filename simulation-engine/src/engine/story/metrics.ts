@@ -72,69 +72,67 @@ const NUMERIC_ID_RE = /^\d+$/;
  * Computes aggregated storyline health metrics directly from canonical PostgreSQL tables.
  */
 export async function computeStoryHealthMetrics(db: Db): Promise<StoryHealthMetrics> {
-  const [tickRes, scaleRes, actorsRes, rule7Res, actionsRes] = await Promise.all([
-    db.query(`SELECT COALESCE(MAX(tick), 0)::int AS tick FROM sim_calendar`),
-    db.query(`
-      WITH desk_accepted AS (
-        SELECT DISTINCT (mo.payload->>'storylineId')::bigint AS storyline_id
-        FROM map_overlays mo
-        WHERE mo.source = 'story_desk'
-          AND mo.payload ? 'storylineId'
-          AND (mo.payload->>'storylineId') ~ '^[0-9]+$'
-      )
-      SELECT
-        s.scale,
-        COUNT(*) FILTER (WHERE s.state = 'proposed')::int AS proposed,
-        COUNT(*) FILTER (
-          WHERE s.state NOT IN ('proposed', 'rejected')
-            AND (da.storyline_id IS NOT NULL OR s.source = 'desk' OR s.origin = 'desk')
-        )::int AS accepted,
-        COUNT(*) FILTER (WHERE s.state = 'rejected')::int AS rejected,
-        COUNT(*) FILTER (
-          WHERE s.state NOT IN ('proposed', 'rejected')
-            AND da.storyline_id IS NULL
-            AND COALESCE(s.source, '') <> 'desk'
-            AND COALESCE(s.origin, '') <> 'desk'
-        )::int AS auto_opened,
-        COUNT(*) FILTER (WHERE s.state = 'open')::int AS open,
-        COUNT(*) FILTER (WHERE s.state = 'escalated')::int AS escalated,
-        COUNT(*) FILTER (WHERE s.state = 'resolved')::int AS resolved,
-        COUNT(*) FILTER (WHERE s.state = 'expired')::int AS expired,
-        COUNT(*) FILTER (WHERE s.state = 'failed')::int AS failed,
-        COUNT(*)::int AS total
-      FROM storylines s
-      LEFT JOIN desk_accepted da ON da.storyline_id = s.id
-      GROUP BY s.scale
-      ORDER BY s.scale ASC
-    `),
-    db.query(`
-      SELECT DISTINCT storyline_id, entity_ref
-      FROM storyline_actors
-      ORDER BY storyline_id ASC, entity_ref ASC
-    `),
-    db.query(`
-      SELECT
-        COUNT(*) FILTER (WHERE kind IN ('delta.rejected', 'rule7.rejected'))::int AS rejected_count,
-        COUNT(*) FILTER (WHERE kind NOT IN ('delta.rejected', 'rule7.rejected'))::int AS accepted_count
-      FROM world_deltas
-    `),
-    db.query(`
-      WITH engaged AS (
-        SELECT DISTINCT storyline_id AS id
-        FROM actions
-        WHERE storyline_id IS NOT NULL
-        UNION
-        SELECT id
-        FROM storylines
-        WHERE resolution IS NOT NULL AND (resolution->>'resolvedBy') = 'party'
-      )
-      SELECT
-        (SELECT COUNT(*)::int FROM engaged) AS engaged_storylines,
-        (SELECT COUNT(*)::int FROM storylines WHERE state <> 'rejected') AS total_storylines,
-        (SELECT COUNT(*)::int FROM actions) AS total_actions,
-        (SELECT COUNT(*)::int FROM actions WHERE storyline_id IS NOT NULL) AS linked_actions
-    `),
-  ]);
+  const tickRes = await db.query(`SELECT COALESCE(MAX(tick), 0)::int AS tick FROM sim_calendar`);
+  const scaleRes = await db.query(`
+    WITH desk_accepted AS (
+      SELECT DISTINCT (mo.payload->>'storylineId')::bigint AS storyline_id
+      FROM map_overlays mo
+      WHERE mo.source = 'story_desk'
+        AND mo.payload ? 'storylineId'
+        AND (mo.payload->>'storylineId') ~ '^[0-9]+$'
+    )
+    SELECT
+      s.scale,
+      COUNT(*) FILTER (WHERE s.state = 'proposed')::int AS proposed,
+      COUNT(*) FILTER (
+        WHERE s.state NOT IN ('proposed', 'rejected')
+          AND (da.storyline_id IS NOT NULL OR s.source = 'desk' OR s.origin = 'desk')
+      )::int AS accepted,
+      COUNT(*) FILTER (WHERE s.state = 'rejected')::int AS rejected,
+      COUNT(*) FILTER (
+        WHERE s.state NOT IN ('proposed', 'rejected')
+          AND da.storyline_id IS NULL
+          AND COALESCE(s.source, '') <> 'desk'
+          AND COALESCE(s.origin, '') <> 'desk'
+      )::int AS auto_opened,
+      COUNT(*) FILTER (WHERE s.state = 'open')::int AS open,
+      COUNT(*) FILTER (WHERE s.state = 'escalated')::int AS escalated,
+      COUNT(*) FILTER (WHERE s.state = 'resolved')::int AS resolved,
+      COUNT(*) FILTER (WHERE s.state = 'expired')::int AS expired,
+      COUNT(*) FILTER (WHERE s.state = 'failed')::int AS failed,
+      COUNT(*)::int AS total
+    FROM storylines s
+    LEFT JOIN desk_accepted da ON da.storyline_id = s.id
+    GROUP BY s.scale
+    ORDER BY s.scale ASC
+  `);
+  const actorsRes = await db.query(`
+    SELECT DISTINCT storyline_id, entity_ref
+    FROM storyline_actors
+    ORDER BY storyline_id ASC, entity_ref ASC
+  `);
+  const rule7Res = await db.query(`
+    SELECT
+      COUNT(*) FILTER (WHERE kind IN ('delta.rejected', 'rule7.rejected'))::int AS rejected_count,
+      COUNT(*) FILTER (WHERE kind NOT IN ('delta.rejected', 'rule7.rejected'))::int AS accepted_count
+    FROM world_deltas
+  `);
+  const actionsRes = await db.query(`
+    WITH engaged AS (
+      SELECT DISTINCT storyline_id AS id
+      FROM actions
+      WHERE storyline_id IS NOT NULL
+      UNION
+      SELECT id
+      FROM storylines
+      WHERE resolution IS NOT NULL AND (resolution->>'resolvedBy') = 'party'
+    )
+    SELECT
+      (SELECT COUNT(*)::int FROM engaged) AS engaged_storylines,
+      (SELECT COUNT(*)::int FROM storylines WHERE state <> 'rejected') AS total_storylines,
+      (SELECT COUNT(*)::int FROM actions) AS total_actions,
+      (SELECT COUNT(*)::int FROM actions WHERE storyline_id IS NOT NULL) AS linked_actions
+  `);
 
   const tick = Number(tickRes.rows[0]?.tick || 0);
 

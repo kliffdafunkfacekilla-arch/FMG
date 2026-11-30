@@ -2,7 +2,8 @@ import { flushStepDeltas } from "../../deltas/index.js";
 import type { Db, Delta, RejectedDelta } from "../../deltas/types.js";
 import { goodKeyFromName, GOOD_ROLE_BY_ID } from "../../economy/goodCatalog.js";
 import { ensureRouteGraphCache, type TransportMode } from "../../economy/routeGraphRouter.js";
-import { adjustCohortsBatch, ageCohortsYearly, retireFromCohortsBatch, retrainCohortsBatch, zeroBurgsCohorts } from "../../entities/population.js";
+import { zeroBurgsCohorts } from "../../entities/population.js";
+import { ageCitizensYearly, birthCitizensBatch, retireCitizensBatch, retrainCitizensBatch } from "../../entities/citizens.js";
 import { promoteBatchFromCohorts } from "../../lod/promote.js";
 import { computeChaosFlowState, lunarSurgeModifier, parseChaosFlowAnchor, type ChaosFlowAnchor, type LiveChaosFlowState } from "../chaosFlow/step.js";
 import { cohortKeyStr } from "./applyMemory.js";
@@ -152,89 +153,46 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
   maxX = Math.max(minX + 1, maxX);
   maxY = Math.max(minY + 1, maxY);
 
-  const [
-    riversRes,
-    goodsRes,
-    flowsRes,
-    bordersRes,
-    culturesRes,
-    religionsRes,
-    dealsRes,
-    routesRes,
-    routeGraphRes,
-    calRes,
-    burgsRes,
-    stockRes,
-    infraRes,
-    projRes,
-    frontsRes,
-    zonesRes,
-    factionsRes,
-    unitsRes,
-    diploRes,
-    paragonsRes,
-    outlawsRes,
-    lairsRes,
-    canyonsRes,
-    dropsRes,
-    marketsRes,
-    pricesRes,
-    agentsRes,
-    grovesRes,
-    wardsRes,
-    shipmentsRes,
-    citizensRes,
-    cohortsRes,
-    cohCrewRes,
-    tagsRes,
-    npcRes,
-    layersRes,
-    eventsRes,
-    storylinesRes,
-    schedRes,
-    standingRes,
-  ] = await Promise.all([
-    db.query(`SELECT id, name, COALESCE(discharge, 0)::real AS discharge, COALESCE(width, 0)::real AS width FROM sim_rivers ORDER BY id ASC`),
-    db.query(`SELECT id, name, value, carriage, recipes FROM sim_goods ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_chaos_flows ORDER BY flow_id ASC`),
-    db.query(`SELECT faction_a, faction_b FROM sim_faction_borders ORDER BY id ASC`),
-    db.query(`SELECT id, name, COALESCE(cells, 0)::int AS cells FROM sim_cultures ORDER BY id ASC`),
-    db.query(`SELECT id, name, type, COALESCE(cells, 0)::int AS cells FROM sim_religions ORDER BY id ASC`),
-    db.query(`SELECT from_burg_id, to_market_id, good_id, COALESCE(transport_cost, 0)::real AS transport_cost FROM sim_trade_deals ORDER BY id ASC`),
-    db.query(`SELECT source_burg_id, dest_burg_id, volume, risk_level, status FROM sim_trade_routes ORDER BY source_burg_id, dest_burg_id`),
-    db.query(`SELECT cell_id FROM sim_route_graph`),
-    db.query(`SELECT * FROM sim_calendar ORDER BY id DESC LIMIT 1`),
-    db.query(`SELECT * FROM sim_burg_economy ORDER BY burg_id ASC`),
-    db.query(`SELECT burg_id, complex_inventory FROM sim_industrial_stockpiles ORDER BY burg_id ASC`),
-    db.query(`SELECT burg_id, cell_id, type, COALESCE(level, 1)::int AS level, COALESCE(status, 'ACTIVE') AS status FROM sim_infrastructure ORDER BY burg_id ASC, type ASC`),
-    db.query(`SELECT id, burg_id, project_type, target_tier, ticks_remaining FROM sim_active_projects ORDER BY id ASC`),
-    db.query(`SELECT id, type, x, y, dx, dy, radius, lifetime FROM sim_weather_fronts ORDER BY id ASC`),
-    db.query(`SELECT id, cell_id, intensity, type FROM sim_chaos_zones ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_factions ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_faction_units ORDER BY id ASC`),
-    db.query(`SELECT faction_a_id, faction_b_id, status, COALESCE(tension, 0)::int AS tension FROM sim_diplomacy ORDER BY faction_a_id, faction_b_id`),
-    db.query(`SELECT * FROM sim_paragons ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_outlaw_factions ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_fringe_lairs ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_grind_canyons ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_ghostwind_dead_drops ORDER BY id ASC`),
-    db.query(`SELECT id, center_burg_id, goods FROM sim_markets ORDER BY id ASC`),
-    db.query(`SELECT commodity, base_price, current_price, global_supply, global_demand, last_updated_tick FROM sim_commodity_prices ORDER BY commodity ASC`),
-    db.query(`SELECT * FROM sim_agents ORDER BY id ASC`),
-    db.query(`SELECT id, cell_id, dragon_name, power_domain, COALESCE(seal_strength, 100)::int AS seal_strength FROM sim_sacred_groves ORDER BY id ASC`),
-    db.query(`SELECT id, cell_id, flow_id, path_name, is_charged, COALESCE(last_triggered_tick, 0)::int AS last_triggered_tick, COALESCE(recharge_ticks, 30)::int AS recharge_ticks FROM sim_ancient_path_wards ORDER BY id ASC`),
-    db.query(`SELECT * FROM sim_trade_shipments ORDER BY id ASC`),
-    db.query(`SELECT * FROM population_demographics ORDER BY citizen_id ASC`),
-    db.query(`SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count FROM population_cohorts WHERE count > 0`),
-    db.query(`SELECT burg_id, profession, COALESCE(SUM(count), 0)::int AS cnt FROM population_cohorts WHERE profession IN ('Merchant Factor','Merchant Trader','Caravan Drover','Caravan Guard','Sailor','Aether-Crew') AND age_band='ADULT' AND allegiance='CIVILIAN' AND count > 0 GROUP BY burg_id, profession ORDER BY burg_id ASC, profession ASC`),
-    db.query(`SELECT cell_id, tags FROM sim_cell_tags WHERE z_layer = 0 ORDER BY cell_id ASC`),
-    db.query(`SELECT *, (updated_at >= NOW() - INTERVAL '1 day') AS recent FROM sim_npc_instances ORDER BY id ASC`),
-    db.query(`SELECT cell_id, rx, ry, z_layer, npcs, props, features FROM sim_sector_layers ORDER BY cell_id, rx, ry, z_layer`),
-    db.query(`SELECT id, tick, type, message, tier, lore_date, burg_id, cell_id, faction_id, outlaw_id FROM sim_events ORDER BY id ASC`),
-    db.query(`SELECT id, scale, state, cell_id, rx, ry, z, rule_id, question, stakes, actor_ids, hook, clock, clock_max, resolved_tick FROM storylines ORDER BY id ASC`),
-    db.query(`SELECT id, due_tick, due_minute, kind, payload, created_tick, fired_tick FROM scheduled_events ORDER BY id ASC`),
-    db.query(`SELECT subject_ref, party_ref, value, reasons FROM standing`),
-  ]);
+  const riversRes = await db.query(`SELECT id, name, COALESCE(discharge, 0)::real AS discharge, COALESCE(width, 0)::real AS width FROM sim_rivers ORDER BY id ASC`);
+  const goodsRes = await db.query(`SELECT id, name, value, carriage, recipes FROM sim_goods ORDER BY id ASC`);
+  const flowsRes = await db.query(`SELECT * FROM sim_chaos_flows ORDER BY flow_id ASC`);
+  const bordersRes = await db.query(`SELECT faction_a, faction_b FROM sim_faction_borders ORDER BY id ASC`);
+  const culturesRes = await db.query(`SELECT id, name, COALESCE(cells, 0)::int AS cells FROM sim_cultures ORDER BY id ASC`);
+  const religionsRes = await db.query(`SELECT id, name, type, COALESCE(cells, 0)::int AS cells FROM sim_religions ORDER BY id ASC`);
+  const dealsRes = await db.query(`SELECT from_burg_id, to_market_id, good_id, COALESCE(transport_cost, 0)::real AS transport_cost FROM sim_trade_deals ORDER BY id ASC`);
+  const routesRes = await db.query(`SELECT source_burg_id, dest_burg_id, volume, risk_level, status FROM sim_trade_routes ORDER BY source_burg_id, dest_burg_id`);
+  const routeGraphRes = await db.query(`SELECT cell_id FROM sim_route_graph`);
+  const calRes = await db.query(`SELECT * FROM sim_calendar ORDER BY id DESC LIMIT 1`);
+  const burgsRes = await db.query(`SELECT * FROM sim_burg_economy ORDER BY burg_id ASC`);
+  const stockRes = await db.query(`SELECT burg_id, complex_inventory FROM sim_industrial_stockpiles ORDER BY burg_id ASC`);
+  const infraRes = await db.query(`SELECT burg_id, cell_id, type, COALESCE(level, 1)::int AS level, COALESCE(status, 'ACTIVE') AS status FROM sim_infrastructure ORDER BY burg_id ASC, type ASC`);
+  const projRes = await db.query(`SELECT id, burg_id, project_type, target_tier, ticks_remaining FROM sim_active_projects ORDER BY id ASC`);
+  const frontsRes = await db.query(`SELECT id, type, x, y, dx, dy, radius, lifetime FROM sim_weather_fronts ORDER BY id ASC`);
+  const zonesRes = await db.query(`SELECT id, cell_id, intensity, type FROM sim_chaos_zones ORDER BY id ASC`);
+  const factionsRes = await db.query(`SELECT * FROM sim_factions ORDER BY id ASC`);
+  const unitsRes = await db.query(`SELECT * FROM sim_faction_units ORDER BY id ASC`);
+  const diploRes = await db.query(`SELECT faction_a_id, faction_b_id, status, COALESCE(tension, 0)::int AS tension FROM sim_diplomacy ORDER BY faction_a_id, faction_b_id`);
+  const paragonsRes = await db.query(`SELECT * FROM sim_paragons ORDER BY id ASC`);
+  const outlawsRes = await db.query(`SELECT * FROM sim_outlaw_factions ORDER BY id ASC`);
+  const lairsRes = await db.query(`SELECT * FROM sim_fringe_lairs ORDER BY id ASC`);
+  const canyonsRes = await db.query(`SELECT * FROM sim_grind_canyons ORDER BY id ASC`);
+  const dropsRes = await db.query(`SELECT * FROM sim_ghostwind_dead_drops ORDER BY id ASC`);
+  const marketsRes = await db.query(`SELECT id, center_burg_id, goods FROM sim_markets ORDER BY id ASC`);
+  const pricesRes = await db.query(`SELECT commodity, base_price, current_price, global_supply, global_demand, last_updated_tick FROM sim_commodity_prices ORDER BY commodity ASC`);
+  const agentsRes = await db.query(`SELECT * FROM sim_agents ORDER BY id ASC`);
+  const grovesRes = await db.query(`SELECT id, cell_id, dragon_name, power_domain, COALESCE(seal_strength, 100)::int AS seal_strength FROM sim_sacred_groves ORDER BY id ASC`);
+  const wardsRes = await db.query(`SELECT id, cell_id, flow_id, path_name, is_charged, COALESCE(last_triggered_tick, 0)::int AS last_triggered_tick, COALESCE(recharge_ticks, 30)::int AS recharge_ticks FROM sim_ancient_path_wards ORDER BY id ASC`);
+  const shipmentsRes = await db.query(`SELECT * FROM sim_trade_shipments ORDER BY id ASC`);
+  const citizensRes = await db.query(`SELECT * FROM population_demographics ORDER BY citizen_id ASC`);
+  const cohortsRes = await db.query(`SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count FROM population_cohorts WHERE count > 0`);
+  const cohCrewRes = await db.query(`SELECT burg_id, profession, COALESCE(SUM(count), 0)::int AS cnt FROM population_cohorts WHERE profession IN ('Merchant Factor','Merchant Trader','Caravan Drover','Caravan Guard','Sailor','Aether-Crew') AND age_band='ADULT' AND allegiance='CIVILIAN' AND count > 0 GROUP BY burg_id, profession ORDER BY burg_id ASC, profession ASC`);
+  const tagsRes = await db.query(`SELECT cell_id, tags FROM sim_cell_tags WHERE z_layer = 0 ORDER BY cell_id ASC`);
+  const npcRes = await db.query(`SELECT *, (updated_at >= NOW() - INTERVAL '1 day') AS recent FROM sim_npc_instances ORDER BY id ASC`);
+  const layersRes = await db.query(`SELECT cell_id, rx, ry, z_layer, npcs, props, features FROM sim_sector_layers ORDER BY cell_id, rx, ry, z_layer`);
+  const eventsRes = await db.query(`SELECT id, tick, type, message, tier, lore_date, burg_id, cell_id, faction_id, outlaw_id FROM sim_events ORDER BY id ASC`);
+  const storylinesRes = await db.query(`SELECT id, scale, state, cell_id, rx, ry, z, rule_id, question, stakes, actor_ids, hook, clock, clock_max, resolved_tick FROM storylines ORDER BY id ASC`);
+  const schedRes = await db.query(`SELECT id, due_tick, due_minute, kind, payload, created_tick, fired_tick FROM scheduled_events ORDER BY id ASC`);
+  const standingRes = await db.query(`SELECT subject_ref, party_ref, value, reasons FROM standing`);
 
   const rivers = new Map<number, StaticRiverMeta>();
   for (const r of riversRes.rows) {
@@ -1029,19 +987,7 @@ export async function commitInMemoryDay(
 ): Promise<{ counts: Record<string, number>; rejected: RejectedDelta[]; promotedCount: number }> {
   const se = result.sideEffects;
   if (se.yearlyAgingAdultMap) {
-    await ageCohortsYearly(db, se.yearlyAgingAdultMap);
-  }
-  if (se.cohortGrowthOps.length > 0) {
-    await adjustCohortsBatch(db, se.cohortGrowthOps);
-  }
-  if (se.cohortRetireReqs.length > 0) {
-    await retireFromCohortsBatch(db, se.cohortRetireReqs);
-  }
-  if (se.cohortRetrainReqs.length > 0) {
-    await retrainCohortsBatch(db, se.cohortRetrainReqs);
-  }
-  for (const z of se.zeroBurgsPrePromote) {
-    await zeroBurgsCohorts(db, z.burgIds, z.status, z.motivation);
+    await ageCitizensYearly(db, se.yearlyAgingAdultMap, tick);
   }
 
   const maps: SyntheticIdMaps = {
@@ -1071,9 +1017,29 @@ export async function commitInMemoryDay(
 
   const counts: Record<string, number> = {};
   const rejected: RejectedDelta[] = [];
+  let burgOpsCommitted = false;
+  const commitBurgSideEffects = async () => {
+    if (burgOpsCommitted) return;
+    burgOpsCommitted = true;
+    if (se.cohortGrowthOps.length > 0) {
+      await birthCitizensBatch(db, se.cohortGrowthOps, tick);
+    }
+    if (se.cohortRetireReqs.length > 0) {
+      await retireCitizensBatch(db, se.cohortRetireReqs, tick);
+    }
+    if (se.cohortRetrainReqs.length > 0) {
+      await retrainCitizensBatch(db, se.cohortRetrainReqs, tick);
+    }
+    for (const z of se.zeroBurgsPrePromote) {
+      await zeroBurgsCohorts(db, z.burgIds, z.status, z.motivation);
+    }
+  };
 
   for (const [stepName, rawDeltas] of Object.entries(result.stepDeltas)) {
-    if (!rawDeltas || rawDeltas.length === 0) continue;
+    if (!rawDeltas || rawDeltas.length === 0) {
+      if (stepName === "burgOperations") await commitBurgSideEffects();
+      continue;
+    }
 
     const created = se.stepCreatedIds[stepName];
     const preMaxByKey = new Map<keyof StepCreatedSyntheticIds, number>();
@@ -1110,7 +1076,10 @@ export async function commitInMemoryDay(
         }
       }
     }
+
+    if (stepName === "burgOperations") await commitBurgSideEffects();
   }
+  await commitBurgSideEffects();
 
   for (const z of se.zeroBurgsPost) {
     await zeroBurgsCohorts(db, z.burgIds, z.status, z.motivation);

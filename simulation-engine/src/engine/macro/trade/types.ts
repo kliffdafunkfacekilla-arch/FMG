@@ -8,6 +8,12 @@ import type {
 import type { CommodityCategory } from "../../economy/factionSpecialties.js";
 import type { PromoteBatchSpec } from "../../lod/promote.js";
 
+/**
+ * Crew a town offers per logistics trade a day: its first citizens of that trade at home (the 8 it always offered
+ * and the 6 that were promoted out of the trade groups before every worker had a record).
+ */
+export const CREW_PER_TRADE = 14;
+
 export interface TradeCaravanLog {
   sourceBurgId: number;
   sourceBurgName: string;

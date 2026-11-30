@@ -46,6 +46,8 @@ const QUERY_CEILINGS: Record<string, number> = {
   burgExpansion: 20,
   cultureReligion: 22,
   market: 10,
+  lives: 40,
+  regionalPlots: 15,
 };
 const DEFAULT_STEP_CEILING = 120;
 

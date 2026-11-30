@@ -18,6 +18,7 @@ export interface ActionInput {
   combatType?: ("melee" | "ranged") | undefined;
   isStealthed?: boolean | undefined;
   sneakAttack?: boolean | undefined;
+  useActiveDefense?: boolean | undefined;
   stance?: ClashStance | undefined;
   otherSpeakersCount?: number | undefined;
   alreadySpokenToTargetThisRound?: boolean | undefined;

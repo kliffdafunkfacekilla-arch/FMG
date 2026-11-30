@@ -1,5 +1,6 @@
 import { DAYS_PER_YEAR } from "../../canon/calendar.js";
 import type { CohortKey } from "../../entities/population.js";
+import type { RetireRequest } from "../../entities/citizens.js";
 import {
   ADULT_PROFESSIONS,
   ADULT_TRADE_MAP,
@@ -139,7 +140,7 @@ export function stepBurgPopulationLedger(opts: {
   departedDead: number;
   departedLeft: number;
   cohortGrowthOps: Array<CohortKey & { delta: number }>;
-  cohortRetireReqs: Array<{ burgId: number; people: number }>;
+  cohortRetireReqs: RetireRequest[];
   emptiedFamineBurgs: number[];
   emptiedRuinedBurgs: number[];
   workforceDirtyBurgs: Set<number>;
@@ -262,7 +263,8 @@ export function stepBurgPopulationLedger(opts: {
     starveRetirePeople += ledger.unit;
   }
   if (starveRetirePeople > 0) {
-    cohortRetireReqs.push({ burgId: burg.burgId, people: starveRetirePeople });
+    // Who dies: the poor when the town went hungry today, otherwise the old.
+    cohortRetireReqs.push({ burgId: burg.burgId, people: starveRetirePeople, reason: (starvationDeaths || 0) > naturalDeaths ? "famine" : "death" });
     workforceDirtyBurgs.add(burg.burgId);
   }
 
@@ -278,7 +280,7 @@ export function stepBurgPopulationLedger(opts: {
   const retiring = Math.floor(departurePool / ledger.unit);
   if (retiring > 0) {
     departurePool -= retiring * ledger.unit;
-    cohortRetireReqs.push({ burgId: burg.burgId, people: retiring * ledger.unit });
+    cohortRetireReqs.push({ burgId: burg.burgId, people: retiring * ledger.unit, reason: "departure" });
     workforceDirtyBurgs.add(burg.burgId);
   }
 

@@ -112,33 +112,39 @@ export async function migrate(
   const migrations = parseForwardMigrations(dir);
 
   return withDbClient(db, async (client) => {
-    await ensureSchemaVersionTable(client);
-    const appliedRes = await client.query(`SELECT version FROM schema_version ORDER BY version ASC`);
-    const appliedSet = new Set<number>(appliedRes.rows.map((r: any) => Number(r.version)));
+    const MIGRATE_LOCK_KEY = 73829104;
+    await client.query(`SELECT pg_advisory_lock($1)`, [MIGRATE_LOCK_KEY]);
+    try {
+      await ensureSchemaVersionTable(client);
+      const appliedRes = await client.query(`SELECT version FROM schema_version ORDER BY version ASC`);
+      const appliedSet = new Set<number>(appliedRes.rows.map((r: any) => Number(r.version)));
 
-    const appliedNow: number[] = [];
-    for (const m of migrations) {
-      if (appliedSet.has(m.version)) continue;
-      if (m.noTransaction) {
-        await client.query(m.sql);
-        await client.query(`INSERT INTO schema_version (version, name) VALUES ($1, $2)`, [m.version, m.name]);
-      } else {
-        await client.query("BEGIN");
-        try {
+      const appliedNow: number[] = [];
+      for (const m of migrations) {
+        if (appliedSet.has(m.version)) continue;
+        if (m.noTransaction) {
           await client.query(m.sql);
           await client.query(`INSERT INTO schema_version (version, name) VALUES ($1, $2)`, [m.version, m.name]);
-          await client.query("COMMIT");
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw new Error(`Migration ${m.filename} failed: ${(err as any)?.message || err}`);
+        } else {
+          await client.query("BEGIN");
+          try {
+            await client.query(m.sql);
+            await client.query(`INSERT INTO schema_version (version, name) VALUES ($1, $2)`, [m.version, m.name]);
+            await client.query("COMMIT");
+          } catch (err) {
+            await client.query("ROLLBACK").catch(() => {});
+            throw new Error(`Migration ${m.filename} failed: ${(err as any)?.message || err}`);
+          }
         }
+        appliedSet.add(m.version);
+        appliedNow.push(m.version);
       }
-      appliedSet.add(m.version);
-      appliedNow.push(m.version);
-    }
 
-    const maxRes = await client.query(`SELECT COALESCE(MAX(version), 0)::int AS v FROM schema_version`);
-    return { applied: appliedNow, currentVersion: Number(maxRes.rows[0]?.v ?? 0) };
+      const maxRes = await client.query(`SELECT COALESCE(MAX(version), 0)::int AS v FROM schema_version`);
+      return { applied: appliedNow, currentVersion: Number(maxRes.rows[0]?.v ?? 0) };
+    } finally {
+      await client.query(`SELECT pg_advisory_unlock($1)`, [MIGRATE_LOCK_KEY]).catch(() => {});
+    }
   });
 }
 

@@ -16,10 +16,14 @@ const storyRouter = Router();
  */
 storyRouter.get("/desk", async (req: Request, res: Response): Promise<void> => {
   try {
-    const cellId = Number(req.query.cellId ?? req.query.cell ?? 30627) || 30627;
+    const cellId = Number(req.query.cellId ?? req.query.cell ?? 30627);
     const rx = req.query.rx !== undefined ? Number(req.query.rx) : 50;
     const ry = req.query.ry !== undefined ? Number(req.query.ry) : 50;
     const z = req.query.z !== undefined ? Number(req.query.z) : 0;
+    if (!Number.isInteger(cellId) || cellId <= 0 || !Number.isInteger(rx) || !Number.isInteger(ry) || !Number.isInteger(z)) {
+      res.status(400).json({ success: false, error: "Invalid cellId or sector coordinates." });
+      return;
+    }
 
     const result = await listDeskProposals(pool, { cellId, rx, ry, z });
     res.json({

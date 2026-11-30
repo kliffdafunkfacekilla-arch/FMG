@@ -118,8 +118,17 @@ async function main() {
   const pgDumpBin = resolvePgBin("pg_dump");
 
   const metaBefore = await readMetadata();
+  const u = new URL(connStr);
+  const pgEnv = {
+    ...process.env,
+    PGHOST: u.hostname || "localhost",
+    PGPORT: u.port || "5432",
+    PGUSER: decodeURIComponent(u.username || "postgres"),
+    PGPASSWORD: decodeURIComponent(u.password || ""),
+    PGDATABASE: u.pathname.replace(/^\//, "") || "postgres",
+  };
   console.log(`[saveWorld] Dumping world + world_clock (tick=${metaBefore.tick}, schema=${metaBefore.schemaVersion}) to ${dumpPath}...`);
-  const res = spawnSync(pgDumpBin, ["-Fc", "-f", dumpPath, connStr], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const res = spawnSync(pgDumpBin, ["-Fc", "-f", dumpPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: pgEnv });
   if (res.error) {
     throw new Error(`Failed to launch pg_dump: ${res.error.message}`);
   }

@@ -1,10 +1,8 @@
 import pool from "../db/pool";
-import { runCalendarAgent } from "./agents/calendarAgent";
 import { loadCalendar } from "./macro/calendar/load.js";
 import { zeroBurgsCohorts } from "./entities/population.js";
 import { stepCalendar } from "./macro/calendar/step.js";
 import { fireDueScheduledEvents } from "./clock/scheduler.js";
-import { runWeatherAgent } from "./agents/weatherAgent";
 import { loadWeather } from "./macro/weather/load.js";
 import { stepWeather } from "./macro/weather/step.js";
 import { runBurgOperationsAgent } from "./agents/burgOperationsAgent";
@@ -13,7 +11,6 @@ import { runFactionPlanningAgent } from "./agents/factionPlanningAgent";
 import { runWardenAgent } from "./agents/wardenAgent";
 import { runCultistAgent } from "./agents/cultistAgent";
 import { runMandateAgent } from "./agents/mandateAgent";
-import { runEncounterAgent } from "./agents/encounterAgent";
 import { loadEncounter } from "./macro/encounter/load.js";
 import { stepEncounter } from "./macro/encounter/step.js";
 import { runChroniclerAgent } from "./agents/chroniclerAgent";
@@ -27,7 +24,6 @@ import { stepKnowledge } from "./macro/knowledge/step.js";
 import { KNOWLEDGE_INTERVAL_DAYS } from "./macro/knowledge/rules.js";
 import { stepRegionalPlots } from "./macro/regionalPlots/step.js";
 import { runInterFactionTradeEngine } from "./economy/interFactionTradeEngine";
-import { runTrophicEcologyAgent } from "./agents/trophicEcologyAgent";
 import { loadEcology } from "./macro/ecology/load.js";
 import { stepEcology } from "./macro/ecology/step.js";
 import { loadNpcRoutines } from "./macro/npcRoutines/load.js";
@@ -216,8 +212,9 @@ async function runTick(): Promise<TickResult> {
                 const snap = await loadWeather(client, tick, cal.season, cal.dayOfMonth, loreDate, cal.isShadowWeek);
                 for (const d of stepWeather(snap, { random: Math.random })) emit(d);
             });
-            const focusedCells = await getFocusedCellIds(client);
+            let focusedCells = new Set<number>();
             await step('ecology', async (emit) => {
+                focusedCells = await getFocusedCellIds(client);
                 const snap = await loadEcology(client, tick, cal.season, loreDate, {
                     month: cal.month,
                     monthName: cal.monthName,
@@ -311,7 +308,7 @@ async function runTick(): Promise<TickResult> {
                 const clocks = await advanceThreadClocks(client, tick, loreDate);
                 // With no party in play, a calm town (unrest < 50) carries an arc's beat itself, so arcs can
                 // advance and resolve; in a troubled town the beat fails. Arcs used to fail every time.
-                const autonomous = String((await client.query(`SELECT mode FROM world_clock WHERE id = 1`).catch(() => ({ rows: [] as any[] }))).rows[0]?.mode || "live") === "live";
+                const autonomous = String((await client.query(`SELECT mode FROM world_clock WHERE id = 1`)).rows[0]?.mode || "live") === "live";
                 for (const ended of clocks.worldDeltasApplied) {
                     let outcome: "party" | "expired" = "expired";
                     if (autonomous && ended.burgId) {
@@ -335,10 +332,12 @@ async function runTick(): Promise<TickResult> {
             });
 
             // 11. The Reaper: a burg with nobody left stays as a ruin, stripped of its agents and assets
-            await step('reaper', async (emit) => {
+            await step('reaper', async () => {
                 const snap = await loadReaper(client, tick);
                 const out = stepReaper(snap);
-                for (const d of out.deltas) emit(d);
+                if (out.deltas.length > 0) {
+                    await flushStepDeltas(client, 'agent:reaper', tick, out.deltas);
+                }
                 if (out.ruinedBurgIds.length > 0) {
                     await zeroBurgsCohorts(client, out.ruinedBurgIds, "DEPARTED", "Abandoned a ruined settlement.");
                 }

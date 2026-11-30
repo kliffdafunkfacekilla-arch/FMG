@@ -33,14 +33,24 @@ export const rulesRouter = Router();
  */
 rulesRouter.post('/roll', (req: Request, res: Response) => {
   try {
-    const { count = 1, sides = 12, modifier = 0, advantage = false, disadvantage = false, dc } = req.body;
+    const rawCount = req.body?.count ?? 1;
+    const rawSides = req.body?.sides ?? 12;
+    const rawMod = req.body?.modifier ?? 0;
+    const { advantage = false, disadvantage = false, dc } = req.body || {};
+    const count = Number(rawCount);
+    const sides = Number(rawSides);
+    const modifier = Number(rawMod);
+    const dcNum = dc !== undefined ? Number(dc) : undefined;
+    if (!Number.isInteger(count) || count <= 0 || !Number.isInteger(sides) || sides <= 0 || !Number.isFinite(modifier) || (dcNum !== undefined && !Number.isFinite(dcNum))) {
+      return res.status(400).json({ success: false, error: 'Invalid dice count, sides, modifier, or dc.' });
+    }
 
     if (sides === 12 && count === 1) {
       const d12Res = rollD12(!!advantage, !!disadvantage);
       const total = d12Res.final + modifier;
-      const passed = dc !== undefined ? total >= dc : undefined;
-      const diff = dc !== undefined ? total - dc : undefined;
-      const pips = dc !== undefined
+      const passed = dcNum !== undefined ? total >= dcNum : undefined;
+      const diff = dcNum !== undefined ? total - dcNum : undefined;
+      const pips = dcNum !== undefined
         ? evaluateRollPips(d12Res.final, !!passed)
         : { isStar: d12Res.isStar, isPainfulLesson: d12Res.isPainfulLesson };
 
@@ -51,12 +61,12 @@ rulesRouter.post('/roll', (req: Request, res: Response) => {
         rollType: d12Res.type,
         modifier,
         total,
-        dc,
+        dc: dcNum,
         passed,
         difference: diff,
         isStar: pips.isStar, // Natural 12 on success
         isPainfulLesson: pips.isPainfulLesson, // Natural 1 on failure
-        log: `1d12 (${d12Res.rolls.join(', ')}) + ${modifier} = ${total}${dc !== undefined ? ` vs DC ${dc} -> ${passed ? 'PASSED' : 'FAILED'}` : ''}${pips.isStar ? ' ⭐ STAR (Growth)!' : ''}${pips.isPainfulLesson ? ' ⚡ PAINFUL LESSON (Failure Learning)!' : ''}`
+        log: `1d12 (${d12Res.rolls.join(', ')}) + ${modifier} = ${total}${dcNum !== undefined ? ` vs DC ${dcNum} -> ${passed ? 'PASSED' : 'FAILED'}` : ''}${pips.isStar ? ' ⭐ STAR (Growth)!' : ''}${pips.isPainfulLesson ? ' ⚡ PAINFUL LESSON (Failure Learning)!' : ''}`
       });
     }
 
@@ -78,8 +88,8 @@ rulesRouter.post('/roll', (req: Request, res: Response) => {
       sum,
       modifier,
       total,
-      dc,
-      passed: dc !== undefined ? total >= dc : undefined,
+      dc: dcNum,
+      passed: dcNum !== undefined ? total >= dcNum : undefined,
       log: `${count}d${sides} [${rolls.join(', ')}] + ${modifier} = ${total}`
     });
   } catch (err: any) {
@@ -432,7 +442,10 @@ rulesRouter.post('/dread_check', (req: Request, res: Response) => {
 // =========================================================================
 rulesRouter.post('/loadout', (req: Request, res: Response) => {
   try {
-    const { maxStamina = 14, maxFocus = 11, equippedGear = [] } = req.body;
+    const { maxStamina = 14, maxFocus = 11, equippedGear = [] } = req.body || {};
+    if (!Array.isArray(equippedGear)) {
+      return res.status(400).json({ success: false, error: 'equippedGear must be an array.' });
+    }
 
     let staminaFees = 0;
     let focusFees = 0;

@@ -57,7 +57,8 @@ export function stepTowardCellPure(
   const dy = tgt.y - cur.y;
   const dist = Math.hypot(dx, dy);
   if (dist <= stepDistance) {
-    return { nextCellId: targetCellId, arrived: true };
+    const collision = opposingByCell?.get(targetCellId)?.[0] ?? null;
+    return { nextCellId: targetCellId, arrived: true, collidedWith: collision };
   }
 
   const nextX = cur.x + (dx / dist) * stepDistance;

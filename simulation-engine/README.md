@@ -9,13 +9,11 @@ The **Ostraka Simulation Engine** is the independent backend macro- and meso-lay
 1. **Simulates 1 Day per Tick**:
    - The master orchestrator (`src/engine/masterOrchestrator.ts`) advances time by 1 in-game day per tick across the 589-day canon year (12 months of 48 days, then the 13 days of Shadowfall). Year length, the eight seasons and Cruorbus's faces come from `src/engine/canon/calendar.ts`; every agent reads them from there.
 2. **Economic & Demographics Processing**:
-   - Manages 352 unique burgs across 10,000+ hexagonal cells.
-   - Populates and computes wealth, food, and unrest for over 207,000 citizens organized into a strict **12-to-1 worker ratio** (`unit_size = 12`) in `population_demographics`.
+   - Manages 189 burgs across 58,091 pack cells (`81,265` total rows including ocean in `sim_cells`, `WORLD_SCALE = 0.25`).
+   - Computes wealth, food, and unrest in `sim_burg_economy`, with Stage 2 citizen ledger conservation across `population_cohorts` and `population_demographics` organized in groups of **12** (`unit_size = 12`).
    - Tracks a 3-tiered crafting economy: raw materials (wood, ore, fiber), refined goods (lumber, steel, textiles), and regional trade inventories.
-3. **The 714 Paragons**:
-   - 337 Civic Paragons (Mayors, Town Reeves, Headmen).
-   - 337 Security Paragons (Watch Commanders, Marshals, Wardens).
-   - Autonomous Underworld Crime Lords (e.g. Master of the Cloud Fleet, Corsair Queen Lyra Ghostwind).
+3. **Unique Paragons (`sim_paragons`)**:
+   - Civic Paragons (Mayors, Town Reeves, Headmen), Security Paragons (Watch Commanders, Marshals, Wardens), and Underworld Crime Lords.
    - Paragons apply localized trait multipliers (Agrarian, Corrupt, Disciplined, Industrialist) that directly alter economic yields, unrest, and law enforcement.
 4. **Underworld Cartels & Fringe Factions**:
    - Independent syndicates (The Obsidian Cartel, The Otter Mafia, The Ghostwind Raiders, The Free Sky-Barons, The Gilded Compass, and the Ivory Fleet) siphon unrest and manpower from failing burgs.
@@ -23,8 +21,8 @@ The **Ostraka Simulation Engine** is the independent backend macro- and meso-lay
    - Turf wars erupt when rival cartels contest the same burg, resolved by comparing cartel manpower.
    - Grind Canyon Corps and Hedge Wizards operate unsanctioned delves and illicit charm markets.
 5. **Faction Utility AI**:
-   - Macro factions evaluate 40+ strategic options (Declare War, Commission Wonders, Form Alliances, Trade Embargos) using dynamic utility scoring.
-   - Grand strategy runs on staggered bureaucratic turns (`tick % 10`) to allow markets to settle.
+   - 27 sovereign factions evaluate 40+ strategic options (Declare War, Commission Wonders, Form Alliances, Trade Embargos) using dynamic utility scoring.
+   - Grand strategy runs on monthly canon turns (`tick % DAYS_PER_MONTH === 0`, i.e., every 48 days) so markets can settle.
 6. **3-Layer Sector & Sub-Map Generator**:
    - Synthesizes 256x256 tactical maps on demand:
      - `Layer -1`: Underworld, cellars, storm drains, smuggler flues, cartel dens.
@@ -38,20 +36,14 @@ The **Ostraka Simulation Engine** is the independent backend macro- and meso-lay
 
 Every execution of `/api/observer/tick` runs this exact agentic sequence:
 
-1. **`calendarAgent.ts`**: Advances the canon calendar (589-day year, 12 months, eight seasons) and Cruorbus's face.
-2. **`weatherAgent.ts`**: Computes temperature, precipitation, and chaos radiation fronts across the hex grid.
-3. **`burgOperationsAgent.ts`**: Computes production, food consumption, unrest, and wealth using bulk SQL operations.
-4. **`paragonPlanningAgent.ts`**: Executes personality-driven trait modifiers for local burg leaders.
-5. **`factionPlanningAgent.ts`**: Evaluates faction military, treasury, and geopolitical goals.
-6. **`cartelAgent.ts`**: Grows criminal syndicates, establishes subterranean lairs, and triggers turf wars.
-7. **`wardenAgent.ts` & `cultistAgent.ts`**: Metaphysical actors fighting over the 12 Dragon Seals:
-   - **The Grey Wardens (72 Total, ~6 per Prison)**: 1 Eyeless Elder + 5 Warden Sentinels defend each sacred dragon prison.
-   - **Eyeless Elders**: Veteran wardens (`age_ticks >= 80`, low corruption) undergo the sacred Rite of the Blind Seer to become `Eyeless_Elder` (`spark_tier = 'EYELESS_ELDER'`), channeling starlight leys (+7 seal repair bonus, high corruption resistance, granting elder guidance tags).
-   - **End-of-Life Kamikaze Sacrifice (`WARDEN_FINAL_SACRIFICE`)**: When terminally corrupted by primordial chaos (or in desperate defense when a seal falls <= 25%), Wardens choose martyrdom over madness. They detonate their soul-spark in a pure aether supernova, vaporizing all besieging cultists, clearing all local eco-blight, and reinforcing the dragon seal (+45%).
-   - **The Void Cults (288 Total, 4:1 Ratio)**: Exactly 4x the Warden population, balanced ~50/50: roughly ~144 secret infiltrators siphoning wealth in the burgs and ~144 active besiegers draining seals at the 12 dragon prisons.
-   - **World-Ending Apocalypse on Broken Seal**: If any sacred seal collapses to `0%`, the trapped Chaos Dragon awakens, triggering a realm-wide cataclysm (`WORLD_ENDING_APOCALYPSE`), spiking global unrest to 100%, and raining apocalyptic chaos fire.
-8. **`encounterAgent.ts`**: Roaming predators, prey herds, wayfarer caravans, and anomaly migrations.
-9. **`chroniclerAgent.ts`**: Commits historical milestones to `sim_events`.
+1. **`macro/calendar/` & `macro/weather/`**: Advances the canon calendar (589-day year, 12 months × 48, eight seasons), Cruorbus's face, temperature, precipitation, and storms.
+2. **`burgOperationsAgent.ts` & `macro/burgOperations/`**: Computes production, food consumption, unrest, wealth, and citizen ledger cohorts.
+3. **`paragonPlanningAgent.ts`**: Executes personality-driven trait modifiers for local burg leaders.
+4. **`factionPlanningAgent.ts`**: Evaluates faction military, treasury, and geopolitical goals across the 27 factions.
+5. **`cartelAgent.ts`**: Grows criminal syndicates, establishes subterranean lairs, and triggers turf wars.
+6. **`wardenAgent.ts` & `cultistAgent.ts`**: Metaphysical actors fighting over the 12 Dragon Seals (`72` Wardens vs `288` Void Cultists, triggers `WORLD_ENDING_APOCALYPSE` at 0%).
+7. **`macro/encounter/` & `macro/npcRoutines/`**: Roaming predators, prey herds, wayfarer caravans, and NPC schedules.
+8. **`chroniclerAgent.ts` & `macro/lives/`**: Commits historical milestones to `sim_events` and advances citizen life stories.
 
 ---
 
@@ -72,10 +64,10 @@ Every execution of `/api/observer/tick` runs this exact agentic sequence:
 ## 4. Observer Dashboard (Dual-LOD Live Visualization)
 
 The Observer runs at `http://localhost:5174` (via Vite) or `http://127.0.0.1:3000/` (Express static bundle):
-- **Immediate Continental 2D Map**: Renders all ~16,000 Voronoi continental cells with political borders, biomes, civil unrest, and trophic ecology layers.
+- **Immediate Continental 2D Map**: Renders all 58,091 pack cells (`81,265` total rows including ocean) with political borders, biomes, civil unrest, and trophic ecology layers.
 - **Interactive Cell Selection**: Click on any cell across the continent (or use the sidebar Cell Inspector) to immediately highlight that cell with a pulsing beacon.
 - **Picture-in-Picture Regional Simulation**: The clicked cell's 10,000-cell regional overland map floats in an interactive window on top of the world map.
-- **Dual-LOD Execution**: Watch predators hunt prey, merchant caravans travel paved highways, and smugglers navigate covert trails in the focused region while global ticks advance across the 19 nations worldwide.
+- **Dual-LOD Execution**: Watch predators hunt prey, merchant caravans travel paved highways, and smugglers navigate covert trails in the focused region while global ticks advance across the 27 factions worldwide.
 
 ---
 
@@ -111,11 +103,11 @@ npm run start
 # Launch the Observer Vite dev server with proxy (port 5174)
 npm run observer
 
-# Hard reset database and re-ingest data/Holgaland.json (server must be running)
-curl -X POST http://localhost:3000/api/observer/reset
+# Hard reset simulation tables from read-only world/Ostraka_full.map (server must be running)
+curl -X POST http://127.0.0.1:3000/api/observer/reset
 ```
 
-The server listens on `127.0.0.1` only. Set `HOST=0.0.0.0` to expose it to your network; the observer routes (including `reset`) have no authentication.
+The server listens on `127.0.0.1:3000` only. Set `HOST=0.0.0.0` to expose it to your network; the observer routes (including `reset`) have no authentication.
 
 ---
 
@@ -125,7 +117,7 @@ The server listens on `127.0.0.1` only. Set `HOST=0.0.0.0` to expose it to your 
 npm test
 ```
 
-This rebuilds `dist/` from scratch and runs all 24 suites in `run-tests.cjs`. The suites read the live PostgreSQL database, so Postgres must be running. The repo's pre-commit hook (`.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`) runs the same command for any commit touching `simulation-engine/`, and a failing test blocks the commit (AGENT_RULES rule 9).
+This rebuilds `dist/` from scratch and runs all 62 suites in `run-tests.cjs` against the isolated `fmg_test` database (`TEST_DATABASE_URL`, never mutating the live `postgres` world). PostgreSQL must be running. The repo's pre-commit hook (`.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`) runs the same command for any commit touching `simulation-engine/`, and a failing test blocks the commit (AGENT_RULES rule 9).
 
 | Suite | Checks |
 |---|---|

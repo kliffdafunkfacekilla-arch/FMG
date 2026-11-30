@@ -29,16 +29,16 @@ Per **Rule 3** of `AGENT_RULES.md`:
 |  - Autonomous Macro/Meso Engine                    - Tactical 256x256 WebGL/2D    |
 |  - PostgreSQL Source of Truth                      - Read-Only Projection of State|
 |  - Daily Master Tick (1 Day = 1 Tick)              - Sector Survey & Telemetry    |
-|  - 714 Paragons & 207k Demographics                - Sub-Map Layer Navigation     |
+|  - 189 Burgs, 27 Factions, Cohorts + Notables      - Sub-Map Layer Navigation     |
 |  - Cartels, Lairs, Military Squads                 - Live 4-Player AI Session HUD |
 +-----------------------------------------------------------------------------------+
 |                                         |                                         |
 |                                         v                                         |
 |  PILLAR 3: B.R.U.T.A.L. GM ENGINE                  PILLAR 4: AI STORY DIRECTOR    |
-|  - BrutalGM.ts & RulesEngine.ts                    - directorBridge.ts            |
+|  - BrutalGM.ts & customRulesEngine.ts              - directorBridge.ts (Ollama)   |
 |  - 12 Attributes, 4 Pools, 4 Senses                - Simulation State to Story Arc|
 |  - Opposed 1d12 Net Margin Resolution             - Free-Speech Intent Parser    |
-|  - Declarative Tag Reaction Matrix (17 Rules)      - Zero Invented Entities       |
+|  - Declarative Tag Reaction Matrix (23 Rules)      - Zero Invented Entities       |
 |  - Pure Mechanical Execution (Code does math)      - Feeds Events to `sim_events`  |
 +-----------------------------------------------------------------------------------+
 ```
@@ -61,8 +61,8 @@ The world of Ostraka is organized into a strictly nested 3-tier fractal hierarch
 ```
 
 1. **Global Layer (Macro Continental LOD)**:
-   - ~16,000 Voronoi polygonal cells (`sim_cells`).
-   - Runs continually across the entire world: 589-day calendar (12 Dragon Months + 13-day Shadowfall), continental weather, sovereign geopolitics, macro burg supply chains, 12 flowing Chaos Leys, and 12 Sacred Groves / Dragon Prisons.
+   - 58,091 pack cells (81,265 total rows in `sim_cells` including ocean), 189 burgs, 27 sovereign factions (`WORLD_SCALE = 0.25`).
+   - Runs continually across the entire world: 589-day calendar (12 Dragon Months × 48 + 13-day Shadowfall), continental weather, sovereign geopolitics, macro burg supply chains, 12 flowing Chaos Leys, and 12 Sacred Groves / Dragon Prisons.
 
 2. **Regional Layer (Meso LOD - 10,000 Cells per Global Cell)**:
    - Every Global Cell breaks down into an overland map of **exactly 10,000 regional cells** ($100 \times 100$ grid: `rx: 0..99, ry: 0..99`, centered at `(50, 50)`).
@@ -83,25 +83,25 @@ The world of Ostraka is organized into a strictly nested 3-tier fractal hierarch
 ### Pillar 1: The Simulation Engine (`simulation-engine/`)
 The simulation engine runs in the background, pure state-in, state-out:
 - **Time & Calendar**: 589-day year with 12 Dragon Months (48 days each) and a 13-day intercalary eclipse ("Shadowfall") outside the months.
-- **Economy**: 352 burgs gather raw materials, refine them into goods, feed populations, and trade via inter-faction routes.
-- **Demographics**: 207,000+ named citizens in `population_demographics` (12:1 ratio) with individual trades and motivations.
-- **Paragons**: 714 unique civic leaders, watch captains, and underworld bosses.
+- **Economy**: 189 burgs gather raw materials, refine them into goods, feed populations, and trade via inter-faction routes.
+- **Demographics**: Citizen ledger (`population_demographics` + `population_cohorts`, `unit_size = 12`, `WORLD_SCALE = 0.25`) with individual trades, lineages, and life stories (`sim_life_events`).
+- **Paragons**: Unique civic leaders, watch captains, and underworld bosses (`sim_paragons`).
 
 ### Pillar 2: The Observer Dashboard (`simulation-engine/src/observer/`)
-- Embedded React & Vite dashboard on `http://localhost:5174/` (and port 3000).
+- Embedded React & Vite dashboard on `http://127.0.0.1:5174/` (proxying Express API at `http://127.0.0.1:3000/`).
 - Pure visualizer: reads data from `GET /api/dm/sector_layer`.
 - 256x256 Tactical Grid with live party member tokens, health bars, and real-time turn step execution.
 
-### Pillar 3: B.R.U.T.A.L. Game Master Engine (`BrutalGM.ts` & `RulesEngine.ts`)
+### Pillar 3: B.R.U.T.A.L. Game Master Engine (`BrutalGM.ts` & `customRulesEngine.ts`)
 - **12 Attributes**: Might, Endurance, Finesse, Reflex, Vitality, Fortitude, Knowledge, Logic, Awareness, Intuition, Charm, Willpower.
 - **4 Derived Resource Pools**: Health, Composure, Stamina, Focus.
 - **4 Derived Senses & Static Guards**: Perception, Speed (Dodge Guard), Stealth, Balance (Footing Guard).
 - **Contested 1d12 Net Margin Resolution**:
-  $$\text{Net Margin} = (\text{Attacker } 1d12 + \text{Stat}) - (\text{Defender } 1d12 + \text{Stat / Guard})$$
+  $$\text{Net Margin} = (\text{Attacker } 1d12 + \text{Stat} + \text{Weapon}) - (\text{Guard or Active Defense } 1d12 + \text{Stat} + \text{Armor})$$
   - $\text{Margin} < 0$: Defender parries/dodges.
   - $\text{Margin} = 0$: **The Clash** (resolved via the 6 combat stances: Press, Hold, Maneuver, Trick, Feint, Disengage).
-  - $\text{Margin} \ge 1$: Attacker lands hit with capacity loss and energy shredding.
-- **Declarative Tag Matrix Engine**: 17 multi-target rules (fire ignition, water dousing, electrical arcs, cold thermal shock, structural collapses, lockpicking, bribery, intimidation, acoustic lures).
+  - $\text{Margin} \ge 1$: Attacker lands hit with capacity loss and owed energy (`Come-Down`).
+- **Declarative Tag Matrix Engine**: 23 multi-target rules (fire ignition, water dousing, electrical arcs, cold thermal shock, structural collapses, lockpicking, bribery, intimidation, acoustic lures, and tactical furniture/prop affordances).
 
 ### Pillar 4: The AI Story Director (`directorBridge.ts`)
 - **Zero Invented Entities**: The AI director never hallucinates fake map elements. It reads live simulation trouble (`sim_burg_economy`) and real sector assets, creating emergent story threads that anchor to existing citizens and containers.
@@ -114,14 +114,14 @@ The simulation engine runs in the background, pure state-in, state-out:
 
 | Table Name | Purpose |
 |---|---|
-| `sim_burg_economy` | Economic metrics, wealth, food, unrest, and urbanization tier for 352 burgs. |
-| `population_demographics` | 207,000+ individual citizens with names, species, professions, and traits (12:1 ratio). |
-| `sim_paragons` | 714 unique civic leaders, military commanders, and underworld crime lords. |
+| `sim_burg_economy` | Economic metrics, wealth, food, unrest, and urbanization tier for 189 burgs. |
+| `population_demographics` | Citizen ledger (`unit_size = 12`) with names, species, professions, life stories, and cohorts (`population_cohorts`). |
+| `sim_paragons` | Unique civic leaders, military commanders, and underworld bosses. |
 | `sim_fringe_lairs` | Active vice dens, black markets, and smuggler hideouts. |
 | `sim_sector_layers` | Cached 256x256 tactical maps for layers -1, 0, and +1 per cell. |
 | `sim_events` | Chronicler table logging all world history, war declarations, and player deeds. |
-| `sim_factions` | Grand geopolitical factions, sovereign borders, and alliances. |
-| `sim_cells` | Hexagonal map cells with biomes, elevation, moisture, and road masks. |
+| `sim_factions` | 27 grand geopolitical factions, sovereign borders, and alliances. |
+| `sim_cells` | 58,091 pack cells (81,265 total with ocean) with biomes, elevation, moisture, and road masks. |
 | `sim_calendar` | Master cosmological calendar, dragon months, moon phase, and season. |
 | `sim_sacred_groves` | The 12 dragon prisons anchoring the chaos flows. |
 | `sim_player_character` | Persistent party character stats, stance, inventory, and health pools. |

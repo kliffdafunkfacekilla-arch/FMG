@@ -7,7 +7,8 @@ import { VERGE_COORD } from "../engine/canon/dragonPrisons.js";
 import { addCellTags, loadCellTagMap } from "../engine/cellTags.js";
 import { getBurgCohortWorkforce } from "../engine/entities/population.js";
 import { readWorldClock, setClockRunning } from "../engine/clock/clock.js";
-import { enqueueCommand, isWorkerActive, waitForCommand } from "../worker/commands.js";
+import { enqueueCommand, isWorkerActive, waitForCommand, WORKER_LOCK_KEY } from "../worker/commands.js";
+import { clearActiveRegionsCache } from "./regionalRouter.js";
 
 const observerRouter = Router();
 type Db = { query: (text: string, params?: any[]) => Promise<any> };
@@ -663,12 +664,23 @@ observerRouter.get("/filtered_events", async (req, res) => {
         query += ` AND (message ILIKE $${params.length} OR type ILIKE $${params.length})`;
       }
     }
+    if (cell_id !== undefined) {
+      const cellIdNum = Number(cell_id);
+      if (!Number.isInteger(cellIdNum) || cellIdNum <= 0) {
+        return res.status(400).json({ error: "Invalid cell_id" });
+      }
+      params.push(cellIdNum);
+      query += ` AND cell_id = $${params.length}`;
+    }
+
     if (tier && tier !== 'ALL') {
       params.push(tier);
       query += ` AND tier = $${params.length}`;
     }
 
-    query += ` ORDER BY id DESC LIMIT ${Math.min(Number(limit), 300)}`;
+    const safeLimit = Math.max(1, Math.min(300, Math.floor(Number(limit) || 150)));
+    params.push(safeLimit);
+    query += ` ORDER BY id DESC LIMIT $${params.length}`;
 
     const eventsRes = await pool.query(query, params);
     res.json({ events: eventsRes.rows });
@@ -749,8 +761,8 @@ observerRouter.get("/chaos_flows", async (req, res) => {
 
     const flows = flowsRes.rows.map(f => ({
       ...f,
-      waypoints: typeof f.waypoints === "string" ? JSON.parse(f.waypoints) : f.waypoints,
-      narrow_spots: typeof f.narrow_spots === "string" ? JSON.parse(f.narrow_spots) : f.narrow_spots,
+      waypoints: safeParseJson(f.waypoints, []),
+      narrow_spots: safeParseJson(f.narrow_spots, []),
       is_surging: Number(f.current_surge) >= 1.8,
       is_flooding: Number(f.current_surge) >= 2.4
     }));
@@ -773,6 +785,10 @@ observerRouter.get("/burg_citizens", async (req, res) => {
       return res.status(400).json({ error: "burg_id is required" });
     }
     const burgIdNum = Number(burg_id);
+    if (!Number.isInteger(burgIdNum) || burgIdNum <= 0) {
+      return res.status(400).json({ error: "Invalid burg_id" });
+    }
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 20)));
     const citizensRes = await pool.query(`
       SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation, traits, life_stage, age
       FROM population_demographics
@@ -781,7 +797,7 @@ observerRouter.get("/burg_citizens", async (req, res) => {
         CASE WHEN traits::text LIKE '%#%' THEN 0 ELSE 1 END,
         citizen_id ASC
       LIMIT $2
-    `, [burgIdNum, Math.min(Number(limit), 50)]);
+    `, [burgIdNum, safeLimit]);
 
     const paragonsRes = await pool.query(`
       SELECT id, name, title, traits, corruption_score
@@ -912,23 +928,28 @@ observerRouter.get("/metaphysics", async (req, res) => {
 
 // Trigger Controlled Instability Crises (Famine & Bandits, Chaos Surge & Abandonment, Hard Winter, Corrupt Leader Embargo, Border War)
 observerRouter.post("/trigger_crisis", async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { type, cellId: rawCellId, burgId: rawBurgId, intensity = 85 } = req.body;
     let cellId = Number(rawCellId) || 0;
     let burgId = Number(rawBurgId) || 0;
 
+    await client.query("BEGIN");
+    inTx = true;
+
     // Resolve cell/burg if only one provided
     if (burgId && !cellId) {
-      const bRes = await pool.query("SELECT cell_id FROM sim_burg_economy WHERE burg_id = $1", [burgId]);
+      const bRes = await client.query("SELECT cell_id FROM sim_burg_economy WHERE burg_id = $1", [burgId]);
       if (bRes.rows.length > 0) cellId = Number(bRes.rows[0].cell_id);
     } else if (cellId && !burgId) {
-      const bRes = await pool.query("SELECT burg_id FROM sim_burg_economy WHERE cell_id = $1", [cellId]);
+      const bRes = await client.query("SELECT burg_id FROM sim_burg_economy WHERE cell_id = $1", [cellId]);
       if (bRes.rows.length > 0) burgId = Number(bRes.rows[0].burg_id);
     }
 
     if (!cellId) cellId = 30627; // Excelsis Citadel (Avian Empire capital)
 
-    const calRes = await pool.query("SELECT tick, year, month_name, day_of_month FROM sim_calendar ORDER BY id DESC LIMIT 1");
+    const calRes = await client.query("SELECT tick, year, month_name, day_of_month FROM sim_calendar ORDER BY id DESC LIMIT 1");
     const row = calRes.rows[0];
     const tick = Number(row?.tick || 1);
     const loreDate = row ? `Year ${row.year}, ${row.month_name} Day ${row.day_of_month}` : `Year 31, Month 12, Day 40`;
@@ -942,7 +963,7 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         eventType = "CHAOS_SURGE";
         eventTier = "CRITICAL";
         // 1. Spike chaos zone intensity to 95
-        await pool.query(`
+        await client.query(`
           INSERT INTO sim_chaos_zones (cell_id, intensity, type)
           VALUES ($1, $2, 'PRIMORDIAL_CHAOS_SURGE')
           ON CONFLICT (cell_id, type) DO UPDATE SET intensity = EXCLUDED.intensity
@@ -950,7 +971,7 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
 
         // 2. Infect burg with unrest & blight
         if (burgId) {
-          await pool.query(`
+          await client.query(`
             UPDATE sim_burg_economy
             SET unrest = LEAST(100, unrest + 35),
                 health = GREATEST(10, health - 30),
@@ -967,18 +988,18 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         eventType = "HARSH_WINTER_FREEZE";
         eventTier = "MAJOR";
         // 1. Shift calendar to Dimfreeze, the deep-cold season
-        await pool.query(`
+        await client.query(`
           UPDATE sim_calendar
           SET season = 'Dimfreeze'
           WHERE id = (SELECT id FROM sim_calendar ORDER BY id DESC LIMIT 1)
         `);
 
         // 2. Drop cell temperature to sub-zero
-        await pool.query(`UPDATE sim_cells SET current_temp = -18 WHERE id = $1`, [cellId]);
+        await client.query(`UPDATE sim_cells SET current_temp = -18 WHERE id = $1`, [cellId]);
 
         // 3. Freeze burg granaries and food stores
         if (burgId) {
-          await pool.query(`
+          await client.query(`
             UPDATE sim_burg_economy
             SET food = GREATEST(0, (food * 0.4)::int),
                 unrest = LEAST(100, unrest + 20)
@@ -995,7 +1016,7 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         eventTier = "CRITICAL";
         // 1. Empty burg food
         if (burgId) {
-          await pool.query(`
+          await client.query(`
             UPDATE sim_burg_economy
             SET food = 0,
                 unrest = LEAST(100, unrest + 40),
@@ -1005,7 +1026,7 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         }
 
         // 2. Siphon 60 defectors into outlaw cartels
-        await pool.query(`
+        await client.query(`
           UPDATE sim_outlaw_factions
           SET manpower = manpower + 60
           WHERE id = (SELECT id FROM sim_outlaw_factions ORDER BY RANDOM() LIMIT 1)
@@ -1020,14 +1041,14 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         eventTier = "MAJOR";
         // 1. Corrupt the local mayor
         if (burgId) {
-          await pool.query(`
+          await client.query(`
             UPDATE sim_paragons
             SET corruption_score = 95
             WHERE burg_id = $1 AND title ILIKE '%Mayor%'
           `, [burgId]);
 
           // 2. Empty municipal treasury
-          await pool.query(`
+          await client.query(`
             UPDATE sim_burg_economy
             SET wealth = GREATEST(0, wealth - 400),
                 unrest = LEAST(100, unrest + 25)
@@ -1036,7 +1057,7 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         }
 
         // 3. Inject CompassEmbargo tag into sector features
-        await addCellTags(pool, cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
+        await addCellTags(client, cellId, ["#CompassEmbargo", "#TradeBlockaded"]);
 
         eventMessage = `⚖️ GILDED COMPASS TRADE EMBARGO: Local authorities in Cell #${cellId} were caught embezzling municipal treasury funds and defaulting on mercantile credit! The Gilded Compass has declared an immediate trade blockade, freezing commercial shipping!`;
         break;
@@ -1046,21 +1067,19 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
         eventType = "DECLARE_WAR";
         eventTier = "CRITICAL";
         // 1. Resolve real Ostraka sovereign factions (no dead Holgaland 1/2 fallback)
-        const { myFactionId, enemyFactionId } = await resolveBorderWarPair(pool, cellId);
+        const { myFactionId, enemyFactionId } = await resolveBorderWarPair(client, cellId);
         const fA = Math.min(myFactionId, enemyFactionId);
         const fB = Math.max(myFactionId, enemyFactionId);
 
         // 2. Set diplomacy to WAR with max tension
-        await pool.query(`
+        await client.query(`
           INSERT INTO sim_diplomacy (faction_a_id, faction_b_id, status, tension)
           VALUES ($1, $2, 'WAR', 100)
           ON CONFLICT (faction_a_id, faction_b_id) DO UPDATE SET status = 'WAR', tension = 100
         `, [fA, fB]);
 
-        const [fName1, fName2] = await Promise.all([
-          pool.query("SELECT name FROM sim_factions WHERE id = $1", [myFactionId]),
-          pool.query("SELECT name FROM sim_factions WHERE id = $1", [enemyFactionId])
-        ]);
+        const fName1 = await client.query("SELECT name FROM sim_factions WHERE id = $1", [myFactionId]);
+        const fName2 = await client.query("SELECT name FROM sim_factions WHERE id = $1", [enemyFactionId]);
 
         const n1 = fName1.rows[0]?.name || `Faction ${myFactionId}`;
         const n2 = fName2.rows[0]?.name || `Faction ${enemyFactionId}`;
@@ -1070,15 +1089,19 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
       }
 
       default:
+        await client.query("ROLLBACK");
+        inTx = false;
         return res.status(400).json({ error: `Unknown crisis type: ${type}` });
     }
 
     // Insert logged event
-    await pool.query(
+    await client.query(
       `INSERT INTO sim_events (tick, type, message, tier, cell_id, burg_id, lore_date)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [tick, eventType, eventMessage, eventTier, cellId, burgId || null, loreDate]
     );
+    await client.query("COMMIT");
+    inTx = false;
 
     res.json({
       success: true,
@@ -1094,8 +1117,11 @@ observerRouter.post("/trigger_crisis", async (req, res) => {
       }
     });
   } catch (err: any) {
+    if (inTx) await client.query("ROLLBACK").catch(() => {});
     console.error("Crisis trigger error:", err);
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -1112,16 +1138,38 @@ observerRouter.post("/reset", async (req, res) => {
   if (!useLegacyInProcessTick()) {
     await enqueueCommand(pool, "stop", {}).catch(() => {});
     await setClockRunning(pool, false).catch(() => {});
+    // Wait up to 5s for any in-flight tick to finish before dropping/recreating tables.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const c = await readWorldClock(pool).catch(() => null);
+      if (!c?.tick_in_progress) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const afterWait = await readWorldClock(pool).catch(() => null);
+    if (afterWait?.tick_in_progress) {
+      return res.status(429).json({ error: "Worker tick is still in progress; retry reset shortly." });
+    }
   }
   if (autoplayTimer) {
     clearInterval(autoplayTimer);
     autoplayTimer = null;
   }
 
+  const lockClient = await pool.connect();
+  let gotAdvisLock = false;
   resetInProgress = true;
   try {
+    const workerRunning = await isWorkerActive(pool).catch(() => false);
+    if (!workerRunning) {
+      const lockRes = await lockClient.query(`SELECT pg_try_advisory_lock($1) AS ok`, [WORKER_LOCK_KEY]);
+      gotAdvisLock = Boolean(lockRes.rows[0]?.ok);
+      if (!gotAdvisLock) {
+        return res.status(429).json({ error: "Another reset or worker tick holds the simulation lock." });
+      }
+    }
     console.log("[API] World reset requested...");
     const result = await resetWorld();
+    clearActiveRegionsCache();
     lastTickHealth = null;
     lastTickError = null;
     console.log("[API] World reset complete:", result.stats);
@@ -1130,6 +1178,10 @@ observerRouter.post("/reset", async (req, res) => {
     console.error("Reset error:", error.message);
     res.status(500).json({ error: error.message || "Reset failed" });
   } finally {
+    if (gotAdvisLock) {
+      await lockClient.query(`SELECT pg_advisory_unlock($1)`, [WORKER_LOCK_KEY]).catch(() => {});
+    }
+    lockClient.release();
     resetInProgress = false;
   }
 });

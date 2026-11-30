@@ -109,6 +109,33 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
   const [autoPlay, setAutoPlay] = useState<boolean>(false);
   const autoPlayRef = useRef<boolean>(false);
   autoPlayRef.current = autoPlay;
+  const zLayerRef = useRef<number>(zLayer);
+  zLayerRef.current = zLayer;
+  const sessionOpenedRef = useRef<boolean>(false);
+  const partyStepLoadingRef = useRef<boolean>(false);
+  partyStepLoadingRef.current = partyStepLoading;
+
+  const closePartySession = () => {
+    if (embedded || !sessionOpenedRef.current) return;
+    sessionOpenedRef.current = false;
+    fetch('/api/dm/party_session/close', { method: 'POST', keepalive: true }).catch(() => {});
+  };
+
+  const handleClose = () => {
+    setAutoPlay(false);
+    closePartySession();
+    onClose();
+  };
+
+  useEffect(() => {
+    if (embedded) return;
+    const onUnload = () => closePartySession();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      closePartySession();
+    };
+  }, [embedded]);
 
   const loadPartySession = async () => {
     try {
@@ -117,6 +144,7 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
         const data = await res.json();
         const s = data.sessionState;
         if (s && s.active && s.cellId === cellId && s.rx === rx && s.ry === ry) {
+          sessionOpenedRef.current = true;
           setPartySession(s);
           return;
         }
@@ -134,14 +162,17 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
       const res = await fetch('/api/dm/party_session/init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cellId, rx, ry, z: zLayer })
+        body: JSON.stringify({ cellId, rx, ry, z: zLayerRef.current })
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: any = null;
+      try { data = text ? JSON.parse(text) : null; } catch {}
       if (!res.ok) {
         setPartyError({ stage: data?.stage || 'party_init', message: data?.error || `Party session init failed (HTTP ${res.status})` });
         return;
       }
-      setPartySession(data.sessionState);
+      sessionOpenedRef.current = true;
+      setPartySession(data?.sessionState);
     } catch (err: any) {
       setPartyError({ stage: 'party_init', message: err.message || 'Failed to init party session' });
       console.error('Failed to init party session:', err);
@@ -151,7 +182,7 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
   };
 
   const stepPartySession = async () => {
-    if (partyStepLoading) return;
+    if (partyStepLoadingRef.current) return;
     setPartyStepLoading(true);
     setPartyError(null);
     try {
@@ -159,17 +190,19 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: any = null;
+      try { data = text ? JSON.parse(text) : null; } catch {}
       if (!res.ok) {
         setAutoPlay(false);
         setPartyError({ stage: data?.stage || 'party_step', message: data?.error || `Party step failed (HTTP ${res.status})` });
         return;
       }
-      setPartySession(data.sessionState);
-      if (data.sessionState?.activeStoryArc?.resolved) {
+      setPartySession(data?.sessionState);
+      if (data?.sessionState?.activeStoryArc?.resolved) {
         setAutoPlay(false);
       }
-      await loadLayer(zLayer);
+      await loadLayer(zLayerRef.current);
     } catch (err: any) {
       setAutoPlay(false);
       setPartyError({ stage: 'party_step', message: err.message || 'Failed to step party session' });
@@ -178,6 +211,8 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
       setPartyStepLoading(false);
     }
   };
+  const stepPartySessionRef = useRef(stepPartySession);
+  stepPartySessionRef.current = stepPartySession;
 
   useEffect(() => {
     // Embedded (dashboard pane) has no GM console; init would reset the shared party session to this square.
@@ -188,12 +223,12 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
   useEffect(() => {
     if (!autoPlay) return;
     const interval = setInterval(() => {
-      if (autoPlayRef.current && !partyStepLoading) {
-        stepPartySession();
+      if (autoPlayRef.current && !partyStepLoadingRef.current) {
+        stepPartySessionRef.current();
       }
     }, 4000);
     return () => clearInterval(interval);
-  }, [autoPlay, partyStepLoading]);
+  }, [autoPlay]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spriteReady = useSpriteSheetImages();
@@ -433,7 +468,7 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
           playerPos: [128, 128]
         })
       });
-      const data = await res.json();
+      const data = res.ok ? await res.json() : { error: `Action failed (HTTP ${res.status})` };
       setActionResult(data);
     } catch (err: any) {
       setActionResult({ error: err.message || "Action arbitration failed" });
@@ -452,9 +487,9 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, cellId })
       });
-      const data = await res.json();
+      const data = res.ok ? await res.json() : { error: `Crisis trigger failed (HTTP ${res.status})` };
       setLastCrisisEvent(data.event || data);
-      await loadLayer(zLayer);
+      await loadLayer(zLayerRef.current);
     } catch (err: any) {
       setLastCrisisEvent({ error: err.message || "Crisis trigger failed" });
     } finally {
@@ -555,7 +590,7 @@ export const TacticalSandboxModal: React.FC<TacticalSandboxModalProps> = ({
             </div>
 
             <button
-              onClick={onClose}
+              onClick={handleClose}
               title={embedded ? 'Open the full tactical view with the GM console' : 'Close'}
               style={{
                 background: '#334155',

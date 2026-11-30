@@ -135,6 +135,6 @@ main()
   .then(() => pool.end().then(() => process.exit(0)))
   .catch(async (err) => {
     console.error("CIVIC FLAG TEST FAILED - COMMIT BLOCKED:", err.message || err);
-    await pool.end().catch(() => {});
+    await pool.end().catch(() => { });
     process.exit(1);
   });

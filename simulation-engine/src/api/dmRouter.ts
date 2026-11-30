@@ -1,5 +1,4 @@
 import express from 'express';
-import dotenv from 'dotenv';
 import zlib from 'zlib';
 import { BrutalGameMaster } from '../engine/rpg/BrutalGM.js';
 import pool from '../db/pool.js';
@@ -35,8 +34,7 @@ import { advanceEncounterRound } from '../engine/clock/encounterClock.js';
 import { applyMapOverlays, loadTileOverlays } from '../engine/micro/overlays.js';
 import { resyncMapCast } from '../engine/micro/mapCast.js';
 import { ensureBurgMicroCast } from '../engine/lod/promote.js';
-
-dotenv.config({ override: true });
+import { enqueueCommand, isWorkerActive, waitForCommand, WORKER_LOCK_KEY } from '../worker/commands.js';
 
 const router = express.Router();
 
@@ -405,34 +403,34 @@ router.post('/character/create', async (req, res) => {
  */
 router.post('/player/levelup', async (req, res) => {
   try {
-    const { branchId, grantFreeLevel, statBonus } = req.body;
+    const { branchId, statBonus } = req.body;
     const playerRes = await pool.query('SELECT * FROM sim_player_character ORDER BY id ASC LIMIT 1');
     if (playerRes.rows.length === 0) return void res.status(404).json({ error: 'Player not found' });
     const p = playerRes.rows[0];
 
-    let currentLevel = Number(p.level) || 1;
+    const currentLevel = Number(p.level) || 1;
     let currentSkillPoints = Number(p.skill_points) || 0;
 
-    if (grantFreeLevel) {
-      currentLevel += 1;
-      currentSkillPoints += 1;
-    }
-
     if (!branchId && !statBonus) {
-      // Just applying a level up or checking status
-      const updateRes = await pool.query(
-        'UPDATE sim_player_character SET level = $1, skill_points = $2 WHERE id = $3 RETURNING *',
-        [currentLevel, currentSkillPoints, p.id]
-      );
-      return void res.json({ success: true, character: enrichCharacter(updateRes.rows[0]) });
+      return void res.json({ success: true, character: enrichCharacter(p) });
     }
 
-    if (currentSkillPoints <= 0 && !grantFreeLevel) {
-      return void res.status(400).json({ error: 'No skill points available to spend.' });
+    const VALID_STATS = ['might', 'endurance', 'reflex', 'finesse', 'vitality', 'fortitude', 'knowledge', 'logic', 'awareness', 'intuition', 'charm', 'willpower'];
+    const wantsBranch = Boolean(branchId);
+    const wantsStat = Boolean(statBonus && VALID_STATS.includes(statBonus));
+    if (statBonus && !wantsStat) {
+      return void res.status(400).json({ error: `Invalid statBonus: ${statBonus}` });
+    }
+    const cost = (wantsBranch ? 1 : 0) + (wantsStat ? 1 : 0);
+    if (cost === 0) {
+      return void res.status(400).json({ error: 'Must specify branchId or statBonus.' });
+    }
+    if (currentSkillPoints < cost) {
+      return void res.status(400).json({ error: `Insufficient skill points (need ${cost}, have ${currentSkillPoints}).` });
     }
 
     const currentRanks: Record<string, number> = parseJsonField(p.skill_ranks, {});
-    if (branchId) {
+    if (wantsBranch) {
       const existingRank = currentRanks[branchId] || 0;
       if (existingRank >= 4) {
         return void res.status(400).json({ error: 'Branch is already at maximum Rank 4.' });
@@ -441,12 +439,12 @@ router.post('/player/levelup', async (req, res) => {
       currentSkillPoints -= 1;
     }
 
-    const VALID_STATS = ['might', 'endurance', 'reflex', 'finesse', 'vitality', 'fortitude', 'knowledge', 'logic', 'awareness', 'intuition', 'charm', 'willpower'];
     let statClause = '';
     const updateParams: any[] = [currentLevel, currentSkillPoints, JSON.stringify(currentRanks)];
     let paramIdx = 4;
-    if (statBonus && VALID_STATS.includes(statBonus)) {
-      if (!branchId) currentSkillPoints -= 1;
+    if (wantsStat) {
+      currentSkillPoints -= 1;
+      updateParams[1] = currentSkillPoints;
       const newStatVal = (Number(p[statBonus]) || 1) + 1;
       updateParams.push(newStatVal);
       statClause = `, ${statBonus} = $${paramIdx}`;
@@ -532,17 +530,30 @@ router.get('/saves', async (req, res) => {
  */
 router.post('/load/:id', async (req, res) => {
   try {
-    const saveId = req.params.id;
+    const saveId = Number(req.params.id);
+    if (!Number.isInteger(saveId) || saveId <= 0) {
+      return void res.status(400).json({ error: 'Invalid save ID' });
+    }
     const saveRes = await pool.query('SELECT * FROM sim_game_saves WHERE id = $1', [saveId]);
     if (saveRes.rows.length === 0) return void res.status(404).json({ error: 'Save slot not found' });
 
     const save = saveRes.rows[0];
-    const charData = typeof save.character_data === 'string' ? JSON.parse(save.character_data) : save.character_data;
-    const worldPos = typeof save.world_pos === 'string' ? JSON.parse(save.world_pos) : save.world_pos;
-    const storyState = typeof save.story_state === 'string' ? JSON.parse(save.story_state) : save.story_state;
+    const charData = parseJsonField(save.character_data, null as any);
+    const worldPos = parseJsonField(save.world_pos, {});
+    const storyState = parseJsonField(save.story_state, null as any);
     const restoredDiff = charData?.difficulty || save.difficulty || 'survivor';
 
-    if (charData) {
+    // Target the saved player_id if present, otherwise the current active character row.
+    const desiredId = Number(save.player_id) || 0;
+    const existingTarget = desiredId > 0
+      ? await pool.query('SELECT id FROM sim_player_character WHERE id = $1', [desiredId])
+      : { rows: [] as any[] };
+    const activeTarget = existingTarget.rows.length > 0
+      ? existingTarget
+      : await pool.query('SELECT id FROM sim_player_character ORDER BY id ASC LIMIT 1');
+    const targetId = activeTarget.rows[0]?.id ? Number(activeTarget.rows[0].id) : null;
+
+    if (charData && targetId !== null) {
       await pool.query(`
         UPDATE sim_player_character SET
           name = COALESCE($1, name),
@@ -556,14 +567,14 @@ router.post('/load/:id', async (req, res) => {
           equipped_weapon = COALESCE($16, equipped_weapon), equipped_armor = COALESCE($17, equipped_armor),
           gold = COALESCE($18, gold), inventory = $19::jsonb, xp = COALESCE($20, xp), level = COALESCE($21, level),
           difficulty = COALESCE($22, difficulty)
-        WHERE id = 1
+        WHERE id = $23
       `, [
         charData.name, charData.might, charData.endurance, charData.finesse, charData.reflex,
         charData.vitality, charData.fortitude, charData.knowledge, charData.logic, charData.awareness,
         charData.intuition, charData.charm, charData.willpower, charData.current_hp, charData.max_hp,
         charData.equipped_weapon, charData.equipped_armor, charData.gold,
         JSON.stringify(charData.inventory || []), charData.xp, charData.level,
-        restoredDiff
+        restoredDiff, targetId
       ]);
     }
 
@@ -571,8 +582,10 @@ router.post('/load/:id', async (req, res) => {
       brutalGM.restoreState(storyState);
     }
 
-    const playerRes = await pool.query('SELECT * FROM sim_player_character ORDER BY id ASC LIMIT 1');
-    const enriched = enrichCharacter(playerRes.rows[0]);
+    const playerRes = targetId !== null
+      ? await pool.query('SELECT * FROM sim_player_character WHERE id = $1', [targetId])
+      : await pool.query('SELECT * FROM sim_player_character ORDER BY id ASC LIMIT 1');
+    const enriched = playerRes.rows[0] ? enrichCharacter(playerRes.rows[0]) : null;
 
     res.json({
       success: true,
@@ -635,14 +648,22 @@ router.post('/player/revive', async (req, res) => {
  * POST /player/permadeath - Records fallen hardcore hero to Hall of the Fallen and wipes saves
  */
 router.post('/player/permadeath', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { causeOfDeath, sectorX, sectorY } = req.body;
-    const playerRes = await pool.query('SELECT * FROM sim_player_character ORDER BY id ASC LIMIT 1');
-    if (playerRes.rows.length === 0) return void res.status(404).json({ error: 'Player not found' });
+    await client.query('BEGIN');
+    inTx = true;
+    const playerRes = await client.query('SELECT * FROM sim_player_character ORDER BY id ASC LIMIT 1 FOR UPDATE');
+    if (playerRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return void res.status(404).json({ error: 'Player not found' });
+    }
     const p = playerRes.rows[0];
 
     // Insert into memorials archive
-    const memorialRes = await pool.query(`
+    const memorialRes = await client.query(`
       INSERT INTO sim_character_memorials (
         player_name, kingdom, species, lineage, level, gold,
         equipped_weapon, equipped_armor, sector_x, sector_y,
@@ -665,18 +686,23 @@ router.post('/player/permadeath', async (req, res) => {
     ]);
 
     // Hardcore wipe: delete all saves for this character
-    await pool.query('DELETE FROM sim_game_saves WHERE player_id = $1 OR player_id = 1', [p.id]);
+    await client.query('DELETE FROM sim_game_saves WHERE player_id = $1', [p.id]);
 
     // Wipe active character record
-    await pool.query('DELETE FROM sim_player_character WHERE id = $1', [p.id]);
+    await client.query('DELETE FROM sim_player_character WHERE id = $1', [p.id]);
+    await client.query('COMMIT');
+    inTx = false;
 
     res.json({
       success: true,
       memorial: memorialRes.rows[0]
     });
   } catch (err: any) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     console.error('Permadeath error:', err);
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -894,7 +920,7 @@ router.post('/sector_load', async (req, res) => {
           if (citizens.length === 0 && cellData.faction_id) {
             const facCitRes = await pool.query(
               `SELECT p.citizen_id, p.name, p.profession, p.species, p.spark_tier, p.temper, p.instinct, p.motivation, p.want, p.flaw, p.line_wont_cross, p.workplace_type, p.workplace_name, p.childhood_background, p.allegiance_status
-               FROM population_demographics p JOIN sim_cells c ON c.faction_id = p.home_cell_id WHERE c.faction_id = $1 AND p.life_stage = 'ADULT' ORDER BY p.citizen_id ASC LIMIT 60`,
+               FROM population_demographics p JOIN sim_cells c ON c.id = p.home_cell_id WHERE c.faction_id = $1 AND p.life_stage = 'ADULT' AND p.allegiance_status NOT IN ('DECEASED', 'DEPARTED') ORDER BY p.citizen_id ASC LIMIT 60`,
               [cellData.faction_id]
             );
             citizens = facCitRes.rows;
@@ -1067,7 +1093,7 @@ router.post('/sector_load', async (req, res) => {
                   name: npc.name,
                   role: npc.role,
                   pos: [npc.local_pos[0], npc.local_pos[1]] as [number, number],
-                  tags: Array.isArray(npc.tags) ? npc.tags : (typeof npc.tags === "string" ? JSON.parse(npc.tags) : []),
+                  tags: Array.isArray(npc.tags) ? npc.tags : parseJsonField(npc.tags, []),
                   faction: npc.faction,
                   hp: npc.hp,
                   maxHp: npc.max_hp,
@@ -1079,8 +1105,8 @@ router.post('/sector_load', async (req, res) => {
                   kingdom: npc.kingdom,
                   species: npc.species,
                   lineage: npc.lineage,
-                  inventory: typeof npc.inventory === "string" ? JSON.parse(npc.inventory) : npc.inventory,
-                  memoryNotes: typeof npc.memory_notes === "string" ? JSON.parse(npc.memory_notes) : npc.memory_notes
+                  inventory: parseJsonField(npc.inventory, []),
+                  memoryNotes: parseJsonField(npc.memory_notes, [])
                 });
                 existingNpcIds.add(npc.id);
               }
@@ -1293,10 +1319,14 @@ async function ensureLocalSectorTrouble(
  */
 router.get('/sector_layer', async (req, res) => {
   try {
-    const targetCellId = Number(req.query.cellId || req.query.cell_id) || 30627;
+    const rawCell = req.query.cellId ?? req.query.cell_id;
+    const targetCellId = rawCell !== undefined ? Number(rawCell) : 30627;
     const targetRx = req.query.rx !== undefined ? Number(req.query.rx) : 50;
     const targetRy = req.query.ry !== undefined ? Number(req.query.ry) : 50;
     const targetZ = req.query.z !== undefined ? Number(req.query.z) : 0;
+    if (!Number.isInteger(targetCellId) || targetCellId <= 0 || !Number.isInteger(targetRx) || !Number.isInteger(targetRy) || !Number.isInteger(targetZ)) {
+      return void res.status(400).json({ error: 'Invalid cellId or sector coordinates' });
+    }
 
     let openThreads = (await getOpenThreads(pool, targetCellId))
       .sort((a, b) => Number(b.rx === targetRx && b.ry === targetRy) - Number(a.rx === targetRx && a.ry === targetRy));
@@ -1788,6 +1818,9 @@ router.post('/action', async (req, res) => {
  * POST /action_stream - SSE streaming for immediate mechanical resolution followed by streaming sensory prose
  */
 router.post('/action_stream', async (req, res) => {
+  let clientClosed = false;
+  req.on('close', () => { clientClosed = true; });
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -1815,6 +1848,7 @@ router.post('/action_stream', async (req, res) => {
       isStealthed,
       sneakAttack
     });
+    if (clientClosed || res.writableEnded) return;
 
     // 1. Send immediate mechanical results event
     res.write(`event: mechanics\ndata: ${JSON.stringify({
@@ -1831,17 +1865,22 @@ router.post('/action_stream', async (req, res) => {
     const narrative = result.narrativeResponse || '';
     const words = narrative.split(' ');
     for (let i = 0; i < words.length; i += 3) {
+      if (clientClosed || res.writableEnded) return;
       const chunk = words.slice(i, i + 3).join(' ') + (i + 3 < words.length ? ' ' : '');
       res.write(`event: chunk\ndata: ${JSON.stringify({ text: chunk })}\n\n`);
       await new Promise(r => setTimeout(r, 20));
     }
 
     // 3. Send done event
-    res.write(`event: done\ndata: ${JSON.stringify({ done: true })}\n\n`);
-    res.end();
+    if (!clientClosed && !res.writableEnded) {
+      res.write(`event: done\ndata: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+    }
   } catch (e: any) {
-    res.write(`event: error\ndata: ${JSON.stringify({ error: e.message })}\n\n`);
-    res.end();
+    if (!clientClosed && !res.writableEnded) {
+      res.write(`event: error\ndata: ${JSON.stringify({ error: e.message })}\n\n`);
+      res.end();
+    }
   }
 });
 
@@ -2163,9 +2202,11 @@ router.get('/trade/catalog', async (req, res) => {
  * POST /trade/buy - Purchases an item from merchant wares
  */
 router.post('/trade/buy', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { playerId, itemName, price } = req.body;
-    const pId = playerId || 1;
+    const pId = Number(playerId) || 1;
 
     if (!itemName || typeof itemName !== 'string' || itemName.trim().length === 0) {
       return void res.status(400).json({ error: 'Invalid or missing item name' });
@@ -2176,25 +2217,35 @@ router.post('/trade/buy', async (req, res) => {
       return void res.status(400).json({ error: 'Item price must be a positive number' });
     }
 
-    const playerRes = await pool.query('SELECT * FROM sim_player_character WHERE id = $1', [pId]);
-    if (playerRes.rows.length === 0) return void res.status(404).json({ error: 'Player not found' });
+    await client.query('BEGIN');
+    inTx = true;
+    const playerRes = await client.query('SELECT * FROM sim_player_character WHERE id = $1 FOR UPDATE', [pId]);
+    if (playerRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return void res.status(404).json({ error: 'Player not found' });
+    }
     const player = playerRes.rows[0];
 
     const currentGold = Math.max(0, Number(player.gold) || 0);
     if (currentGold < itemCost) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return void res.status(400).json({ error: `Insufficient gold (${currentGold}g available, costs ${itemCost}g)` });
     }
 
     const inventory: string[] = parseJsonField(player.inventory, []);
     inventory.push(itemName.trim());
 
-    const updateRes = await pool.query(
+    const updateRes = await client.query(
       `UPDATE sim_player_character
        SET gold = GREATEST(0, COALESCE(gold, 0) - $1), inventory = $2
        WHERE id = $3
        RETURNING *`,
       [itemCost, JSON.stringify(inventory), pId]
     );
+    await client.query('COMMIT');
+    inTx = false;
 
     // Macroeconomic Backfeed: Commerce increases burg municipal tax wealth and stimulates commodity demand
     const cellId = req.body.cellId ? parseInt(req.body.cellId) : 30627;
@@ -2212,7 +2263,9 @@ router.post('/trade/buy', async (req, res) => {
          WHERE LOWER(commodity) = LOWER($1)`,
         [itemName.trim()]
       );
-    } catch { }
+    } catch (macroErr: any) {
+      console.warn('[trade/buy] Optional commodity backfeed skipped:', macroErr?.message || macroErr);
+    }
 
     res.json({
       success: true,
@@ -2220,7 +2273,10 @@ router.post('/trade/buy', async (req, res) => {
       message: `Purchased ${itemName} for ${itemCost} gold.`
     });
   } catch (e: any) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: e.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -2228,34 +2284,47 @@ router.post('/trade/buy', async (req, res) => {
  * POST /trade/sell - Sells an item from player inventory for gold
  */
 router.post('/trade/sell', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { playerId, itemIndex, itemName, salePrice } = req.body;
-    const pId = playerId || 1;
+    const pId = Number(playerId) || 1;
 
-    const playerRes = await pool.query('SELECT * FROM sim_player_character WHERE id = $1', [pId]);
-    if (playerRes.rows.length === 0) return void res.status(404).json({ error: 'Player not found' });
+    await client.query('BEGIN');
+    inTx = true;
+    const playerRes = await client.query('SELECT * FROM sim_player_character WHERE id = $1 FOR UPDATE', [pId]);
+    if (playerRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return void res.status(404).json({ error: 'Player not found' });
+    }
     const player = playerRes.rows[0];
 
     const inventory: string[] = parseJsonField(player.inventory, []);
-    let removedIndex = itemIndex;
-    if (removedIndex === undefined || removedIndex < 0 || removedIndex >= inventory.length) {
-      removedIndex = inventory.findIndex(it => it === itemName);
+    let removedIndex = Number(itemIndex);
+    if (!Number.isInteger(removedIndex) || removedIndex < 0 || removedIndex >= inventory.length) {
+      removedIndex = typeof itemName === 'string' ? inventory.findIndex(it => it === itemName) : -1;
     }
 
     if (removedIndex === -1) {
-      return void res.status(400).json({ error: `Item ${itemName} not in inventory` });
+      await client.query('ROLLBACK');
+      inTx = false;
+      return void res.status(400).json({ error: `Item ${itemName || ''} not in inventory` });
     }
 
+    const soldName = String(inventory[removedIndex] || itemName || 'Item').trim();
     inventory.splice(removedIndex, 1);
-    const goldGain = Math.max(1, Number(salePrice) || 5);
+    const goldGain = Math.max(1, Math.floor(Number(salePrice) || 5));
 
-    const updateRes = await pool.query(
+    const updateRes = await client.query(
       `UPDATE sim_player_character
        SET gold = COALESCE(gold, 0) + $1, inventory = $2
        WHERE id = $3
        RETURNING *`,
       [goldGain, JSON.stringify(inventory), pId]
     );
+    await client.query('COMMIT');
+    inTx = false;
 
     // Macroeconomic Backfeed: Selling goods adds supply to local stockpiles & global commodity index
     const cellId = req.body.cellId ? parseInt(req.body.cellId) : 30627;
@@ -2265,9 +2334,9 @@ router.post('/trade/sell', async (req, res) => {
          SET global_supply = global_supply + 1,
              current_price = GREATEST(base_price * 0.4, current_price * 0.99)
          WHERE LOWER(commodity) = LOWER($1)`,
-        [itemName.trim()]
+        [soldName]
       );
-      if (itemName.toLowerCase().includes('herb') || itemName.toLowerCase().includes('flora')) {
+      if (soldName.toLowerCase().includes('herb') || soldName.toLowerCase().includes('flora')) {
         await pool.query(
           `UPDATE sim_industrial_stockpiles
            SET raw_herbs = COALESCE(raw_herbs, 0) + 1
@@ -2275,15 +2344,20 @@ router.post('/trade/sell', async (req, res) => {
           [cellId]
         );
       }
-    } catch { }
+    } catch (macroErr: any) {
+      console.warn('[trade/sell] Optional commodity backfeed skipped:', macroErr?.message || macroErr);
+    }
 
     res.json({
       success: true,
       character: enrichCharacter(updateRes.rows[0]),
-      message: `Sold ${itemName} for ${goldGain} gold.`
+      message: `Sold ${soldName} for ${goldGain} gold.`
     });
   } catch (e: any) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: e.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -2856,10 +2930,28 @@ router.post('/party_session/step', async (req, res) => {
       livePartySessionState.round += 1;
     }
 
+    const runLockedMacroTick = async () => {
+      if (await isWorkerActive(pool)) {
+        const cmdId = await enqueueCommand(pool, 'tick', {});
+        return waitForCommand(pool, cmdId);
+      }
+      const lockClient = await pool.connect();
+      try {
+        const lk = await lockClient.query(`SELECT pg_try_advisory_lock($1) AS ok`, [WORKER_LOCK_KEY]);
+        if (!lk.rows[0]?.ok) {
+          throw new Error('Simulation tick lock is busy; retry shortly.');
+        }
+        return await executeMasterTick();
+      } finally {
+        await lockClient.query(`SELECT pg_advisory_unlock($1)`, [WORKER_LOCK_KEY]).catch(() => {});
+        lockClient.release();
+      }
+    };
+
     let worldClock: any;
     if (req.body?.minutes !== undefined) {
       const sessionMinutes = Math.max(1, Number(req.body.minutes) || 1);
-      worldClock = await advanceSessionMinutes(pool, sessionMinutes, () => executeMasterTick());
+      worldClock = await advanceSessionMinutes(pool, sessionMinutes, runLockedMacroTick);
     } else {
       const nextRound = (livePartySessionState.encounterRound ?? 0) + 1;
       const comb = gmResult?.intent?.isCombat === true || gmResult?.intent?.category === "COMBAT";
@@ -2871,7 +2963,7 @@ router.post('/party_session/step', async (req, res) => {
         ry: livePartySessionState.ry,
         z: livePartySessionState.z,
         combatLoud: comb,
-        runMacroTick: () => executeMasterTick(),
+        runMacroTick: runLockedMacroTick,
       });
       livePartySessionState.encounterRound = encClock.round;
       livePartySessionState.encounterSeconds = encClock.accumulatedSeconds;

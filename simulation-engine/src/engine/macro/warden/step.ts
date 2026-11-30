@@ -8,7 +8,6 @@ import {
   type GroveCoord,
   type OpposingAgentSnap,
 } from "../shared/agentNav.js";
-import { recruitWardenPersona } from "../shared/personas.js";
 
 const CONVERGENCE_SPIRE_CELL = VERGE_COORD.cell;
 const TARGET_WARDEN_COUNT = 72;
@@ -79,6 +78,7 @@ export interface WardensSnapshot {
   flowWaypoints: Record<number, number[]>;
   hermits: HermitAgentSnapshot[];
   hermitCandidatesByMod: Record<number, number[]>;
+  hermitCandidatesById?: Record<number, number[]>;
   cellCoords: Record<number, CellPoint>;
   getCoord?: (cellId: number) => CellPoint | null;
   findNearestCell?: (x: number, y: number) => number | null;
@@ -108,19 +108,10 @@ export function stepWardenAwakening(
     deltas.push({ kind: "ancientWard.recharge", tick: snap.tick });
   }
 
-  if (!snap.ward) return deltas;
+  if (!snap.ward || !snap.dbCitizen) return deltas;
 
   const ward = snap.ward;
-  const citizen: WardenAwakeningCitizen = snap.dbCitizen ?? {
-    id: null,
-    name: recruitWardenPersona(random).citizenName,
-    profession: "Wayfarer",
-    species: "Bear-Folk",
-    sparkTier: "SENSITIVE",
-    temper: "STOIC",
-    instinct: "WARY",
-    motivation: "Wandering the ancient overgrown roads",
-  };
+  const citizen: WardenAwakeningCitizen = snap.dbCitizen;
 
   deltas.push({ kind: "ancientWard.discharge", wardId: ward.id, tick: snap.tick });
 
@@ -426,6 +417,31 @@ export function stepWardens(
       }
     }
 
+    // Helper: mid-step skirmish resolution when colliding with cultists along overland patrol/pursuit
+    const resolveMidStepSkirmish = () => {
+      const cultsHere = cultistsByCell.get(locCellId) || [];
+      if (cultsHere.length === 0) return false;
+      const killCount = Math.min(cultsHere.length, isEyelessElder ? 2 : 1);
+      const weaponDesc = isEyelessElder
+        ? "swung their signature curved blade with uncanny flow-sight"
+        : "discharged their aether-tech sigils and halberd";
+      const targetBatch = cultsHere.slice(0, killCount);
+      killCultists(targetBatch.map((t) => t.id), "warden_clash");
+      for (const targetCultist of targetBatch) {
+        deltas.push({
+          kind: "event.log",
+          tick: snap.tick,
+          type: "WARDEN_CLASH",
+          message: `⚔️ ${citizenName} (${subRole.replace("_", " ")}) ${weaponDesc}, striking down ${targetCultist.name} to purge Shlaar's corrupting influence!`,
+          tier: "MINOR",
+          cellId: locCellId,
+          loreDate: snap.loreDate,
+        });
+      }
+      if (!isEyelessElder) corruption += 1;
+      return true;
+    };
+
     // PHASE E: Flow patrol & environmental cleansing
     if (state === "PATROLLING_FLOW") {
       if (random() < 0.40) {
@@ -460,6 +476,7 @@ export function stepWardens(
           const moveResult = stepTowardCellPure(locCellId, targetCellId, 65, getCoord, findNearest, cultistsByCell);
           locCellId = moveResult.nextCellId;
           if (moveResult.collidedWith) {
+            resolveMidStepSkirmish();
             state = "HUNTING_CULTS";
             targetCellId = moveResult.collidedWith.locationCellId;
           }
@@ -482,9 +499,18 @@ export function stepWardens(
 
     // PHASE E2: Defending endangered dragon prisons
     else if (state === "DEFENDING_SEAL") {
-      if (targetCellId) {
-        const moveResult = stepTowardCellPure(locCellId, targetCellId, 85, getCoord, findNearest);
+      if (targetCellId === null && targetGroveId !== null) {
+        targetCellId = groveById.get(targetGroveId)?.cellId ?? null;
+      }
+      if (targetCellId === null) {
+        state = "PATROLLING_FLOW";
+      } else {
+        const moveResult = stepTowardCellPure(locCellId, targetCellId, 85, getCoord, findNearest, cultistsByCell);
         locCellId = moveResult.nextCellId;
+
+        if (moveResult.collidedWith && !moveResult.arrived && locCellId !== targetCellId) {
+          resolveMidStepSkirmish();
+        }
 
         if (moveResult.arrived || locCellId === targetCellId) {
           const cultsHere = cultistsByCell.get(locCellId) || [];
@@ -527,9 +553,18 @@ export function stepWardens(
 
     // PHASE F: Hunting cults & aether-tech combat
     else if (state === "HUNTING_CULTS") {
-      if (targetCellId) {
-        const moveResult = stepTowardCellPure(locCellId, targetCellId, 80, getCoord, findNearest);
+      if (targetCellId === null) {
+        const cultTarget = findNearestAgentCellPure(locCellId, aliveCultists, getCoord);
+        if (cultTarget) targetCellId = cultTarget.cellId;
+        else state = "PATROLLING_FLOW";
+      }
+      if (targetCellId !== null) {
+        const moveResult = stepTowardCellPure(locCellId, targetCellId, 80, getCoord, findNearest, cultistsByCell);
         locCellId = moveResult.nextCellId;
+
+        if (moveResult.collidedWith && !moveResult.arrived && locCellId !== targetCellId) {
+          resolveMidStepSkirmish();
+        }
 
         if (moveResult.arrived || locCellId === targetCellId) {
           const cultsHere = cultistsByCell.get(locCellId) || [];
@@ -612,10 +647,10 @@ export function stepWardens(
     }
   }
 
-  // Stage 3: Mad Hermits wandering the wilderness
+  // Stage 3: Mad Hermits wandering the wilderness within 1 tick range
   for (const h of snap.hermits) {
     if (random() < 0.20) {
-      const candidates = (snap.hermitCandidatesByMod[h.locationCellId % 50] || []).filter(
+      const candidates = (snap.hermitCandidatesById?.[h.id] ?? snap.hermitCandidatesByMod[h.locationCellId % 50] ?? []).filter(
         (id) => id !== h.locationCellId
       );
       const nextCell = candidates[Math.floor(random() * candidates.length)] || h.locationCellId;

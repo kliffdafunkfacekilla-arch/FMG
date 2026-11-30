@@ -14,6 +14,9 @@ import {
   reconcileTownLedgers,
   type TownLedger,
 } from "../engine/entities/ledgerReport.js";
+import { chooseCitizens, type Candidate } from "../engine/entities/citizens.js";
+import { executeMasterTick } from "../engine/masterOrchestrator.js";
+import { isolateTest } from "./testIsolation.js";
 
 async function main() {
   console.log("=== Testing the citizen ledger: complete records and the town reconciliation ===");
@@ -55,8 +58,54 @@ async function main() {
   assert.deepEqual(single.towns[0], one, "a town's own report differs from the world report");
   console.log("4. A town's own reconciliation matches the world's... PASSED");
 
+  // 5. Who goes: the old die first, the poor in a famine, the restless leave, the young fighters are drafted,
+  //    never one citizen twice, and as many whole workers as the people asked.
+  const c = (id: number, o: Partial<Candidate>): Candidate => ({
+    citizenId: id, burgId: 7, species: "Avian", profession: "Weaver", lifeStage: "ADULT", sparkTier: "NULL", isNull: true,
+    unitSize: 12, age: 30, temper: "STOIC", instinct: "WARY", notable: false, ...o,
+  });
+  const town = new Map([[7, [
+    c(1, { age: 70, lifeStage: "ELDER" }), c(2, { age: 22, profession: "City Watchman", instinct: "AGGRESSIVE" }),
+    c(3, { profession: "Disenfranchised Laborer" }), c(4, { temper: "DESPERATE", instinct: "FEARFUL" }), c(5, { age: 45 }),
+  ]]]);
+  const picks = chooseCitizens(town, [
+    { burgId: 7, people: 12, reason: "death" }, { burgId: 7, people: 12, reason: "soldier" },
+    { burgId: 7, people: 12, reason: "famine" }, { burgId: 7, people: 12, reason: "departure" }, { burgId: 7, people: 30, reason: "departure" },
+  ], 5);
+  assert.deepEqual(picks.map((p) => p.chosen.map((x) => x.citizenId)), [[1], [2], [3], [4], [5]],
+    `wrong citizens chosen: ${JSON.stringify(picks.map((p) => p.chosen.map((x) => x.citizenId)))}`);
+  assert.equal(chooseCitizens(town, [{ burgId: 7, people: 5, reason: "death" }], 5)[0]!.chosen.length, 0, "5 people is less than half a worker");
+  assert.equal(chooseCitizens(town, [{ burgId: 7, people: 30, reason: "death" }], 5)[0]!.chosen.length, 2, "30 people is two and a half workers: two go");
+  console.log("5. Deaths, famine, drafts and departures choose the fitting citizens, whole workers at a time... PASSED");
+
+  // 6. A whole day: births, deaths, departures, soldiers, recruits and retraining move the records with the groups
+  //    and the headcount, so no town's three counts drift apart by more than a worker.
+  const done = await isolateTest();
+  try {
+    const before = await reconcileTownLedgers(pool);
+    const day = await executeMasterTick();
+    assert.equal(day.status, "success", `the day did not fully commit: ${JSON.stringify(day.failedAgents)}`);
+    const after = await reconcileTownLedgers(pool);
+    const prev = new Map(before.towns.map((x) => [x.burgId, x]));
+    const drift: string[] = [];
+    let moved = 0;
+    for (const t of after.towns) {
+      const b = prev.get(t.burgId) || { ...t, headcount: 0, pools: 0, groupsWorking: 0, groupsChildren: 0, recordsWorking: 0, recordsChildren: 0 };
+      moved += Math.abs(t.recordsWorking - b.recordsWorking);
+      const dh = headcountGap(t) - headcountGap(b);
+      const g1 = groupsGap(t), g0 = groupsGap(b);
+      if (Math.abs(dh) > LEDGER_TOLERANCE || Math.abs(g1.working - g0.working) > LEDGER_TOLERANCE || Math.abs(g1.children - g0.children) > LEDGER_TOLERANCE) {
+        drift.push(`${t.name || t.burgId}: headcount gap ${headcountGap(b)} -> ${headcountGap(t)}, groups ${JSON.stringify(g0)} -> ${JSON.stringify(g1)}`);
+      }
+    }
+    assert.ok(moved > 0, "nothing moved the records in a whole day");
+    assert.equal(drift.length, 0, `the counts drifted apart in ${drift.length} towns:\n  ${drift.slice(0, 8).join("\n  ")}`);
+    console.log(`6. A day moved ${moved} working-age people of records and no town's headcount, groups and records drifted apart... PASSED`);
+  } finally {
+    await done();
+  }
+
   console.log("\nAll citizen ledger tests passed.");
-  await pool.end();
 }
 
 main().catch(async (e) => {

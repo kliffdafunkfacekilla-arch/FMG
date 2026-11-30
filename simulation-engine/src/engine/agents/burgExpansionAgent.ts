@@ -7,8 +7,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { flushStepDeltas } from "../deltas/index.js";
-import { getBurgLivingTotals, transferCohortsBetweenBurgs } from "../entities/population.js";
-import { promoteBatchFromCohorts, type PromoteBatchSpec } from "../lod/promote.js";
+import { getBurgLivingTotals } from "../entities/population.js";
+import { adjustHeadcounts, transferCitizensBetweenBurgs } from "../entities/citizens.js";
 import { loadBurgExpansion } from "../macro/burgExpansion/load.js";
 import { stepBurgExpansion, uniqueBurgName, type SatelliteType } from "../macro/burgExpansion/step.js";
 
@@ -34,14 +34,14 @@ const ARRIVAL_TRADES: Partial<Record<SatelliteType, string[]>> = {
 };
 
 /**
- * Moves real people from the parent burg's cohorts to a newly founded satellite and promotes
- * named adult/child founders into `population_demographics` + `entities` so maps and stories have real residents.
- * Returns how many named founder records were promoted for the satellite.
+ * Moves real people (citizens) from the parent burg to a newly founded satellite: they are its founders.
+ * Returns how many citizens went.
  */
 export async function settleSatellite(
   client: any,
   parent: { burg_id: number; name: string },
-  satellite: { burg_id: number; cell_id: number; name: string; type: SatelliteType; pioneers: number }
+  satellite: { burg_id: number; cell_id: number; name: string; type: SatelliteType; pioneers: number },
+  tick: number = 0
 ): Promise<number> {
   const parentTotals = await getBurgLivingTotals(client, [parent.burg_id]);
   const pt = parentTotals.get(parent.burg_id);
@@ -50,55 +50,49 @@ export async function settleSatellite(
   // One record is one worker: always 12 people.
   const perRecord = 12;
 
-  const { movedPeople } = await transferCohortsBetweenBurgs(
+  const { movedWorking, citizenIds } = await transferCitizensBetweenBurgs(
     client,
     parent.burg_id,
     satellite.burg_id,
     satellite.pioneers,
     FOUNDER_TRADES[satellite.type],
-    ARRIVAL_TRADES[satellite.type]
+    ARRIVAL_TRADES[satellite.type],
+    tick
   );
-  if (movedPeople <= 0) return 0;
+  // The founding moved `pioneers` of headcount; the citizens who went hold `movedWorking` working-age people (the
+  // children who went with them are not in a headcount). Settle both towns on what the citizens hold using actual town ratios.
+  const diff = Math.round(satellite.pioneers) - movedWorking;
+  if (diff !== 0) {
+    const satRow = (await client.query(`SELECT pop_null, pop_attuned FROM sim_burg_economy WHERE burg_id = $1`, [satellite.burg_id])).rows[0];
+    const satNull = Number(satRow?.pop_null || 0);
+    const satAtt = Number(satRow?.pop_attuned || 0);
+    const satTot = satNull + satAtt;
+    const nullShare = satTot > 0 ? satNull / satTot : 0.5;
+    let dn = Math.round(diff * nullShare);
+    let da = diff - dn;
+    if (diff > 0 && satTot > 0) {
+      // Clamp subtraction on satellite so total headcount adjustment matches without underflow.
+      dn = Math.min(satNull, Math.max(0, dn));
+      da = Math.min(satAtt, diff - dn);
+      if (dn + da < diff && satNull - dn > 0) dn = Math.min(satNull, diff - da);
+    }
+    await adjustHeadcounts(client, new Map([
+      [parent.burg_id, { n: dn, a: da }],
+      [satellite.burg_id, { n: -dn, a: -da }],
+    ]));
+  }
+  if (citizenIds.length === 0) return 0;
 
-  await flushStepDeltas(client, "agent:burgExpansion", 0, [
+  await flushStepDeltas(client, "agent:burgExpansion", tick, [
     { kind: "burg.set", burgId: satellite.burg_id, fields: { record_unit: Math.round(perRecord) } },
   ]);
 
-  const totalFounders = Math.max(3, Math.min(16, Math.round(movedPeople / perRecord)));
-  const adultsWanted = Math.max(2, Math.ceil(totalFounders * 0.75));
-  const childrenWanted = Math.max(0, totalFounders - adultsWanted);
-  const motivation = `Left ${parent.name} to help found ${satellite.name}.`;
-
-  const specs: PromoteBatchSpec[] = [];
-  for (let i = 0; i < adultsWanted; i++) {
-    specs.push({
-      burgId: satellite.burg_id,
-      filter: {
-        ageBand: "ADULT",
-        allegiance: "CIVILIAN",
-        preferredProfessions: FOUNDER_TRADES[satellite.type],
-      },
-      slotKey: `founder:${satellite.burg_id}:adult:${i}`,
-      permanent: true,
-      birthplace: parent.name,
-      motivationOverride: motivation,
-      workplaceBurgName: satellite.name,
-    });
-  }
-  for (let i = 0; i < childrenWanted; i++) {
-    specs.push({
-      burgId: satellite.burg_id,
-      filter: { ageBand: "CHILD", allegiance: "CIVILIAN" },
-      slotKey: `founder:${satellite.burg_id}:child:${i}`,
-      permanent: true,
-      birthplace: parent.name,
-      motivationOverride: motivation,
-      workplaceBurgName: satellite.name,
-    });
-  }
-
-  const promoted = (await promoteBatchFromCohorts(client, specs, 1)).filter((r) => r !== null);
-  return promoted.length;
+  // The citizens who went are the founders (every worker has a record): they carry where they came from.
+  await client.query(
+    `UPDATE population_demographics SET motivation = $2, birthplace = COALESCE(birthplace, $3) WHERE citizen_id = ANY($1::int[])`,
+    [citizenIds, `Left ${parent.name} to help found ${satellite.name}.`, parent.name]
+  );
+  return citizenIds.length;
 }
 
 export async function runBurgExpansionAgent(client: any, tick: number, loreDate: string) {
@@ -127,7 +121,8 @@ export async function runBurgExpansionAgent(client: any, tick: number, loreDate:
         name: f.name,
         type: f.type,
         pioneers: f.pioneers,
-      }
+      },
+      tick
     );
     console.log(
       `[BurgExpansion] Founded satellite ${f.type} "${f.name}" (Burg #${f.burgId}) in Cell ${f.cellId} for parent ${f.parentName} with ${settlers} settler records`

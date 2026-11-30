@@ -1234,12 +1234,12 @@ export function Dashboard() {
         (data.sectorFeatures || []).forEach((f: any) => { sf[f.cell_id] = f.features; });
         setSectorFeatures(sf);
         // Keep the selection, but point it at this tick's row so its numbers are current.
+        const firstDefault = list.find(b => b.burg_id === 1) || list[0] || null;
         setSelectedBurg(prev => {
           if (prev) return list.find(b => b.burg_id === prev.burg_id) ?? prev;
-          const first = list.find(b => b.burg_id === 1) || list[0] || null;
-          if (first) setFocusedCellId(first.cell_id);
-          return first;
+          return firstDefault;
         });
+        setFocusedCellId(prev => prev ?? firstDefault?.cell_id ?? null);
         setSelectedPrison(prev => (prev ? prisonList.find(p => p.id === prev.id) ?? prev : prev));
       }),
       load("Fringe factions", "/api/observer/fringe_detail", (data) => {
@@ -1309,6 +1309,7 @@ export function Dashboard() {
 
   // Fetch filtered sector events when selection changes
   useEffect(() => {
+    const controller = new AbortController();
     async function loadSectorEvents() {
       let url = "/api/observer/filtered_events?limit=150";
       if (isVergeSelected) {
@@ -1323,8 +1324,8 @@ export function Dashboard() {
       }
 
       try {
-        const res = await fetch(url);
-        if (res.ok) {
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted) {
           const data = await res.json();
           setSectorEvents(data.events || []);
         }
@@ -1332,6 +1333,7 @@ export function Dashboard() {
     }
 
     loadSectorEvents();
+    return () => controller.abort();
     // Keyed on ids: each refresh swaps in a new row object for the same selection.
   }, [selectedBurg?.burg_id, selectedPrison?.id, isVergeSelected, tierFilter, state?.calendar?.tick]);
 
@@ -1344,25 +1346,30 @@ export function Dashboard() {
       setBurgWorkforce([]);
       return;
     }
-    fetch(`/api/observer/burg_citizens?burg_id=${selectedBurg.burg_id}&limit=8`)
-      .then(r => r.json())
+    const controller = new AbortController();
+    fetch(`/api/observer/burg_citizens?burg_id=${selectedBurg.burg_id}&limit=8`, { signal: controller.signal })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(d => {
+        if (controller.signal.aborted) return;
         setBurgCitizens(d.citizens || []);
         setBurgStockpile(d.stockpile || {});
         setBurgProfile(d.resourceProfile || null);
         setBurgWorkforce(d.workforce || []);
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [selectedBurg?.burg_id, state?.calendar?.tick]);
 
   // Fetch filtered fringe faction events when fringe selection changes
   useEffect(() => {
+    if (!selectedFringe) return;
+    const controller = new AbortController();
     async function loadFringeEvents() {
       if (!selectedFringe) return;
       const cleanKeyword = selectedFringe.name.replace(/^The\s+/, "");
       try {
-        const res = await fetch(`/api/observer/filtered_events?outlaw_id=${selectedFringe.id}&keyword=${encodeURIComponent(cleanKeyword)}&limit=150`);
-        if (res.ok) {
+        const res = await fetch(`/api/observer/filtered_events?outlaw_id=${selectedFringe.id}&keyword=${encodeURIComponent(cleanKeyword)}&limit=150`, { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted) {
           const data = await res.json();
           setFringeEvents(data.events || []);
         }
@@ -1370,6 +1377,7 @@ export function Dashboard() {
     }
 
     loadFringeEvents();
+    return () => controller.abort();
   }, [selectedFringe?.id, state?.calendar?.tick]);
 
   // Fetch Ecology, Chaos Flows, Economy, or Threads & Metaphysics telemetry

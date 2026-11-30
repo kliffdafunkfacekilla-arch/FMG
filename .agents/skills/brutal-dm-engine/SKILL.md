@@ -22,7 +22,7 @@ This skill governs the operational Game Master layer: the mechanical arbiter tha
   - Automatically synthesizes and persists 3-layer stacks for burg settlements when unvaulted.
 - **Action Arbitration (`POST /api/dm/action`)**:
   - Receives natural language or structured player intents (e.g. "Pick the lock on the warehouse cellar", "Attack the cultist sentinel").
-  - Translates free-speech action into B.R.U.T.A.L. opposed checks via `RulesEngine.ts` and `customRulesEngine.ts` (1d12 + Stat vs Guard).
+  - Translates free-speech action into B.R.U.T.A.L. v5.0 opposed checks via `gm/resolve.ts`, `combatResolutionEngine.ts`, `injuryEngine.ts`, `foeStack.ts`, `socialCombat.ts`, and `customRulesEngine.ts` (`1d12 + Stat + Weapon` vs `Guard` or `1/round Active Defense`).
   - Evaluates Tag Matrix physical cascades (e.g. kicking an oil brazier onto dry timber).
   - Updates character derived pools (HP, Stamina, Composure, Focus).
 - **Interior & Sub-Map Dungeons (`POST /api/dm/interior/enter`)**:

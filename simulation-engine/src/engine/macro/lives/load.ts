@@ -36,7 +36,7 @@ export async function loadLives(client: Db, tick: number): Promise<LivesSnapshot
     `SELECT p.citizen_id, p.settlement_id, COALESCE(p.home_cell_id, 0)::int AS home_cell_id, p.name, p.profession,
             p.species, COALESCE(p.is_null, true) AS is_null, COALESCE(p.spark_tier, 'NONE') AS spark_tier,
             COALESCE(p.unit_size, 1)::int AS unit_size, COALESCE(NULLIF(p.life_stage, ''), 'ADULT') AS life_stage,
-            COALESCE(p.age, 30)::int AS age, COALESCE(p.temper, 'STOIC') AS temper, p.allegiance_status, p.social_links
+            COALESCE(p.age, 30)::int AS age, COALESCE(p.temper, 'STOIC') AS temper, p.allegiance_status
      FROM population_demographics p
      WHERE p.settlement_id IS NOT NULL
        -- Townsfolk and caravan crews. Cultists, wardens and zealots belong to their agent rows' own steps.
@@ -44,6 +44,13 @@ export async function loadLives(client: Db, tick: number): Promise<LivesSnapshot
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
      ORDER BY p.citizen_id`
   );
+  // Only the ties this step made are read (they carry a citizen id): a small share of the people have any.
+  const linkRes = await client.query(
+    `SELECT citizen_id, social_links FROM population_demographics
+     WHERE settlement_id IS NOT NULL AND allegiance_status IN ('CIVILIAN', 'ON_CARAVAN')
+       AND (social_links @? '$[*].citizenId')`
+  );
+  const linksOf = new Map<number, any>(linkRes.rows.map((r: any) => [Number(r.citizen_id), r.social_links]));
   const notables: LifeNotable[] = notRes.rows.map((r: any) => ({
     citizenId: Number(r.citizen_id),
     burgId: Number(r.settlement_id),
@@ -58,8 +65,9 @@ export async function loadLives(client: Db, tick: number): Promise<LivesSnapshot
     age: Number(r.age),
     temper: String(r.temper),
     status: String(r.allegiance_status || "CIVILIAN"),
-    links: parseLinks(r.social_links),
-    legacyLinks: (Array.isArray(r.social_links) ? r.social_links : []).filter((l: any) => !(l && Number(l.citizenId) > 0)),
+    links: parseLinks(linksOf.get(Number(r.citizen_id))),
+    // The older id-less links stay in the database untouched (applyLives keeps them).
+    legacyLinks: [],
   }));
 
   const burgIds = Array.from(new Set(notables.map((n) => n.burgId))).sort((a, b) => a - b);

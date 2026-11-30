@@ -150,7 +150,13 @@ export function resolveCombat(attackerForces: any, defenderForces: any, options:
 
     const difference = Math.abs(attackerTotal - defenderTotal);
     const aWon = attackerTotal > defenderTotal;
+    const winningArmy = aWon ? attackerForces : defenderForces;
     const losingArmy = aWon ? defenderForces : attackerForces;
+
+    let totalUnitsInWinningArmy = 0;
+    for (const val of Object.values(winningArmy)) {
+        totalUnitsInWinningArmy += (val as number) || 0;
+    }
 
     let totalUnitsInLosingArmy = 0;
     for (const val of Object.values(losingArmy)) {
@@ -179,10 +185,25 @@ export function resolveCombat(attackerForces: any, defenderForces: any, options:
         if (bName.includes('prism')) { if (!aWon) winCasRate = 0; else loseCasRate = 0; }
     }
 
+    const winnerCut = aWon ? (options.attackerCasualtyCut ?? 0) : (options.defenderCasualtyCut ?? 0);
+    winCasRate *= Math.max(0, 1 - winnerCut);
     const loserCut = aWon ? (options.defenderCasualtyCut ?? 0) : (options.attackerCasualtyCut ?? 0);
     loseCasRate *= Math.max(0, 1 - loserCut);
 
-    if (totalUnitsInLosingArmy > 0) {
+    if (totalUnitsInWinningArmy > 0 && winCasRate > 0) {
+        const winScale = Math.max(0.25, 1 - Math.min(0.75, difference / 200));
+        const winLost = Math.min(totalUnitsInWinningArmy, Math.max(1, winScale * winCasRate * totalUnitsInWinningArmy));
+        for (const unitType of Object.keys(winningArmy)) {
+            const current = (winningArmy[unitType] as number) || 0;
+            if (current > 0) {
+                const proportion = current / totalUnitsInWinningArmy;
+                const typeLoss = winLost * proportion;
+                winningArmy[unitType] = Math.max(0, current - typeLoss);
+            }
+        }
+    }
+
+    if (totalUnitsInLosingArmy > 0 && loseCasRate > 0) {
         const unitsLost = Math.min(totalUnitsInLosingArmy, Math.max(1, (difference / 100) * loseCasRate * totalUnitsInLosingArmy));
 
         for (const unitType of Object.keys(losingArmy)) {

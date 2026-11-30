@@ -6,8 +6,12 @@ const tellerRouter = Router();
 
 // GET /burg/:id
 tellerRouter.get("/burg/:id", async (req, res) => {
-  const { id } = req.params;
-  
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: "Invalid burg id" });
+  }
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(req.query.limit) || 200)));
+
   try {
     const burgRes = await pool.query(`SELECT * FROM sim_burg_economy WHERE burg_id = $1`, [id]);
     const burg = burgRes.rows[0];
@@ -19,7 +23,10 @@ tellerRouter.get("/burg/:id", async (req, res) => {
     const inventoryRes = await pool.query(`SELECT complex_inventory FROM sim_industrial_stockpiles WHERE burg_id = $1`, [id]);
     const complex_inventory = inventoryRes.rows[0]?.complex_inventory || null;
 
-    const historyRes = await pool.query(`SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE burg_id = $1 ORDER BY id DESC`, [id]);
+    const historyRes = await pool.query(
+      `SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE burg_id = $1 ORDER BY id DESC LIMIT $2`,
+      [id, limit]
+    );
     const history = historyRes.rows;
 
     let species_demographics = {};
@@ -51,7 +58,10 @@ tellerRouter.get("/burg/:id", async (req, res) => {
 
 // GET /map/ground/:cell_id
 tellerRouter.get("/map/ground/:cell_id", async (req, res) => {
-  const { cell_id } = req.params;
+  const cell_id = Number(req.params.cell_id);
+  if (!Number.isInteger(cell_id) || cell_id <= 0) {
+    return res.status(400).json({ error: "Invalid cell_id" });
+  }
   try {
     const [
       terrainRes,
@@ -95,7 +105,8 @@ tellerRouter.get("/map/ground/:cell_id", async (req, res) => {
 // GET /history
 tellerRouter.get("/history", async (req, res) => {
   try {
-    const eventsRes = await pool.query(`SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE tier = 'MAJOR' ORDER BY id DESC`);
+    const limit = Math.max(1, Math.min(500, Math.floor(Number(req.query.limit) || 200)));
+    const eventsRes = await pool.query(`SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE tier = 'MAJOR' ORDER BY id DESC LIMIT $1`, [limit]);
     res.json(eventsRes.rows);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -105,7 +116,8 @@ tellerRouter.get("/history", async (req, res) => {
 // GET /rumors
 tellerRouter.get("/rumors", async (req, res) => {
   try {
-    const eventsRes = await pool.query(`SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE tier = 'MINOR' ORDER BY id DESC`);
+    const limit = Math.max(1, Math.min(500, Math.floor(Number(req.query.limit) || 200)));
+    const eventsRes = await pool.query(`SELECT tick, tier, lore_date, burg_id, faction_id, type, message FROM sim_events WHERE tier = 'MINOR' ORDER BY id DESC LIMIT $1`, [limit]);
     res.json(eventsRes.rows);
   } catch (error: any) {
     res.status(500).json({ error: error.message });

@@ -8,18 +8,16 @@ import { needsPlots, plotsWanted, type RegionalPlotsSnapshot, type RegionalPlots
  * New plots placed per day at most (each costs about 0.3 ms), so placing the whole world's existing buildings
  * is spread over days and never slows one. A town is never split: the first town is always taken whole.
  */
-export const MAX_PLOTS_PER_DAY = 300;
+export const MAX_PLOTS_PER_DAY = 50;
 
 export async function loadRegionalPlots(db: any, tick: number): Promise<RegionalPlotsSnapshot> {
-  const [burgRes, infraRes, haveRes] = await Promise.all([
-    db.query(
-      `SELECT burg_id, cell_id, settlement_type FROM sim_burg_economy
-       WHERE cell_id IS NOT NULL AND COALESCE(pop_null, 0) + COALESCE(pop_attuned, 0) > 0 AND name NOT LIKE '[Ruin]%'
-       ORDER BY burg_id`
-    ),
-    db.query(`SELECT burg_id, type, COALESCE(level, 0)::int AS level FROM sim_infrastructure WHERE COALESCE(level, 0) > 0`),
-    db.query(`SELECT burg_id, kind, COUNT(*)::int AS n FROM sim_regional_plots GROUP BY burg_id, kind`),
-  ]);
+  const burgRes = await db.query(
+    `SELECT burg_id, cell_id, settlement_type FROM sim_burg_economy
+     WHERE cell_id IS NOT NULL AND COALESCE(pop_null, 0) + COALESCE(pop_attuned, 0) > 0 AND name NOT LIKE '[Ruin]%'
+     ORDER BY burg_id`
+  );
+  const infraRes = await db.query(`SELECT burg_id, type, COALESCE(level, 0)::int AS level FROM sim_infrastructure WHERE COALESCE(level, 0) > 0`);
+  const haveRes = await db.query(`SELECT burg_id, kind, COUNT(*)::int AS n FROM sim_regional_plots GROUP BY burg_id, kind`);
 
   const infraByBurg = new Map<number, Map<string, number>>();
   for (const r of infraRes.rows) {
@@ -51,24 +49,21 @@ export async function loadRegionalPlots(db: any, tick: number): Promise<Regional
 
   const burgIds = need.map((t) => t.burgId);
   const cellIds = need.map((t) => t.cellId);
-  const [cellRes, plotRes, nbRes] = await Promise.all([
-    db.query(`SELECT id, elevation, biome, river_id FROM sim_cells WHERE id = ANY($1::int[])`, [cellIds]),
-    db.query(`SELECT burg_id, rx, ry, kind FROM sim_regional_plots WHERE burg_id = ANY($1::int[]) ORDER BY id`, [burgIds]),
-    // The same eight nearest neighbours the regional map view uses, so both see the same land.
-    db.query(
-      `SELECT c.id AS cell_id, n.biome, n.elevation, atan2(n.center_y - c.center_y, n.center_x - c.center_x) AS angle
-       FROM sim_cells c
-       CROSS JOIN LATERAL (
-         SELECT s.biome, s.elevation, s.center_x, s.center_y FROM sim_cells s
-         WHERE s.id != c.id AND s.center_x BETWEEN c.center_x - 65 AND c.center_x + 65
-           AND s.center_y BETWEEN c.center_y - 65 AND c.center_y + 65
-         ORDER BY power(s.center_x - c.center_x, 2) + power(s.center_y - c.center_y, 2) ASC
-         LIMIT 8
-       ) n
-       WHERE c.id = ANY($1::int[])`,
-      [cellIds]
-    ),
-  ]);
+  const cellRes = await db.query(`SELECT id, elevation, biome, river_id FROM sim_cells WHERE id = ANY($1::int[])`, [cellIds]);
+  const plotRes = await db.query(`SELECT burg_id, rx, ry, kind FROM sim_regional_plots WHERE burg_id = ANY($1::int[]) ORDER BY id`, [burgIds]);
+  // The same eight nearest neighbours the regional map view uses, so both see the same land.
+  const nbRes = await db.query(
+    `SELECT c.id AS cell_id, n.biome, n.elevation, atan2(n.center_y - c.center_y, n.center_x - c.center_x) AS angle
+     FROM sim_cells c
+     CROSS JOIN LATERAL (
+       SELECT s.biome, s.elevation, s.center_x, s.center_y FROM sim_cells s
+       WHERE s.id != c.id
+       ORDER BY point(s.center_x::double precision, s.center_y::double precision) <-> point(c.center_x::double precision, c.center_y::double precision) ASC
+       LIMIT 8
+     ) n
+     WHERE c.id = ANY($1::int[])`,
+    [cellIds]
+  );
   const cellById = new Map<number, any>(cellRes.rows.map((r: any) => [Number(r.id), r]));
   const plotsByBurg = new Map<number, Plot[]>();
   for (const r of plotRes.rows) {

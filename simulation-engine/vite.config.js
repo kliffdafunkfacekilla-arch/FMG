@@ -9,8 +9,7 @@ exports.default = (0, vite_1.defineConfig)({
     plugins: [(0, plugin_react_1.default)()],
     server: {
         port: 5174,
-        host: '0.0.0.0',
-        allowedHosts: true,
+        host: '127.0.0.1',
         proxy: {
             '/api': {
                 // API_TARGET points a second dashboard at another server (e.g. a soak copy); default is the live one.

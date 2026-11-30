@@ -1,29 +1,29 @@
 ---
 name: ostraka-story-and-quests
 description: >-
-  Governs Pillar 4 AI Story Generation, emergent quest arcs, WhatELSE narrative beats, and Gemini lore synthesis.
+  Governs Pillar 4 AI Story Generation, emergent quest arcs, WhatELSE narrative beats, and local Ollama lore synthesis.
   Use when developing, debugging, or authoring AI Director blueprints, dynamic quest chains, NPC narrative dialogue,
   free-speech intent parsing, or chronicler event logging in sim_events.
 ---
 
 # Ostraka Story & Quest Generation Skill
 
-This skill governs Pillar 4 of the architecture: the Gemini-powered narrative engine that weaves live simulation state, player actions, and emergent drama into organic quests and dialogue.
+This skill governs Pillar 4 of the architecture: the local Ollama-powered narrative engine (`src/engine/llm.ts`, default `gemma2:9b`) that weaves live simulation state, player actions, and emergent drama into organic quests and dialogue.
 
 ## 1. Architectural Scope & Responsibilities
-- **Gemini Narrative Arbiter**:
-  - Translates free-speech natural language actions into structured B.R.U.T.A.L. GM commands.
+- **Local Ollama Narrative Arbiter**:
+  - Translates free-speech natural language actions into structured B.R.U.T.A.L. GM commands (`gm/intent.ts`).
   - Generates natural, context-aware NPC dialogue grounded in their authentic personality (`temper`, `instinct`, `motivation`, `childhood_background`).
 - **Organic Lore Weaver**:
-  - Dynamically synthesizes emergent lore connecting any two entities in Ostraka (e.g. connecting an honest baker's flour shortage to an Otter Mafia contraband cache in the lower sewers).
+  - Dynamically synthesizes emergent lore connecting any two entities in the database through simulation history (`sim_threads` / `story_arcs`).
 - **WhatELSE Story Engine**:
   - Contextual story beats based on active environmental tags (`#Warzone`, `#FamineRefugees`, `#CruorbusEclipse`, `#CultistInfiltration`).
   - Prepares narrative hooks waiting inside upcoming sectors ahead of player travel.
-- **AI Director & Story Arc Framework (`directorRouter.ts`)**:
+- **AI Director & Story Arc Framework (`directorRouter.ts`, `directorBridge.ts`)**:
   - Endpoints:
     - `GET /api/dm/story/context_payload`: Assembles living simulation state into the AI Director input contract.
-    - `POST /api/dm/story/generate_arc`: Generates structured multi-phase story arcs via Gemini with JSON schema validation.
-    - `POST /api/dm/story/manifest_beat`: Commits validated narrative mutations to persistent sector arrays.
+    - `POST /api/dm/story/generate_arc`: Generates structured multi-phase story arcs via local Ollama (`gemma2:9b`, or deterministic procedural fallback when `STORY_LLM=off`) with JSON schema validation.
+    - `POST /api/dm/story/manifest_beat`: Commits validated narrative mutations (never trusting unvalidated client payloads) to persistent sector arrays.
 - **Quest Chain Engine**:
   - `questChainEngine.ts`: Manages multi-stage quest objectives (investigation, retrieval, infiltration, confrontation).
   - Binds quest rewards to authentic economic goods, gold, faction reputation, or rare dragonstone.
@@ -47,9 +47,9 @@ This skill governs Pillar 4 of the architecture: the Gemini-powered narrative en
 
 ## 4. Verification Workflow
 When modifying the story or quest layer:
-1. Verify context payload generation:
-   `curl "http://localhost:3000/api/dm/story/context_payload?cellId=13408&rx=50&ry=50"`
+1. Verify context payload generation (Excelsis Citadel cell `30627`):
+   `curl "http://127.0.0.1:3000/api/dm/story/context_payload?cellId=30627&rx=50&ry=50"`
 2. Verify story arc blueprint validation using valid sector IDs:
-   `curl -X POST http://localhost:3000/api/dm/story/manifest_beat -H "Content-Type: application/json" -d '{"targetSector":{"cellId":13408,"rx":50,"ry":50,"z":0}}'`
+   `curl -X POST http://127.0.0.1:3000/api/dm/story/manifest_beat -H "Content-Type: application/json" -d '{"targetSector":{"cellId":30627,"rx":50,"ry":50,"z":0}}'`
 3. Check `sim_events` insertion to verify chronicler logging integrity.
 

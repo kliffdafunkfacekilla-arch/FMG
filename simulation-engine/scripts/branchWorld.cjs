@@ -116,14 +116,31 @@ async function createAndRestoreBranch(saveArg, branchDbArg, force) {
     await admin.end();
   }
 
+  const u = new URL(branchUrl);
+  const pgEnv = {
+    ...process.env,
+    PGHOST: u.hostname || "localhost",
+    PGPORT: u.port || "5432",
+    PGUSER: decodeURIComponent(u.username || "postgres"),
+    PGPASSWORD: decodeURIComponent(u.password || ""),
+    PGDATABASE: safeName,
+  };
   console.log(`[branchWorld] Restoring ${dumpPath} into branch database "${safeName}"...`);
   const res = spawnSync(
     pgRestoreBin,
-    ["--no-owner", "--no-privileges", "-d", branchUrl, dumpPath],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+    ["--no-owner", "--no-privileges", "-d", safeName, dumpPath],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: pgEnv }
   );
   if (res.error) {
     throw new Error(`Failed to launch pg_restore: ${res.error.message}`);
+  }
+  if (res.status !== 0 && res.stderr && /FATAL|could not|error:/i.test(res.stderr)) {
+    const nonIgnorable = res.stderr
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !/errors ignored on restore|already exists/i.test(line));
+    if (nonIgnorable.length > 0 && res.status > 1) {
+      throw new Error(`pg_restore failed (status=${res.status}): ${nonIgnorable.slice(0, 5).join(" | ")}`);
+    }
   }
 
   // Verify the restored DB is live and check critical tables regardless of benign schema warnings

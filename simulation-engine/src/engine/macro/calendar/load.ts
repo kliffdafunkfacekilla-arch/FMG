@@ -17,16 +17,14 @@ export async function loadCalendar(db: Db, tick: number): Promise<CalendarSnapsh
   let unrestBurgIds: number[] = [];
 
   if (date.dayOfMonth === 48 && !date.isShadowfall) {
-    const [chaosRes, unrestRes] = await Promise.all([
-      db.query(
-        `SELECT DISTINCT b.burg_id
-         FROM sim_burg_economy b
-         JOIN sim_chaos_zones z ON b.cell_id = z.cell_id
-         WHERE z.intensity > 40
-         ORDER BY b.burg_id ASC`
-      ),
-      db.query(`SELECT burg_id FROM sim_burg_economy WHERE COALESCE(unrest, 0) < 90 ORDER BY burg_id ASC`),
-    ]);
+    const chaosRes = await db.query(
+      `SELECT DISTINCT b.burg_id
+       FROM sim_burg_economy b
+       JOIN sim_chaos_zones z ON b.cell_id = z.cell_id
+       WHERE z.intensity > 40
+       ORDER BY b.burg_id ASC`
+    );
+    const unrestRes = await db.query(`SELECT burg_id FROM sim_burg_economy WHERE COALESCE(unrest, 0) < 90 ORDER BY burg_id ASC`);
     chaosBurgIds = chaosRes.rows.map((r: any) => Number(r.burg_id));
     unrestBurgIds = unrestRes.rows.map((r: any) => Number(r.burg_id));
   }

@@ -3,13 +3,13 @@
  * PostgreSQL simulation backfeed (A-E), and episodic GM memory storage.
  */
 import type { Pool } from "pg";
-import { resolveCosmicDreadCheck } from "../../socialCombat.js";
+import { resolveHeroShock, type EntityInjuryState } from "../../injuryEngine.js";
 import { writeBackNpcDeath, writeBackPropChange } from "../../micro/writeBack.js";
 import { recordAction, normalizeActionVerb } from "../../story/actions.js";
 import { mapNpcIdToEntityRef } from "../../entities/refs.js";
 import { TagMatrixEngine, TaggedObject } from "../TagMatrixEngine.js";
 import { InjectedNPC, SectorContext } from "../WhatElseStoryEngine.js";
-import type { ActionInput, ParsedIntent } from "./types.js";
+import { extractStatsMap, type ActionInput, type ParsedIntent } from "./types.js";
 
 export async function applyTurnConsequences(params: {
   pool: Pool;
@@ -31,6 +31,8 @@ export async function applyTurnConsequences(params: {
   lootAwarded?: { gold: number; item?: string | undefined } | undefined;
   xpGained: number;
   initialSystemLog: string;
+  playerInjuryState?: EntityInjuryState | undefined;
+  onUpdateInjuryState?: ((next: EntityInjuryState) => void) | undefined;
 }): Promise<{
   propsDestroyed: string[];
   npcsDefeated: string[];
@@ -54,9 +56,11 @@ export async function applyTurnConsequences(params: {
     hit,
     difference,
     propLooted,
-    lootAwarded,
+    lootAwarded: _lootAwarded,
     xpGained,
     initialSystemLog,
+    playerInjuryState,
+    onUpdateInjuryState,
   } = params;
 
   const { actionText } = input;
@@ -159,11 +163,6 @@ export async function applyTurnConsequences(params: {
     }
   }
 
-  if (lootAwarded?.item) {
-    player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
-    player.inventory.push(lootAwarded.item);
-  }
-
   if (xpGained > 0) {
     let currentXp = (Number(player.xp) || 0) + xpGained;
     let currentLevel = Number(player.level) || 1;
@@ -190,24 +189,28 @@ export async function applyTurnConsequences(params: {
   }
 
   if (activeContext?.chaosRadiation && activeContext.chaosRadiation > 0.35 && playerComposure > 0) {
-    const dreadDC = Math.round(11 + activeContext.chaosRadiation * 10);
-    const dreadRes = resolveCosmicDreadCheck(
-      {
-        id: playerId,
-        name: player.name || "Hero",
-        stats: player,
-        equippedSocialWeapon: player.equipped_social_weapon || "Iron Warmaster Baton",
-        equippedSocialArmor: player.equipped_social_armor || "Keepsake Locket of the Hearth",
-        composure: playerComposure,
-        maxComposure: playerMaxComposure,
-        skillRanks: player.skill_ranks || {}
-      },
-      dreadDC,
-      "willpower"
+    const baseState: EntityInjuryState = playerInjuryState ?? {
+      name: player.name || "Hero",
+      health: Number(player.current_hp) || 12,
+      maxHealth: Number(player.max_hp) || 12,
+      composure: playerComposure,
+      maxComposure: playerMaxComposure,
+      stamina: Number(player.stamina) || 10,
+      focus: Number(player.focus) || 10,
+      activeWounds: [],
+    };
+    const shockRes = resolveHeroShock(
+      baseState,
+      extractStatsMap(player) as any,
+      "MONSTER_BLOWOUT_ANOMALY",
+      { anchorValue: 0 }
     );
-    playerComposure = dreadRes.remainingComposure;
-    if (!dreadRes.passed) {
-      systemLog += ` | ${dreadRes.log}`;
+    playerComposure = shockRes.updatedState.composure;
+    onUpdateInjuryState?.(shockRes.updatedState);
+    if (shockRes.triggered && !shockRes.skippedDueToRoundLimit) {
+      systemLog += shockRes.passed
+        ? ` | [SHOCK CHECK (v5.0 ${shockRes.composureType}): ${shockRes.total} vs DC ${shockRes.dc} -> STEADY]`
+        : ` | [SHOCK CHECK (v5.0 ${shockRes.composureType}): ${shockRes.total} vs DC ${shockRes.dc} -> SHAKEN (Composure Minor, Owed +2 Focus, Composure ${playerComposure}/${playerMaxComposure})]`;
     }
   }
 

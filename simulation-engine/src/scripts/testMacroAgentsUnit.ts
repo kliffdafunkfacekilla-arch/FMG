@@ -888,11 +888,37 @@ function testMandateUnit() {
 }
 
 function testCultistUnit() {
-  const recDeltas = stepCultistRecruitment(
+  const noCitizenDeltas = stepCultistRecruitment(
     {
       tick: 5,
       loreDate: "Day 5",
       candidates: [{ burgId: 10, cellId: 200, wealth: 500, unrest: 25, burgName: "Ashenford", citizen: null }],
+    },
+    { random: () => 0.1 }
+  );
+  assert.equal(noCitizenDeltas.length, 0, "Rule 7: stepCultistRecruitment skips spawning when no real citizen exists");
+
+  const recDeltas = stepCultistRecruitment(
+    {
+      tick: 5,
+      loreDate: "Day 5",
+      candidates: [{
+        burgId: 10,
+        cellId: 200,
+        wealth: 500,
+        unrest: 25,
+        burgName: "Ashenford",
+        citizen: {
+          dbCitizenId: 42,
+          citizenName: "Orin",
+          profession: "Tanner",
+          species: "Bear-Folk",
+          sparkTier: "SENSITIVE",
+          temper: "DESPERATE",
+          instinct: "WARY",
+          motivation: "Debt",
+        },
+      }],
     },
     { random: () => 0.1 }
   );
@@ -1955,7 +1981,11 @@ function testTradeUnit() {
       { citizenId: 503, settlementId: 11, profession: "Merchant Factor", lifeStage: "ADULT", allegianceStatus: "ON_CARAVAN" },
       { citizenId: 504, settlementId: 12, profession: "Merchant Factor", lifeStage: "ADULT", allegianceStatus: "ON_CARAVAN" },
     ],
-    livingCrew: [{ citizenId: 701, settlementId: 12, profession: "Merchant Factor" }],
+    livingCrew: [
+      { citizenId: 701, settlementId: 12, profession: "Merchant Factor" },
+      { citizenId: 702, settlementId: 12, profession: "Caravan Drover" },
+      { citizenId: 703, settlementId: 12, profession: "Caravan Drover" },
+    ],
     cohortCrewCounts: [{ burgId: 12, profession: "Caravan Drover", count: 2 }],
     tradeDeals: [],
   };
@@ -1992,32 +2022,29 @@ function testTradeUnit() {
   assert.ok(out.deltas.some((d) => d.kind === "event.log" && d.type === "CARAVAN_RAIDED" && d.outlawId === 6));
 
   // Timberford (12) escrows 16 wood (40% of 40 = 16 -> 24 remaining), reuses released merchant 504,
-  // and requests 2 cohort drover tokens (since quantity >= 12 and 2 cohort drovers exist)
+  // and crews it with its own two drovers (every worker has a citizen record: no crew is promoted out of the groups)
   const b12Inv = out.deltas.find((d) => d.kind === "burgStockpile.setInventory" && d.burgId === 12) as any;
   assert.ok(b12Inv && b12Inv.inventory.wood === 24);
-  assert.equal(out.cohortPromotions.length, 2);
-  const tokMap = new Map<number, number>([
-    [out.cohortPromotions[0]!.token, 9001],
-    [out.cohortPromotions[1]!.token, 9002],
-  ]);
+  assert.equal(out.cohortPromotions.length, 0, "crews are citizens, never promoted out of the trade groups");
+  const tokMap = new Map<number, number>();
   const dispatchDeltas = materializeTradeDispatchDeltas(out.pendingDispatches, tokMap, snap.tick);
   const shipCreate = dispatchDeltas.find((d) => d.kind === "tradeShipment.create") as any;
   assert.ok(
     shipCreate &&
       shipCreate.merchantCitizenId === 504 &&
       shipCreate.crewCitizenIds.length === 2 &&
-      shipCreate.crewCitizenIds[0] === 9001 &&
-      shipCreate.crewCitizenIds[1] === 9002
+      shipCreate.crewCitizenIds[0] === 702 &&
+      shipCreate.crewCitizenIds[1] === 703
   );
   assert.ok(dispatchDeltas.some((d) => d.kind === "citizen.status" && d.citizenId === 504 && d.status === "ON_CARAVAN"));
-  assert.ok(dispatchDeltas.some((d) => d.kind === "citizen.status" && d.citizenId === 9001 && d.status === "ON_CARAVAN"));
-  assert.ok(dispatchDeltas.some((d) => d.kind === "citizen.status" && d.citizenId === 9002 && d.status === "ON_CARAVAN"));
+  assert.ok(dispatchDeltas.some((d) => d.kind === "citizen.status" && d.citizenId === 702 && d.status === "ON_CARAVAN"));
+  assert.ok(dispatchDeltas.some((d) => d.kind === "citizen.status" && d.citizenId === 703 && d.status === "ON_CARAVAN"));
 
   assert.equal(
     JSON.stringify(stepTrade(snap, { random: mulberry32(77), router: mockRouter })),
     JSON.stringify(stepTrade(snap, { random: mulberry32(77), router: mockRouter }))
   );
-  console.log("21. stepTrade (no DB) transit, embargo, raid, dispatch & cohort tokens... PASSED");
+  console.log("21. stepTrade (no DB) transit, embargo, raid, dispatch with citizen crews... PASSED");
 }
 
 function testBurgOperationsUnit() {

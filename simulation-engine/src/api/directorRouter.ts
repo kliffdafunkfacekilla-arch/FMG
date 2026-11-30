@@ -26,10 +26,9 @@ const directorRouter = Router();
  */
 export async function validateBlueprintMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-        const { targetSector, blueprint, inputPayload } = req.body as {
+        const { targetSector, blueprint } = req.body as {
             targetSector?: { cellId: number; rx: number; ry: number; z?: number };
             blueprint?: DirectorOutputBlueprint;
-            inputPayload?: DirectorInputPayload;
         };
 
         if (!blueprint) {
@@ -37,12 +36,13 @@ export async function validateBlueprintMiddleware(req: Request, res: Response, n
             return;
         }
 
-        const cellId = targetSector?.cellId || 17363;
-        const rx = targetSector?.rx !== undefined ? targetSector.rx : 50;
-        const ry = targetSector?.ry !== undefined ? targetSector.ry : 50;
-        const z = targetSector?.z !== undefined ? targetSector.z : 0;
+        const cellId = Number.isInteger(Number(targetSector?.cellId)) && Number(targetSector?.cellId) > 0 ? Number(targetSector?.cellId) : 30627;
+        const rx = targetSector?.rx !== undefined ? Number(targetSector.rx) : 50;
+        const ry = targetSector?.ry !== undefined ? Number(targetSector.ry) : 50;
+        const z = targetSector?.z !== undefined ? Number(targetSector.z) : 0;
 
-        const effectivePayload = inputPayload || await buildDirectorInputPayload(cellId, rx, ry, z);
+        // Always build the validation ground-truth server-side; never trust client-supplied inputPayload.
+        const effectivePayload = await buildDirectorInputPayload(cellId, rx, ry, z);
         const validation = validateDirectorMutations(effectivePayload, blueprint);
 
         // Attach sanitized blueprint and validation report to request object
@@ -71,7 +71,7 @@ export async function validateBlueprintMiddleware(req: Request, res: Response, n
  */
 directorRouter.get('/context_payload', async (req: Request, res: Response): Promise<void> => {
     try {
-        const cellId = Number(req.query.cellId) || 17363;
+        const cellId = Number(req.query.cellId) || 30627;
         const rx = req.query.rx !== undefined ? Number(req.query.rx) : 50;
         const ry = req.query.ry !== undefined ? Number(req.query.ry) : 50;
         const z = req.query.z !== undefined ? Number(req.query.z) : 0;
@@ -112,7 +112,7 @@ directorRouter.post('/generate_arc', async (req: Request, res: Response): Promis
             playerId?: number;
         };
 
-        const cellId = targetSector?.cellId || 17363;
+        const cellId = targetSector?.cellId || 30627;
         const rx = targetSector?.rx !== undefined ? targetSector.rx : 50;
         const ry = targetSector?.ry !== undefined ? targetSector.ry : 50;
         const z = targetSector?.z !== undefined ? targetSector.z : 0;
@@ -192,7 +192,7 @@ directorRouter.post('/manifest_beat', validateBlueprintMiddleware, async (req: R
             blueprint?: DirectorOutputBlueprint;
         };
 
-        const cellId = targetSector?.cellId || 17363;
+        const cellId = targetSector?.cellId || 30627;
         const rx = targetSector?.rx !== undefined ? targetSector.rx : 50;
         const ry = targetSector?.ry !== undefined ? targetSector.ry : 50;
         const z = targetSector?.z !== undefined ? targetSector.z : 0;
@@ -222,6 +222,8 @@ directorRouter.post('/manifest_beat', validateBlueprintMiddleware, async (req: R
  * Directly resolves and commits an AI Director semantic planning pass to the database.
  */
 directorRouter.post('/inject_pass', async (req: Request, res: Response): Promise<void> => {
+    const client = await pool.connect();
+    let inTx = false;
     try {
         const { arc_id, injections, targetSector } = req.body as {
             arc_id: string;
@@ -229,34 +231,54 @@ directorRouter.post('/inject_pass', async (req: Request, res: Response): Promise
             targetSector?: { cellId: number; rx: number; ry: number; z?: number };
         };
 
-        const cellId = targetSector?.cellId || 17363;
-        const rx = targetSector?.rx !== undefined ? targetSector.rx : 50;
-        const ry = targetSector?.ry !== undefined ? targetSector.ry : 50;
-        const z = targetSector?.z !== undefined ? targetSector.z : 0;
+        if (!Array.isArray(injections)) {
+            res.status(400).json({ success: false, error: "injections must be an array." });
+            return;
+        }
 
-        const sectorRes = await pool.query(
-            `SELECT npcs, props FROM sim_sector_layers WHERE cell_id = $1 AND rx = $2 AND ry = $3 AND z_layer = $4 LIMIT 1`,
+        const cellId = Number(targetSector?.cellId) || 30627;
+        const rx = targetSector?.rx !== undefined ? Number(targetSector.rx) : 50;
+        const ry = targetSector?.ry !== undefined ? Number(targetSector.ry) : 50;
+        const z = targetSector?.z !== undefined ? Number(targetSector.z) : 0;
+
+        await client.query('BEGIN');
+        inTx = true;
+
+        const sectorRes = await client.query(
+            `SELECT npcs, props FROM sim_sector_layers WHERE cell_id = $1 AND rx = $2 AND ry = $3 AND z_layer = $4 FOR UPDATE`,
             [cellId, rx, ry, z]
         );
 
         if (sectorRes.rows.length === 0) {
+            await client.query('ROLLBACK');
+            inTx = false;
             res.status(404).json({ error: "Sector layer not cached in database. Generate or visit sector first." });
             return;
         }
 
-        const npcs: Entity[] = (sectorRes.rows[0].npcs || []).map((n: any) => ({ ...n, type: 'NPC' }));
-        const props: Entity[] = (sectorRes.rows[0].props || []).map((p: any) => ({ ...p, type: 'PROP' }));
+        const rawNpcs: any[] = Array.isArray(sectorRes.rows[0].npcs) ? sectorRes.rows[0].npcs : [];
+        const rawProps: any[] = Array.isArray(sectorRes.rows[0].props) ? sectorRes.rows[0].props : [];
+        const npcs: Entity[] = rawNpcs.map((n: any) => ({ ...n, _origType: n.type, type: 'NPC' }));
+        const props: Entity[] = rawProps.map((p: any) => ({ ...p, _origType: p.type, type: 'PROP' }));
         const combined = [...npcs, ...props];
 
         const { modifiedEntities, appliedCount, matchedDetails } = resolveDirectorInjections({ arc_id, injections }, combined);
 
-        const updatedNpcs = modifiedEntities.filter(e => e.type === 'NPC');
-        const updatedProps = modifiedEntities.filter(e => e.type === 'PROP');
+        const restoreOrigType = (e: any) => {
+            const { _origType, ...rest } = e;
+            if (_origType !== undefined) rest.type = _origType;
+            else delete rest.type;
+            return rest;
+        };
+        const updatedNpcs = modifiedEntities.filter(e => e.type === 'NPC').map(restoreOrigType);
+        const updatedProps = modifiedEntities.filter(e => e.type === 'PROP').map(restoreOrigType);
 
-        await pool.query(
+        await client.query(
             `UPDATE sim_sector_layers SET npcs = $1, props = $2 WHERE cell_id = $3 AND rx = $4 AND ry = $5 AND z_layer = $6`,
             [JSON.stringify(updatedNpcs), JSON.stringify(updatedProps), cellId, rx, ry, z]
         );
+        await client.query('COMMIT');
+        inTx = false;
 
         res.status(200).json({
             success: true,
@@ -266,7 +288,10 @@ directorRouter.post('/inject_pass', async (req: Request, res: Response): Promise
             sectorUpdated: { cellId, rx, ry, z }
         });
     } catch (error: any) {
+        if (inTx) await client.query('ROLLBACK').catch(() => {});
         res.status(500).json({ success: false, error: error.message });
+    } finally {
+        client.release();
     }
 });
 

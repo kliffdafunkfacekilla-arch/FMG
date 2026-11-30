@@ -7,9 +7,9 @@ import { stepParagons } from "../macro/paragons/step.js";
  * Thin orchestrator wrapper loading snapshot -> running pure stepParagons -> flushing deltas.
  */
 export async function runLocalParagonAgent(client: any, tick: number, loreDate: string = "") {
-  const snap = await loadParagons(client, tick, loreDate);
-  const deltas = stepParagons(snap, { random: Math.random });
-  if (deltas.length > 0) {
-    await flushStepDeltas(client, "agent:paragons", tick, deltas);
-  }
+    const snap = await loadParagons(client, tick, loreDate);
+    const deltas = stepParagons(snap, { random: Math.random });
+    if (deltas.length > 0) {
+        await flushStepDeltas(client, "agent:paragons", tick, deltas);
+    }
 }

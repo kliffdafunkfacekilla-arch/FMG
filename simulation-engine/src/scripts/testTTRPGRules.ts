@@ -53,6 +53,7 @@ import {
 } from '../engine/socialCombat.js';
 import { buildOstrakaCustomCharacter } from '../engine/rpg/CharacterGenerator.js';
 import { BrutalGameMaster } from '../engine/rpg/BrutalGM.js';
+import { TagMatrixEngine } from '../engine/rpg/TagMatrixEngine.js';
 import pool from '../db/pool.js';
 
 let checksPassed = 0;
@@ -824,6 +825,70 @@ console.log('\n--- Running Rulebook §5.0 + §13.2 Stoat Cutthroat Round via Bru
   assertEq(harrowAfterHit.composure, 6, '§5.0 #10: Come-Down shakes cost -2 Composure (8 -> 6)');
 }
 console.log('✓ Rulebook §5.0 + §13.2 Stoat Cutthroat full round via BrutalGM verified');
+
+// PHASE 4.3 REGRESSION TESTS: v5.0 Leader Minor Down, Mind Bleed, Body Graze Psychic Break, TagMatrix Require-Before-Resist
+console.log('\n--- Running Phase 4.3 Regression Tests ---');
+{
+  // 1. Leader downed by a MINOR hit collapses squad Resolve -> 0 (seeking_exit)
+  const leaderFoe = createFoeStack({
+    id: 'leader_1',
+    name: 'Bandit Captain',
+    stake: 'leader',
+    cards: [{ name: 'Core', kind: 'core', copies: 2 }],
+  });
+  const hirelingFoe = createFoeStack({
+    id: 'hireling_1',
+    name: 'Hired Cutthroat',
+    stake: 'hireling',
+    cards: [{ name: 'Core', kind: 'core', copies: 4 }],
+  });
+  const minorDownRes = applyHitToFoe(leaderFoe, 'MINOR', { squad: [hirelingFoe] });
+  assertEq(minorDownRes.foe.status, 'down', 'Leader drops on 2-card MINOR shred');
+  assertEq(minorDownRes.squad[0]!.resolve, 0, 'Squad hireling Resolve collapses to 0 when leader downs on MINOR hit');
+  assertEq(minorDownRes.squad[0]!.status, 'seeking_exit', 'Squad hireling enters seeking_exit on leader collapse');
+
+  // 2. Mind-only Major bleed drains Focus only (0 Stamina)
+  const mindBleedInit: EntityInjuryState = {
+    name: 'Seer',
+    health: 20,
+    maxHealth: 20,
+    composure: 20,
+    maxComposure: 20,
+    stamina: 10,
+    focus: 10,
+    activeWounds: [],
+  };
+  const afterMindMajor = applyBrutalInjury(mindBleedInit, 'MAJOR', 'COMPOSURE', 'Psychic laceration', { composureType: 'Fear' }).updatedState;
+  const afterMindBleedTick = tickOngoingBleed({ ...afterMindMajor, bleed: 1 });
+  assertEq(afterMindBleedTick.updatedState.stamina, 10, 'Mind-only Major bleed must drain 0 Stamina');
+  assertEq(afterMindBleedTick.updatedState.focus, 9, 'Mind-only Major bleed drains 1 Focus');
+
+  // 3. Body GRAZE dropping Composure <= 0 triggers Psychic Break (6 rounds)
+  const lowCompInit: EntityInjuryState = {
+    name: 'Wounded Guard',
+    health: 20,
+    maxHealth: 20,
+    composure: 2,
+    maxComposure: 12,
+    stamina: 10,
+    focus: 10,
+    activeWounds: [],
+  };
+  const bodyGrazeBreak = applyBrutalInjury(lowCompInit, 'GRAZE', 'HEALTH', 'Near miss grazing bolt').updatedState;
+  assertEq(bodyGrazeBreak.composure, 0, 'Body GRAZE drops Composure 2 -> 0');
+  assertEq(bodyGrazeBreak.isPsychicBreak, true, 'Body GRAZE dropping Composure to 0 starts Psychic Break');
+  assertEq(bodyGrazeBreak.psychicBreakRounds, 6, 'Psychic Break starts with 6-round countdown');
+
+  // 4. TagMatrix checks targetRequiresAny before targetResistsAny
+  const plainStone = TagMatrixEngine.createProp('prop_plain_stone', 'Bare Granite Wall', [10, 10], ['stone'], 100);
+  const wetCrate = TagMatrixEngine.createProp('prop_wet_crate', 'Soaked Crate', [12, 10], ['wood', 'wet'], 30);
+  const stoneFire = TagMatrixEngine.resolveInteraction('Hero', 'IGNITE', plainStone, ['fire']);
+  const wetCrateFire = TagMatrixEngine.resolveInteraction('Hero', 'IGNITE', wetCrate, ['fire']);
+  assertEq(stoneFire.status, 'SUCCESS', 'Non-flammable bare stone skips RULE_FIRE_IGNITION instead of reporting RESISTED');
+  assert(!stoneFire.logs.some(l => l.includes('FIRE RESISTED')), 'Bare stone must not trigger RULE_FIRE_IGNITION resistance log');
+  assertEq(wetCrateFire.status, 'RESISTED', 'Flammable-yet-wet crate hits targetRequiresAny then targetResistsAny');
+}
+console.log('✓ Phase 4.3 v5.0 & TagMatrix regression tests verified');
 
 console.log(`\n================================================================`);
 console.log(`   ALL ${checksPassed} B.R.U.T.A.L. v5.0 RULE ASSERTIONS PASSED 100%     `);

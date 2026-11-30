@@ -26,8 +26,18 @@ const pgDumpBin = process.platform === "win32" && process.env.USERPROFILE
     })()
   : "pg_dump";
 
+const u = new URL(connStr);
+const pgEnv = {
+  ...process.env,
+  PGHOST: u.hostname || "localhost",
+  PGPORT: u.port || "5432",
+  PGUSER: decodeURIComponent(u.username || "postgres"),
+  PGPASSWORD: decodeURIComponent(u.password || ""),
+  PGDATABASE: u.pathname.replace(/^\//, "") || "postgres",
+};
+
 console.log(`[backup] Writing PostgreSQL dump to ${outPath}...`);
-const res = spawnSync(pgDumpBin, ["-Fc", "-f", outPath, connStr], { stdio: "inherit" });
+const res = spawnSync(pgDumpBin, ["-Fc", "-f", outPath], { stdio: "inherit", env: pgEnv });
 if (res.error) {
   console.error(`[backup] Failed to launch pg_dump: ${res.error.message}`);
   process.exit(1);

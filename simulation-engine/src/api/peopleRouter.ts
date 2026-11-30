@@ -28,6 +28,9 @@ peopleRouter.get("/npc/:npcId", async (req, res) => {
 peopleRouter.get("/town/:burgId", async (req, res) => {
   try {
     const burgId = Number(req.params.burgId);
+    if (!Number.isInteger(burgId) || burgId <= 0) {
+      return res.status(400).json({ error: "Invalid burgId" });
+    }
     const [livingRes, deadRes, newsRes, townRes] = await Promise.all([
       pool.query(
         `SELECT p.citizen_id, COUNT(le.id)::int AS n

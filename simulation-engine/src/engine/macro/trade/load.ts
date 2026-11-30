@@ -1,3 +1,4 @@
+import { CREW_PER_TRADE } from "./types.js";
 import type { Db } from "../../deltas/types.js";
 import { loadCellTagMap } from "../../cellTags.js";
 import { GOOD_ROLE_BY_ID, goodKeyFromName } from "../../economy/goodCatalog.js";
@@ -302,7 +303,7 @@ export async function loadTrade(
            AND pd.life_stage = 'ADULT'
            AND pd.profession IN ('Merchant Factor', 'Merchant Trader', 'Caravan Drover', 'Caravan Guard', 'Sailor', 'Aether-Crew')
          ORDER BY pd.citizen_id ASC
-         LIMIT 8
+         LIMIT ${CREW_PER_TRADE}
        ) c
        ORDER BY c.settlement_id ASC,
                 CASE WHEN c.profession = 'Merchant Factor' THEN 0 ELSE 1 END ASC,
@@ -314,28 +315,6 @@ export async function loadTrade(
         citizenId: Number(c.citizen_id),
         settlementId: Number(c.settlement_id),
         profession: String(c.profession || ""),
-      });
-    }
-
-    const cohCrewRes = await client.query(
-      `SELECT burg_id, profession, COALESCE(SUM(count), 0)::int AS cnt
-       FROM population_cohorts
-       WHERE burg_id = ANY($1::int[])
-         AND profession IN ('Merchant Factor', 'Merchant Trader', 'Caravan Drover', 'Caravan Guard', 'Sailor', 'Aether-Crew')
-         AND age_band = 'ADULT'
-         AND allegiance = 'CIVILIAN'
-         AND count > 0
-       GROUP BY burg_id, profession
-       ORDER BY burg_id ASC,
-                CASE WHEN profession = 'Merchant Factor' THEN 0 ELSE 1 END ASC,
-                profession ASC`,
-      [candidateIds]
-    );
-    for (const row of cohCrewRes.rows) {
-      cohortCrewCounts.push({
-        burgId: Number(row.burg_id),
-        profession: String(row.profession),
-        count: Number(row.cnt || 0),
       });
     }
   }
