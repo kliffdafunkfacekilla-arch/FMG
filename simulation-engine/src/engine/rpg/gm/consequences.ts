@@ -241,7 +241,9 @@ export async function applyTurnConsequences(params: {
      SET current_hp = $1, gold = $2, inventory = $3, xp = $4, level = $5, skill_points = $6, composure = $7, faction_reputations = $8
      WHERE id = $9`,
     [player.current_hp, player.gold, JSON.stringify(player.inventory || []), player.xp || 0, player.level || 1, player.skill_points || 0, playerComposure, JSON.stringify(playerReputations), playerId]
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn(`[gm/consequences] failed to persist initial player state for player ${playerId}:`, err instanceof Error ? err.message : err);
+  });
 
   const cellId = activeContext?.cellId ?? 30627;
   const rx = activeContext?.rx ?? 105;
@@ -620,7 +622,9 @@ export async function applyTurnConsequences(params: {
         "PLAYER_ACTION",
         `${player.name} executed ${intent.verb} on ${intent.targetName}: ${hit ? "SUCCESS" : "FAILED"}`
       ]
-    ).catch(() => {});
+    ).catch((err) => {
+    console.warn(`[gm/consequences] failed to persist initial player state for player ${playerId}:`, err instanceof Error ? err.message : err);
+  });
   }
 
   await pool.query(
@@ -628,7 +632,9 @@ export async function applyTurnConsequences(params: {
      SET gold = $1, inventory = $2, faction_reputations = $3
      WHERE id = $4`,
     [player.gold, JSON.stringify(player.inventory || []), JSON.stringify(playerReputations), playerId]
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn(`[gm/consequences] failed to persist initial player state for player ${playerId}:`, err instanceof Error ? err.message : err);
+  });
 
   if (simDeltaNotice) {
     systemLog += simDeltaNotice;
@@ -662,5 +668,7 @@ export async function recordTurnMemory(params: {
   await pool.query(
     `INSERT INTO sim_gm_memories (player_id, timestamp, summary, tags) VALUES ($1, $2, $3, $4)`,
     [playerId, memNow, memSummary, JSON.stringify(memTags)]
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn(`[gm/consequences] failed to persist initial player state for player ${playerId}:`, err instanceof Error ? err.message : err);
+  });
 }

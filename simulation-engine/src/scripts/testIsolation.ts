@@ -69,7 +69,9 @@ export async function isolateTest(): Promise<() => Promise<void>> {
       p.query = original.query;
       p.connect = original.connect;
       p.end = original.end;
-      await pool.end();
+      if (process.env.ISOLATE_KEEP_POOL !== "1") {
+        await pool.end();
+      }
     }
   };
 }

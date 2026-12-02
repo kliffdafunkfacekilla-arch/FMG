@@ -164,7 +164,9 @@ export async function createStoryline(
           }),
         ]
       )
-      .catch(() => {});
+      .catch((err) => {
+        console.warn("[storylines] failed to record STORYLINE_ACTOR_REJECTED event:", err instanceof Error ? err.message : err);
+      });
     throw new Error(
       `[Storyline Guard] Rejected unknown/invented actors: [${actorValidation.invalidIds.join(", ")}] (Rule 7).`
     );

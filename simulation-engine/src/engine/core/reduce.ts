@@ -173,7 +173,7 @@ function trackDeltaDirty(dirty: DirtyTracker, d: Delta, state: WorldState): void
       dirty.shipments.add(d.shipmentId);
       break;
     case "standing.adjust":
-      dirty.standing.add(`${d.partyRef}\0${d.subjectRef}`);
+      dirty.standing.add(`${d.subjectRef}\0${d.partyRef}`);
       break;
     case "npcInstance.update":
       dirty.npcInstances.add(d.npcId);

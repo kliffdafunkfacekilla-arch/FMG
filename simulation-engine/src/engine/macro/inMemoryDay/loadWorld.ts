@@ -56,41 +56,138 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   return raw as T;
 }
 
+function parseBurgRow(b: any): InMemoryBurg {
+  const bid = Number(b.burg_id);
+  const rawWf = b.workforce !== null && b.workforce !== undefined ? parseJson<Record<string, any>>(b.workforce, {}) : null;
+  let workforce: InMemoryBurg["workforce"] = null;
+  if (rawWf !== null) {
+    workforce = {};
+    for (const [prof, cnt] of Object.entries(rawWf)) {
+      workforce[prof] = { records: Number(cnt?.records) || 0, people: Number(cnt?.people) || 0 };
+    }
+  }
+  return {
+    burgId: bid,
+    name: String(b.name || `Burg #${bid}`),
+    cellId: Number(b.cell_id) || 0,
+    parentBurgId: b.parent_burg_id !== null && b.parent_burg_id !== undefined ? Number(b.parent_burg_id) : null,
+    upstreamBurgId: b.upstream_burg_id !== null && b.upstream_burg_id !== undefined ? Number(b.upstream_burg_id) : null,
+    ...(b.x != null && b.y != null ? { x: Number(b.x), y: Number(b.y) } : {}),
+    settlementType: b.settlement_type ? String(b.settlement_type) : null,
+    isCapital: Boolean(b.is_capital),
+    port: Boolean(b.port),
+    citadel: Boolean(b.citadel),
+    walls: Boolean(b.walls),
+    plaza: Boolean(b.plaza),
+    temple: Boolean(b.temple),
+    shanty: Boolean(b.shanty),
+    occupierFactionId: b.occupier_faction_id !== null && b.occupier_faction_id !== undefined ? Number(b.occupier_faction_id) : null,
+    occupationTicks: Number(b.occupation_ticks) || 0,
+    resistanceStrength: Number(b.resistance_strength) || 0,
+    food: Number(b.food) || 0,
+    wealth: Number(b.wealth) || 0,
+    health: b.health !== null && b.health !== undefined ? Number(b.health) : 100,
+    unrest: Number(b.unrest) || 0,
+    crimeRate: Number(b.crime_rate) || 0,
+    rawMaterials: Number(b.raw_materials) || 0,
+    refinedGoods: Number(b.refined_goods) || 0,
+    urbanTier: Number(b.urban_tier ?? 0),
+    biome: b.biome !== null && b.biome !== undefined ? Number(b.biome) : null,
+    architectureType: b.architecture_type ? String(b.architecture_type) : null,
+    popNull: Number(b.pop_null) || 0,
+    popAttuned: Number(b.pop_attuned) || 0,
+    recordUnit: b.record_unit !== null && b.record_unit !== undefined ? Number(b.record_unit) : null,
+    popGrowthPool: Number(b.pop_growth_pool) || 0,
+    popDeparturePool: Number(b.pop_departure_pool) || 0,
+    speciesDemographics: String(b.species_demographics || "{}"),
+    demographics: String(b.demographics || "{}"),
+    militaryForces: b.military_forces,
+    resourceProfile: b.resource_profile,
+    production: b.production,
+    workforce,
+  };
+}
+
+/** Refreshes `mutable.burgs` from `sim_burg_economy` after direct-SQL steps (e.g. burgOperations, trade). */
+export async function refreshBurgsInState(db: Db, state: WorldSnapshot): Promise<void> {
+  const res = await db.query(`SELECT * FROM sim_burg_economy ORDER BY burg_id ASC`);
+  state.mutable.burgs.clear();
+  for (const b of res.rows) {
+    const parsed = parseBurgRow(b);
+    state.mutable.burgs.set(parsed.burgId, parsed);
+  }
+}
+
+let cachedStaticKey: string | null = null;
+let cachedStaticData: WorldStatic | null = null;
+
 /**
  * Loads one complete continental snapshot from PostgreSQL using strictly read-only SELECT queries
  * (never opens a transaction or writes any row) so multi-day branches can execute purely in memory.
  */
-export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
+export async function loadWorldSnapshot(db: Db, opts?: { forOrchestrator?: boolean }): Promise<WorldSnapshot> {
   await ensureRouteGraphCache(db);
+  const supportsRowMode = db.constructor?.name === "Client" || db.constructor?.name === "Pool";
+  const forOrchestrator = Boolean(opts?.forOrchestrator);
 
-  const cellsRes = await db.query(`
-    SELECT id, center_x, center_y, COALESCE(elevation, 50)::int AS elevation,
-           biome, COALESCE(base_temp, 15)::real AS base_temp,
-           COALESCE(river_id, 0)::int AS river_id, COALESCE(flux, 0)::int AS flux,
-           COALESCE(market_id, 0)::int AS market_id,
-           COALESCE(eco_health, 100)::real AS eco_health, COALESCE(eco_max, 100)::real AS eco_max,
-           COALESCE(eco_plants, 50)::real AS eco_plants, COALESCE(eco_prey, 50)::real AS eco_prey,
-           COALESCE(eco_predators, 10)::real AS eco_predators, COALESCE(eco_apex, 5)::real AS eco_apex,
-           COALESCE(eco_blight, 0)::real AS eco_blight,
-           COALESCE(current_temp, base_temp, 15)::real AS current_temp,
-           COALESCE(faction_id, 0)::int AS faction_id,
-           COALESCE(culture_id, 0)::int AS culture_id,
-           COALESCE(religion_id, 0)::int AS religion_id
-    FROM sim_cells
-    ORDER BY id ASC
-  `);
+  const cellsRes = cachedStaticData
+    ? await (supportsRowMode
+        ? (db.query as any)({
+            text: `
+        SELECT id,
+               COALESCE(eco_health, 100)::real AS eco_health, COALESCE(eco_max, 100)::real AS eco_max,
+               COALESCE(eco_plants, 50)::real AS eco_plants, COALESCE(eco_prey, 50)::real AS eco_prey,
+               COALESCE(eco_predators, 10)::real AS eco_predators, COALESCE(eco_apex, 5)::real AS eco_apex,
+               COALESCE(eco_blight, 0)::real AS eco_blight,
+               COALESCE(current_temp, base_temp, 15)::real AS current_temp,
+               COALESCE(faction_id, 0)::int AS faction_id,
+               COALESCE(culture_id, 0)::int AS culture_id,
+               COALESCE(religion_id, 0)::int AS religion_id
+        FROM sim_cells
+        ORDER BY id ASC
+      `,
+            rowMode: "array",
+          })
+        : db.query(`
+        SELECT id,
+               COALESCE(eco_health, 100)::real AS eco_health, COALESCE(eco_max, 100)::real AS eco_max,
+               COALESCE(eco_plants, 50)::real AS eco_plants, COALESCE(eco_prey, 50)::real AS eco_prey,
+               COALESCE(eco_predators, 10)::real AS eco_predators, COALESCE(eco_apex, 5)::real AS eco_apex,
+               COALESCE(eco_blight, 0)::real AS eco_blight,
+               COALESCE(current_temp, base_temp, 15)::real AS current_temp,
+               COALESCE(faction_id, 0)::int AS faction_id,
+               COALESCE(culture_id, 0)::int AS culture_id,
+               COALESCE(religion_id, 0)::int AS religion_id
+        FROM sim_cells
+        ORDER BY id ASC
+      `))
+    : await db.query(`
+        SELECT id, center_x, center_y, COALESCE(elevation, 50)::int AS elevation,
+               biome, COALESCE(base_temp, 15)::real AS base_temp,
+               COALESCE(river_id, 0)::int AS river_id, COALESCE(flux, 0)::int AS flux,
+               COALESCE(market_id, 0)::int AS market_id,
+               COALESCE(eco_health, 100)::real AS eco_health, COALESCE(eco_max, 100)::real AS eco_max,
+               COALESCE(eco_plants, 50)::real AS eco_plants, COALESCE(eco_prey, 50)::real AS eco_prey,
+               COALESCE(eco_predators, 10)::real AS eco_predators, COALESCE(eco_apex, 5)::real AS eco_apex,
+               COALESCE(eco_blight, 0)::real AS eco_blight,
+               COALESCE(current_temp, base_temp, 15)::real AS current_temp,
+               COALESCE(faction_id, 0)::int AS faction_id,
+               COALESCE(culture_id, 0)::int AS culture_id,
+               COALESCE(religion_id, 0)::int AS religion_id
+        FROM sim_cells
+        ORDER BY id ASC
+      `);
 
   const n = cellsRes.rows.length;
-  const cellIds = new Array<number>(n);
-  const cellIndexById = new Map<number, number>();
-  const cellCenterX = new Float64Array(n);
-  const cellCenterY = new Float64Array(n);
-  const cellElevation = new Int16Array(n);
-  const cellBiome = new Int16Array(n);
-  const cellBaseTemp = new Float32Array(n);
-  const cellRiverId = new Int32Array(n);
-  const cellFlux = new Int32Array(n);
-  const cellMarketId = new Int32Array(n);
+  const cellsAreArrays = n > 0 && Array.isArray(cellsRes.rows[0]);
+  const firstCellId = n > 0 ? (cellsAreArrays ? cellsRes.rows[0][0] : cellsRes.rows[0].id) : 0;
+  const lastCellId = n > 0 ? (cellsAreArrays ? cellsRes.rows[n - 1][0] : cellsRes.rows[n - 1].id) : 0;
+  const staticKey = `${n}:${firstCellId ?? 0}:${lastCellId ?? 0}`;
+  let reuseStatic = cachedStaticKey === staticKey && cachedStaticData !== null;
+  if (reuseStatic && (cellsAreArrays || cellsRes.rows[0]?.center_x === undefined) && n > 0 && cachedStaticData!.cellIds.length !== n) {
+    reuseStatic = false;
+  }
+
   const ecoHealth = new Float32Array(n);
   const ecoMax = new Float32Array(n);
   const ecoPlants = new Float32Array(n);
@@ -102,72 +199,180 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
   const factionId = new Int32Array(n);
   const cultureId = new Int32Array(n);
   const religionId = new Int32Array(n);
-  const spatialBuckets = new Map<string, number[]>();
 
-  let minX = n > 0 ? Infinity : 0;
-  let maxX = n > 0 ? -Infinity : 6120;
-  let minY = n > 0 ? Infinity : 0;
-  let maxY = n > 0 ? -Infinity : 2496;
-
-  for (let i = 0; i < n; i++) {
-    const r = cellsRes.rows[i];
-    const id = Number(r.id);
-    const cx = Number(r.center_x) || 0;
-    const cy = Number(r.center_y) || 0;
-    if (cx < minX) minX = cx;
-    if (cx > maxX) maxX = cx;
-    if (cy < minY) minY = cy;
-    if (cy > maxY) maxY = cy;
-
-    cellIds[i] = id;
-    cellIndexById.set(id, i);
-    cellCenterX[i] = cx;
-    cellCenterY[i] = cy;
-    cellElevation[i] = Number(r.elevation) || 0;
-    cellBiome[i] = Number(r.biome) || 0;
-    cellBaseTemp[i] = Number(r.base_temp) || 15;
-    cellRiverId[i] = Number(r.river_id) || 0;
-    cellFlux[i] = Number(r.flux) || 0;
-    cellMarketId[i] = Number(r.market_id) || 0;
-
-    ecoHealth[i] = Number(r.eco_health ?? 100);
-    ecoMax[i] = Number(r.eco_max ?? 100);
-    ecoPlants[i] = Number(r.eco_plants ?? 50);
-    ecoPrey[i] = Number(r.eco_prey ?? 50);
-    ecoPredators[i] = Number(r.eco_predators ?? 10);
-    ecoApex[i] = Number(r.eco_apex ?? 5);
-    ecoBlight[i] = Number(r.eco_blight ?? 0);
-    currentTemp[i] = Number(r.current_temp ?? 15);
-    factionId[i] = Number(r.faction_id) || 0;
-    cultureId[i] = Number(r.culture_id) || 0;
-    religionId[i] = Number(r.religion_id) || 0;
-
-    const bk = `${Math.floor(cx / SPATIAL_BUCKET_SIZE)},${Math.floor(cy / SPATIAL_BUCKET_SIZE)}`;
-    let list = spatialBuckets.get(bk);
-    if (!list) {
-      list = [];
-      spatialBuckets.set(bk, list);
+  let worldStatic: WorldStatic;
+  if (reuseStatic) {
+    worldStatic = cachedStaticData!;
+    if (cellsAreArrays) {
+      for (let i = 0; i < n; i++) {
+        const r = cellsRes.rows[i];
+        ecoHealth[i] = Number(r[1] ?? 100);
+        ecoMax[i] = Number(r[2] ?? 100);
+        ecoPlants[i] = Number(r[3] ?? 50);
+        ecoPrey[i] = Number(r[4] ?? 50);
+        ecoPredators[i] = Number(r[5] ?? 10);
+        ecoApex[i] = Number(r[6] ?? 5);
+        ecoBlight[i] = Number(r[7] ?? 0);
+        currentTemp[i] = Number(r[8] ?? 15);
+        factionId[i] = Number(r[9]) || 0;
+        cultureId[i] = Number(r[10]) || 0;
+        religionId[i] = Number(r[11]) || 0;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const r = cellsRes.rows[i];
+        ecoHealth[i] = Number(r.eco_health ?? 100);
+        ecoMax[i] = Number(r.eco_max ?? 100);
+        ecoPlants[i] = Number(r.eco_plants ?? 50);
+        ecoPrey[i] = Number(r.eco_prey ?? 50);
+        ecoPredators[i] = Number(r.eco_predators ?? 10);
+        ecoApex[i] = Number(r.eco_apex ?? 5);
+        ecoBlight[i] = Number(r.eco_blight ?? 0);
+        currentTemp[i] = Number(r.current_temp ?? 15);
+        factionId[i] = Number(r.faction_id) || 0;
+        cultureId[i] = Number(r.culture_id) || 0;
+        religionId[i] = Number(r.religion_id) || 0;
+      }
     }
-    list.push(i);
-  }
-  maxX = Math.max(minX + 1, maxX);
-  maxY = Math.max(minY + 1, maxY);
+  } else {
+    const cellIds = new Array<number>(n);
+    const cellIndexById = new Map<number, number>();
+    const cellCenterX = new Float64Array(n);
+    const cellCenterY = new Float64Array(n);
+    const cellElevation = new Int16Array(n);
+    const cellBiome = new Int16Array(n);
+    const cellBaseTemp = new Float32Array(n);
+    const cellRiverId = new Int32Array(n);
+    const cellFlux = new Int32Array(n);
+    const cellMarketId = new Int32Array(n);
+    const spatialBuckets = new Map<string, number[]>();
 
-  const riversRes = await db.query(`SELECT id, name, COALESCE(discharge, 0)::real AS discharge, COALESCE(width, 0)::real AS width FROM sim_rivers ORDER BY id ASC`);
-  const goodsRes = await db.query(`SELECT id, name, value, carriage, recipes FROM sim_goods ORDER BY id ASC`);
+    let minX = n > 0 ? Infinity : 0;
+    let maxX = n > 0 ? -Infinity : 6120;
+    let minY = n > 0 ? Infinity : 0;
+    let maxY = n > 0 ? -Infinity : 2496;
+
+    for (let i = 0; i < n; i++) {
+      const r = cellsRes.rows[i];
+      const id = Number(r.id);
+      const cx = Number(r.center_x) || 0;
+      const cy = Number(r.center_y) || 0;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+
+      cellIds[i] = id;
+      cellIndexById.set(id, i);
+      cellCenterX[i] = cx;
+      cellCenterY[i] = cy;
+      cellElevation[i] = Number(r.elevation) || 0;
+      cellBiome[i] = Number(r.biome) || 0;
+      cellBaseTemp[i] = Number(r.base_temp) || 15;
+      cellRiverId[i] = Number(r.river_id) || 0;
+      cellFlux[i] = Number(r.flux) || 0;
+      cellMarketId[i] = Number(r.market_id) || 0;
+
+      ecoHealth[i] = Number(r.eco_health ?? 100);
+      ecoMax[i] = Number(r.eco_max ?? 100);
+      ecoPlants[i] = Number(r.eco_plants ?? 50);
+      ecoPrey[i] = Number(r.eco_prey ?? 50);
+      ecoPredators[i] = Number(r.eco_predators ?? 10);
+      ecoApex[i] = Number(r.eco_apex ?? 5);
+      ecoBlight[i] = Number(r.eco_blight ?? 0);
+      currentTemp[i] = Number(r.current_temp ?? 15);
+      factionId[i] = Number(r.faction_id) || 0;
+      cultureId[i] = Number(r.culture_id) || 0;
+      religionId[i] = Number(r.religion_id) || 0;
+
+      const bk = `${Math.floor(cx / SPATIAL_BUCKET_SIZE)},${Math.floor(cy / SPATIAL_BUCKET_SIZE)}`;
+      let list = spatialBuckets.get(bk);
+      if (!list) {
+        list = [];
+        spatialBuckets.set(bk, list);
+      }
+      list.push(i);
+    }
+    maxX = Math.max(minX + 1, maxX);
+    maxY = Math.max(minY + 1, maxY);
+
+    const riversRes = await db.query(`SELECT id, name, COALESCE(discharge, 0)::real AS discharge, COALESCE(width, 0)::real AS width FROM sim_rivers ORDER BY id ASC`);
+    const goodsRes = await db.query(`SELECT id, name, value, carriage, recipes FROM sim_goods ORDER BY id ASC`);
+    const bordersRes = await db.query(`SELECT faction_a, faction_b FROM sim_faction_borders ORDER BY id ASC`);
+    const dealsRes = await db.query(`SELECT from_burg_id, to_market_id, good_id, COALESCE(transport_cost, 0)::real AS transport_cost FROM sim_trade_deals ORDER BY id ASC`);
+    const routesRes = await db.query(`SELECT source_burg_id, dest_burg_id, volume, risk_level, status FROM sim_trade_routes ORDER BY source_burg_id, dest_burg_id`);
+    const routeGraphRes = await db.query(`SELECT cell_id FROM sim_route_graph`);
+
+    const rivers = new Map<number, StaticRiverMeta>();
+    for (const r of riversRes.rows) {
+      rivers.set(Number(r.id), { id: Number(r.id), name: r.name ? String(r.name) : null, discharge: Number(r.discharge) || 0, width: Number(r.width) || 0 });
+    }
+    const goods = goodsRes.rows.map((g: any) => {
+      const id = Number(g.id);
+      return {
+        id,
+        name: String(g.name || ""),
+        key: goodKeyFromName(String(g.name || "")) || GOOD_ROLE_BY_ID[id]?.goodKey || `good_${id}`,
+        value: Number(g.value) || 1,
+        carriage: Number(g.carriage) || 1,
+        recipes: parseJson<Array<Record<string, number>>>(g.recipes, []),
+      };
+    });
+    const factionBorders = bordersRes.rows.map((r: any) => ({ factionA: Number(r.faction_a), factionB: Number(r.faction_b) }));
+    const tradeDeals = dealsRes.rows.map((r: any) => ({
+      fromBurgId: Number(r.from_burg_id),
+      toMarketId: Number(r.to_market_id),
+      goodId: Number(r.good_id),
+      transportCost: Number(r.transport_cost || 0),
+    }));
+    const tradeRoutes = routesRes.rows.map((r: any) => ({
+      sourceBurgId: Number(r.source_burg_id),
+      destBurgId: Number(r.dest_burg_id),
+      volume: Number(r.volume || 0),
+      riskLevel: Number(r.risk_level || 0),
+      status: String(r.status || "ACTIVE"),
+    }));
+    const routeGraphCellIds = new Set<number>(routeGraphRes.rows.map((r: any) => Number(r.cell_id)));
+
+    worldStatic = {
+      bounds: { minX, maxX, minY, maxY },
+      cellIds,
+      cellIndexById,
+      cellCenterX,
+      cellCenterY,
+      cellElevation,
+      cellBiome,
+      cellBaseTemp,
+      cellRiverId,
+      cellFlux,
+      cellMarketId,
+      spatialBuckets,
+      rivers,
+      goods,
+      chaosFlowAnchors: [],
+      factionBorders,
+      cultures: [],
+      religions: [],
+      tradeDeals,
+      tradeRoutes,
+      routeGraphCellIds,
+    };
+    cachedStaticKey = staticKey;
+    cachedStaticData = worldStatic;
+  }
+
   const flowsRes = await db.query(`SELECT * FROM sim_chaos_flows ORDER BY flow_id ASC`);
-  const bordersRes = await db.query(`SELECT faction_a, faction_b FROM sim_faction_borders ORDER BY id ASC`);
   const culturesRes = await db.query(`SELECT id, name, COALESCE(cells, 0)::int AS cells FROM sim_cultures ORDER BY id ASC`);
   const religionsRes = await db.query(`SELECT id, name, type, COALESCE(cells, 0)::int AS cells FROM sim_religions ORDER BY id ASC`);
-  const dealsRes = await db.query(`SELECT from_burg_id, to_market_id, good_id, COALESCE(transport_cost, 0)::real AS transport_cost FROM sim_trade_deals ORDER BY id ASC`);
-  const routesRes = await db.query(`SELECT source_burg_id, dest_burg_id, volume, risk_level, status FROM sim_trade_routes ORDER BY source_burg_id, dest_burg_id`);
-  const routeGraphRes = await db.query(`SELECT cell_id FROM sim_route_graph`);
   const calRes = await db.query(`SELECT * FROM sim_calendar ORDER BY id DESC LIMIT 1`);
   const burgsRes = await db.query(`SELECT * FROM sim_burg_economy ORDER BY burg_id ASC`);
   const stockRes = await db.query(`SELECT burg_id, complex_inventory FROM sim_industrial_stockpiles ORDER BY burg_id ASC`);
   const infraRes = await db.query(`SELECT burg_id, cell_id, type, COALESCE(level, 1)::int AS level, COALESCE(status, 'ACTIVE') AS status FROM sim_infrastructure ORDER BY burg_id ASC, type ASC`);
   const projRes = await db.query(`SELECT id, burg_id, project_type, target_tier, ticks_remaining FROM sim_active_projects ORDER BY id ASC`);
-  const frontsRes = await db.query(`SELECT id, type, x, y, dx, dy, radius, lifetime FROM sim_weather_fronts ORDER BY id ASC`);
+  const frontsExists = Boolean((await db.query(`SELECT to_regclass('sim_weather_fronts') IS NOT NULL AS ok`)).rows[0]?.ok);
+  const frontsRes = frontsExists
+    ? await db.query(`SELECT id, type, x, y, dx, dy, radius, lifetime FROM sim_weather_fronts ORDER BY id ASC`)
+    : { rows: [] };
   const zonesRes = await db.query(`SELECT id, cell_id, intensity, type FROM sim_chaos_zones ORDER BY id ASC`);
   const factionsRes = await db.query(`SELECT * FROM sim_factions ORDER BY id ASC`);
   const unitsRes = await db.query(`SELECT * FROM sim_faction_units ORDER BY id ASC`);
@@ -183,38 +388,35 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
   const grovesRes = await db.query(`SELECT id, cell_id, dragon_name, power_domain, COALESCE(seal_strength, 100)::int AS seal_strength FROM sim_sacred_groves ORDER BY id ASC`);
   const wardsRes = await db.query(`SELECT id, cell_id, flow_id, path_name, is_charged, COALESCE(last_triggered_tick, 0)::int AS last_triggered_tick, COALESCE(recharge_ticks, 30)::int AS recharge_ticks FROM sim_ancient_path_wards ORDER BY id ASC`);
   const shipmentsRes = await db.query(`SELECT * FROM sim_trade_shipments ORDER BY id ASC`);
-  const citizensRes = await db.query(`SELECT * FROM population_demographics ORDER BY citizen_id ASC`);
-  const cohortsRes = await db.query(`SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count FROM population_cohorts WHERE count > 0`);
-  const cohCrewRes = await db.query(`SELECT burg_id, profession, COALESCE(SUM(count), 0)::int AS cnt FROM population_cohorts WHERE profession IN ('Merchant Factor','Merchant Trader','Caravan Drover','Caravan Guard','Sailor','Aether-Crew') AND age_band='ADULT' AND allegiance='CIVILIAN' AND count > 0 GROUP BY burg_id, profession ORDER BY burg_id ASC, profession ASC`);
+  const citizensSql = `
+    SELECT citizen_id, settlement_id, home_cell_id, name, profession, species, spark_tier,
+           is_null, life_stage, age, temper, instinct, motivation, allegiance_status,
+           unit_size, traits, cause_of_death
+    FROM population_demographics
+    ORDER BY citizen_id ASC
+  `;
+  const citizensRes = supportsRowMode
+    ? await (db.query as any)({ text: citizensSql, rowMode: "array" })
+    : await db.query(citizensSql);
+  const cohortsRes = forOrchestrator
+    ? { rows: [] }
+    : await db.query(`SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count FROM population_cohorts WHERE count > 0`);
+  const cohCrewRes = forOrchestrator
+    ? { rows: [] }
+    : await db.query(`SELECT burg_id, profession, COALESCE(SUM(count), 0)::int AS cnt FROM population_cohorts WHERE profession IN ('Merchant Factor','Merchant Trader','Caravan Drover','Caravan Guard','Sailor','Aether-Crew') AND age_band='ADULT' AND allegiance='CIVILIAN' AND count > 0 GROUP BY burg_id, profession ORDER BY burg_id ASC, profession ASC`);
   const tagsRes = await db.query(`SELECT cell_id, tags FROM sim_cell_tags WHERE z_layer = 0 ORDER BY cell_id ASC`);
   const npcRes = await db.query(`SELECT *, (updated_at >= NOW() - INTERVAL '1 day') AS recent FROM sim_npc_instances ORDER BY id ASC`);
-  const layersRes = await db.query(`SELECT cell_id, rx, ry, z_layer, npcs, props, features FROM sim_sector_layers ORDER BY cell_id, rx, ry, z_layer`);
+  const layersRes = forOrchestrator
+    ? { rows: [] }
+    : await db.query(`SELECT cell_id, rx, ry, z_layer, npcs, props, features FROM sim_sector_layers ORDER BY cell_id, rx, ry, z_layer`);
   const eventsRes = await db.query(`SELECT id, tick, type, message, tier, lore_date, burg_id, cell_id, faction_id, outlaw_id FROM sim_events ORDER BY id ASC`);
   const storylinesRes = await db.query(`SELECT id, scale, state, cell_id, rx, ry, z, rule_id, question, stakes, actor_ids, hook, clock, clock_max, resolved_tick FROM storylines ORDER BY id ASC`);
-  const schedRes = await db.query(`SELECT id, due_tick, due_minute, kind, payload, created_tick, fired_tick FROM scheduled_events ORDER BY id ASC`);
-  const standingRes = await db.query(`SELECT subject_ref, party_ref, value, reasons FROM standing`);
-
-  const rivers = new Map<number, StaticRiverMeta>();
-  for (const r of riversRes.rows) {
-    rivers.set(Number(r.id), {
-      id: Number(r.id),
-      name: r.name ? String(r.name) : null,
-      discharge: Number(r.discharge) || 0,
-      width: Number(r.width) || 0,
-    });
-  }
-
-  const goods = goodsRes.rows.map((g: any) => {
-    const id = Number(g.id);
-    return {
-      id,
-      name: String(g.name || ""),
-      key: goodKeyFromName(String(g.name || "")) || GOOD_ROLE_BY_ID[id]?.goodKey || `good_${id}`,
-      value: Number(g.value) || 1,
-      carriage: Number(g.carriage) || 1,
-      recipes: parseJson<Array<Record<string, number>>>(g.recipes, []),
-    };
-  });
+  const schedRes = forOrchestrator
+    ? { rows: [] }
+    : await db.query(`SELECT id, due_tick, due_minute, kind, payload, created_tick, fired_tick FROM scheduled_events ORDER BY id ASC`);
+  const standingRes = forOrchestrator
+    ? { rows: [] }
+    : await db.query(`SELECT subject_ref, party_ref, value, reasons FROM standing`);
 
   const chaosFlowAnchors: ChaosFlowAnchor[] = [];
   const chaosFlows = new Map<number, LiveChaosFlowState>();
@@ -262,92 +464,10 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
     return { id, name: String(r.name), type: String(r.type || "") };
   });
 
-  const staticWorld: WorldStatic = {
-    bounds: { minX, maxX, minY, maxY },
-    cellIds,
-    cellIndexById,
-    cellCenterX,
-    cellCenterY,
-    cellElevation,
-    cellBiome,
-    cellBaseTemp,
-    cellRiverId,
-    cellFlux,
-    cellMarketId,
-    spatialBuckets,
-    rivers,
-    goods,
-    chaosFlowAnchors,
-    factionBorders: bordersRes.rows.map((r: any) => ({ factionA: Number(r.faction_a), factionB: Number(r.faction_b) })),
-    cultures,
-    religions,
-    tradeDeals: dealsRes.rows.map((d: any) => ({
-      fromBurgId: Number(d.from_burg_id),
-      toMarketId: Number(d.to_market_id),
-      goodId: Number(d.good_id),
-      transportCost: Number(d.transport_cost) || 0,
-    })),
-    tradeRoutes: routesRes.rows.map((r: any) => ({
-      sourceBurgId: Number(r.source_burg_id),
-      destBurgId: Number(r.dest_burg_id),
-      volume: Number(r.volume) || 0,
-      riskLevel: Number(r.risk_level) || 0,
-      status: String(r.status || "ACTIVE"),
-    })),
-    routeGraphCellIds: new Set<number>(routeGraphRes.rows.map((r: any) => Number(r.cell_id))),
-  };
-
   const burgs = new Map<number, InMemoryBurg>();
   for (const b of burgsRes.rows) {
-    const bid = Number(b.burg_id);
-    const rawWf = b.workforce !== null && b.workforce !== undefined ? parseJson<Record<string, any>>(b.workforce, {}) : null;
-    let workforce: InMemoryBurg["workforce"] = null;
-    if (rawWf !== null) {
-      workforce = {};
-      for (const [prof, cnt] of Object.entries(rawWf)) {
-        workforce[prof] = { records: Number(cnt?.records) || 0, people: Number(cnt?.people) || 0 };
-      }
-    }
-    burgs.set(bid, {
-      burgId: bid,
-      name: String(b.name || `Burg #${bid}`),
-      cellId: Number(b.cell_id) || 0,
-      parentBurgId: b.parent_burg_id !== null && b.parent_burg_id !== undefined ? Number(b.parent_burg_id) : null,
-      upstreamBurgId: b.upstream_burg_id !== null && b.upstream_burg_id !== undefined ? Number(b.upstream_burg_id) : null,
-      ...(b.x != null && b.y != null ? { x: Number(b.x), y: Number(b.y) } : {}),
-      settlementType: b.settlement_type ? String(b.settlement_type) : null,
-      isCapital: Boolean(b.is_capital),
-      port: Boolean(b.port),
-      citadel: Boolean(b.citadel),
-      walls: Boolean(b.walls),
-      plaza: Boolean(b.plaza),
-      temple: Boolean(b.temple),
-      shanty: Boolean(b.shanty),
-      occupierFactionId: b.occupier_faction_id !== null && b.occupier_faction_id !== undefined ? Number(b.occupier_faction_id) : null,
-      occupationTicks: Number(b.occupation_ticks) || 0,
-      resistanceStrength: Number(b.resistance_strength) || 0,
-      food: Number(b.food) || 0,
-      wealth: Number(b.wealth) || 0,
-      health: b.health !== null && b.health !== undefined ? Number(b.health) : 100,
-      unrest: Number(b.unrest) || 0,
-      crimeRate: Number(b.crime_rate) || 0,
-      rawMaterials: Number(b.raw_materials) || 0,
-      refinedGoods: Number(b.refined_goods) || 0,
-      urbanTier: Number(b.urban_tier) || 0,
-      biome: b.biome !== null && b.biome !== undefined ? Number(b.biome) : null,
-      architectureType: b.architecture_type ? String(b.architecture_type) : null,
-      popNull: Number(b.pop_null) || 0,
-      popAttuned: Number(b.pop_attuned) || 0,
-      recordUnit: b.record_unit !== null && b.record_unit !== undefined ? Number(b.record_unit) : null,
-      popGrowthPool: Number(b.pop_growth_pool) || 0,
-      popDeparturePool: Number(b.pop_departure_pool) || 0,
-      speciesDemographics: String(b.species_demographics || "{}"),
-      demographics: String(b.demographics || "{}"),
-      militaryForces: b.military_forces,
-      resourceProfile: b.resource_profile,
-      production: b.production,
-      workforce,
-    });
+    const parsed = parseBurgRow(b);
+    burgs.set(parsed.burgId, parsed);
   }
 
   const stockpiles = new Map<number, Record<string, number>>();
@@ -629,28 +749,53 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
 
   const citizens = new Map<number, InMemoryCitizen>();
   let nextCitizenId = 1;
+  const citAreArrays = citizensRes.rows.length > 0 && Array.isArray(citizensRes.rows[0]);
   for (const r of citizensRes.rows) {
-    const cid = Number(r.citizen_id);
-    if (cid >= nextCitizenId) nextCitizenId = cid + 1;
-    citizens.set(cid, {
-      citizenId: cid,
-      settlementId: Number(r.settlement_id || 0),
-      homeCellId: Number(r.home_cell_id || 0),
-      name: String(r.name || ""),
-      profession: String(r.profession || "Laborer"),
-      species: String(r.species || DEFAULT_SPECIES),
-      sparkTier: String(r.spark_tier || "NULL"),
-      isNull: Boolean(r.is_null),
-      lifeStage: String(r.life_stage || "ADULT"),
-      age: Number(r.age || 25),
-      temper: String(r.temper || "STOIC"),
-      instinct: String(r.instinct || "WARY"),
-      motivation: String(r.motivation || ""),
-      allegianceStatus: String(r.allegiance_status || "CIVILIAN"),
-      unitSize: Math.max(1, Number(r.unit_size || 1)),
-      traits: Array.isArray(r.traits) ? r.traits.map(String) : [],
-      causeOfDeath: r.cause_of_death ? String(r.cause_of_death) : null,
-    });
+    if (citAreArrays) {
+      const cid = Number(r[0]);
+      if (cid >= nextCitizenId) nextCitizenId = cid + 1;
+      citizens.set(cid, {
+        citizenId: cid,
+        settlementId: Number(r[1] || 0),
+        homeCellId: Number(r[2] || 0),
+        name: String(r[3] || ""),
+        profession: String(r[4] || "Laborer"),
+        species: String(r[5] || DEFAULT_SPECIES),
+        sparkTier: String(r[6] || "NULL"),
+        isNull: Boolean(r[7]),
+        lifeStage: String(r[8] || "ADULT"),
+        age: Number(r[9] || 25),
+        temper: String(r[10] || "STOIC"),
+        instinct: String(r[11] || "WARY"),
+        motivation: String(r[12] || ""),
+        allegianceStatus: String(r[13] || "CIVILIAN"),
+        unitSize: Math.max(1, Number(r[14] || 1)),
+        traits: Array.isArray(r[15]) ? r[15].map(String) : [],
+        causeOfDeath: r[16] ? String(r[16]) : null,
+      });
+    } else {
+      const cid = Number(r.citizen_id);
+      if (cid >= nextCitizenId) nextCitizenId = cid + 1;
+      citizens.set(cid, {
+        citizenId: cid,
+        settlementId: Number(r.settlement_id || 0),
+        homeCellId: Number(r.home_cell_id || 0),
+        name: String(r.name || ""),
+        profession: String(r.profession || "Laborer"),
+        species: String(r.species || DEFAULT_SPECIES),
+        sparkTier: String(r.spark_tier || "NULL"),
+        isNull: Boolean(r.is_null),
+        lifeStage: String(r.life_stage || "ADULT"),
+        age: Number(r.age || 25),
+        temper: String(r.temper || "STOIC"),
+        instinct: String(r.instinct || "WARY"),
+        motivation: String(r.motivation || ""),
+        allegianceStatus: String(r.allegiance_status || "CIVILIAN"),
+        unitSize: Math.max(1, Number(r.unit_size || 1)),
+        traits: Array.isArray(r.traits) ? r.traits.map(String) : [],
+        causeOfDeath: r.cause_of_death ? String(r.cause_of_death) : null,
+      });
+    }
   }
 
   const cohorts = new Map<string, InMemoryCohort>();
@@ -841,9 +986,18 @@ export async function loadWorldSnapshot(db: Db): Promise<WorldSnapshot> {
     standing,
     cultureCellCounts,
     religionCellCounts,
-  };
+    ...(frontsExists ? {} : { weatherFrontsMissing: true }),
+  } as WorldMutable;
 
-  return { static: staticWorld, mutable };
+  return {
+    static: {
+      ...worldStatic,
+      chaosFlowAnchors,
+      cultures: culturesRes.rows.map((c: any) => ({ id: Number(c.id), name: String(c.name) })),
+      religions: religionsRes.rows.map((r: any) => ({ id: Number(r.id), name: String(r.name), type: String(r.type) })),
+    },
+    mutable,
+  };
 }
 
 interface SyntheticIdMaps {

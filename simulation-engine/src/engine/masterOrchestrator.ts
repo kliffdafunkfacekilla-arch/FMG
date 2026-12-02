@@ -1,21 +1,31 @@
+import { flushDirtyState, loadFullWorld } from "./core/dbSync.js";
+import { refreshBurgsInState } from "./macro/inMemoryDay/loadWorld.js";
+import { createDirtyTracker, reduce } from "./core/reduce.js";
+import { cultistRule, ecologyRule, economyRule, mandateRule, tagCollisionsRule, wardenRule } from "./core/rules.js";
+import {
+    projectAutonomousDramaSnapshot,
+    projectChaosFlowSnapshot,
+    projectCultureReligionSnapshot,
+    projectEcologySnapshot,
+    projectEncounterSnapshot,
+    projectFactionCollapseSnapshot,
+    projectGrindCanyonSnapshot,
+    projectNpcRoutinesSnapshot,
+    projectParagonsSnapshot,
+    projectWeatherSnapshot,
+} from "./macro/inMemoryDay/projectors.js";
+import { stepParagons } from "./macro/paragons/step.js";
 import pool from "../db/pool";
 import { loadCalendar } from "./macro/calendar/load.js";
 import { rebuildCohortsFromDemographics, syncBurgHeadcountsFromDemographics, zeroBurgsCohorts } from "./entities/population.js";
 import { stepCalendar } from "./macro/calendar/step.js";
 import { fireDueScheduledEvents } from "./clock/scheduler.js";
-import { loadWeather } from "./macro/weather/load.js";
 import { stepWeather } from "./macro/weather/step.js";
 import { runBurgOperationsAgent } from "./agents/burgOperationsAgent";
-import { runLocalParagonAgent } from "./agents/paragonPlanningAgent";
 import { runFactionPlanningAgent } from "./agents/factionPlanningAgent";
-import { runWardenAgent } from "./agents/wardenAgent";
-import { runCultistAgent } from "./agents/cultistAgent";
-import { runMandateAgent } from "./agents/mandateAgent";
-import { loadEncounter } from "./macro/encounter/load.js";
 import { stepEncounter } from "./macro/encounter/step.js";
 import { runChroniclerAgent } from "./agents/chroniclerAgent";
 import { runCartelAgent } from "./agents/cartelAgent";
-import { loadGrindCanyon } from "./macro/grindCanyon/load.js";
 import { stepGrindCanyon } from "./macro/grindCanyon/step.js";
 import { runBurgExpansionAgent } from "./agents/burgExpansionAgent";
 import { loadRegionalPlots } from "./macro/regionalPlots/load.js";
@@ -24,25 +34,19 @@ import { stepKnowledge } from "./macro/knowledge/step.js";
 import { KNOWLEDGE_INTERVAL_DAYS } from "./macro/knowledge/rules.js";
 import { stepRegionalPlots } from "./macro/regionalPlots/step.js";
 import { runInterFactionTradeEngine } from "./economy/interFactionTradeEngine";
-import { loadEcology } from "./macro/ecology/load.js";
 import { stepEcology } from "./macro/ecology/step.js";
-import { loadNpcRoutines } from "./macro/npcRoutines/load.js";
 import { stepNpcRoutines } from "./macro/npcRoutines/step.js";
-import { loadChaosFlow } from "./macro/chaosFlow/load.js";
 import { stepChaosFlow } from "./macro/chaosFlow/step.js";
-import { loadCultureReligion } from "./macro/cultureReligion/load.js";
 import { stepCultureReligion } from "./macro/cultureReligion/step.js";
 import { runBackgroundDirectorAgent } from "./agents/backgroundDirector";
 import { backfillBlankPersonas } from "./agents/citizenPersonaHelper";
 import { initSpatialCache } from "./agents/agentMovementHelper";
 import { stepActiveRegions } from "../api/regionalRouter";
 import { DAYS_PER_MONTH, DAYS_PER_YEAR } from "./canon/calendar.js";
-import { loadMarket } from "./macro/market/load.js";
-import { stepMarket } from "./macro/market/step.js";
-import { loadFactionCollapse } from "./macro/factionCollapse/load.js";
 import { stepFactionCollapse } from "./macro/factionCollapse/step.js";
 import { migrate } from "../db/migrate.js";
-import { flushStepDeltas, type Delta, type DeltaEmitter } from "./deltas/index.js";
+import { flushStepDeltas, logDeltas, type Delta, type DeltaEmitter } from "./deltas/index.js";
+import { KERNEL_KINDS } from "./deltas/apply.js";
 import { loadReaper } from "./macro/reaper/load.js";
 import { loadLives } from "./macro/lives/load.js";
 import { stepLives } from "./macro/lives/step.js";
@@ -50,10 +54,7 @@ import { applyLives } from "./macro/lives/apply.js";
 import { stepReaper } from "./macro/reaper/step.js";
 import { hashSeed, mulberry32, runSeeded, seedSql, tickSeed } from "./rng.js";
 import { recordHealthSnapshot } from "./health/worldHealth.js";
-import { loadAutonomousDrama } from "./macro/autonomousDrama/load.js";
 import { stepAutonomousDrama } from "./macro/autonomousDrama/step.js";
-import { loadTagCollisions, persistTagCollisionExtras } from "./macro/tagCollisions/load.js";
-import { stepTagCollisions } from "./macro/tagCollisions/step.js";
 import { advanceThreadClocks } from "./threads/threadEngine.js";
 import { advanceArcForThread } from "./threads/storyArcs.js";
 import { checkStoryEscalations, sweepStaleStorylines } from "./story/storylines.js";
@@ -203,6 +204,71 @@ async function runTick(): Promise<TickResult> {
             }, true);
             const loreDate = cal.loreDate;
 
+            // Load canonical WorldState once for pure SimRule macro steps
+            const kernelState = await loadFullWorld(client, { forOrchestrator: true });
+            kernelState.mutable.calendar.tick = tick;
+            kernelState.mutable.calendar.year = cal.year;
+            kernelState.mutable.calendar.month = cal.month;
+            kernelState.mutable.calendar.monthName = cal.monthName;
+            kernelState.mutable.calendar.dayOfMonth = cal.dayOfMonth;
+            kernelState.mutable.calendar.dayOfYear = cal.dayOfYear;
+            kernelState.mutable.calendar.season = cal.season;
+            kernelState.mutable.calendar.moonPhase = cal.cruorbusPhase;
+            kernelState.mutable.calendar.activeFlow = cal.activeFlow?.domain || "Mass";
+            kernelState.mutable.calendar.dragonDomain = cal.activeFlow?.dragon || "Tiraton";
+            kernelState.mutable.calendar.isShadowWeek = Boolean(cal.isShadowWeek);
+
+            const runKernelStep = async (name: string, fn: () => Promise<Delta[]> | Delta[]) => {
+                const sp = `agent_${++stepNo}`;
+                const t0 = performance.now();
+                const failuresBefore = failedQueries.length;
+                const queriesBefore = queryCount;
+                currentStep = name;
+                await rawQuery(`SAVEPOINT ${sp}`);
+                const popBefore = profiling ? await townPop() : 0;
+                const soldiersBefore = profiling ? await soldierTotal() : 0;
+                let thrown: any = null;
+                try {
+                    const deltas = await fn();
+                    if (deltas.length > 0) {
+                        const kernelDeltas: Delta[] = [];
+                        const legacyDeltas: Delta[] = [];
+                        for (const d of deltas) {
+                            if (KERNEL_KINDS.has(d.kind)) kernelDeltas.push(d);
+                            else legacyDeltas.push(d);
+                        }
+                        if (kernelDeltas.length > 0) {
+                            const dirty = createDirtyTracker(kernelState);
+                            reduce(kernelState, kernelDeltas, dirty);
+                            await flushDirtyState(client, kernelState, dirty);
+                            await logDeltas(kernelDeltas, `agent:${name}`, tick, client);
+                        }
+                        if (legacyDeltas.length > 0) {
+                            reduce(kernelState, legacyDeltas);
+                            await flushStepDeltas(client, `agent:${name}`, tick, legacyDeltas);
+                        }
+                    }
+                } catch (e) { thrown = e; }
+                let aborted = !!thrown;
+                if (!aborted) {
+                    try { await rawQuery(`RELEASE SAVEPOINT ${sp}`); } catch { aborted = true; }
+                }
+                if (aborted) {
+                    await rawQuery(`ROLLBACK TO SAVEPOINT ${sp}`);
+                    const error = thrown?.message || failedQueries[failuresBefore] || 'transaction aborted';
+                    failedAgents.push({ agent: name, error });
+                    console.warn(`[tick] ${name} failed and was rolled back; the rest of the day goes on: ${error}`);
+                }
+                timings[name] = Math.round(performance.now() - t0);
+                queries[name] = queryCount - queriesBefore;
+                if (profiling) {
+                    const change = (await townPop()) - popBefore;
+                    if (change !== 0) popByStep[name] = (popByStep[name] || 0) + change;
+                    const sChange = (await soldierTotal()) - soldiersBefore;
+                    if (sChange !== 0) soldiersByStep[name] = (soldiersByStep[name] || 0) + sChange;
+                }
+            };
+
             // 1b. Scheduled future consequences due on or before this day
             await step('scheduledEvents', async (emit) => {
                 const { deltas } = await fireDueScheduledEvents(client, tick, 1440);
@@ -210,50 +276,52 @@ async function runTick(): Promise<TickResult> {
             });
 
             // 2. Weather, ecology and the twelve chaos flows
-            await step('weather', async (emit) => {
-                const snap = await loadWeather(client, tick, cal.season, cal.dayOfMonth, loreDate, cal.isShadowWeek);
-                for (const d of stepWeather(snap, { random: Math.random })) emit(d);
+            await runKernelStep('weather', () => {
+                if ((kernelState.mutable as any).weatherFrontsMissing) {
+                    throw new Error('relation "sim_weather_fronts" does not exist');
+                }
+                const snap = projectWeatherSnapshot(kernelState, tick, cal.season, cal.dayOfMonth, loreDate, cal.isShadowWeek);
+                return stepWeather(snap, { random: Math.random });
             });
             let focusedCells = new Set<number>();
-            await step('ecology', async (emit) => {
+            await runKernelStep('ecology', async () => {
                 focusedCells = await getFocusedCellIds(client);
-                const snap = await loadEcology(client, tick, cal.season, loreDate, {
-                    month: cal.month,
-                    monthName: cal.monthName,
-                    activeDragon: cal.activeFlow?.dragon,
-                    activeDomain: cal.activeFlow?.domain,
-                    cruorbusPhase: cal.cruorbusPhase,
-                    isShadowWeek: cal.isShadowWeek
-                });
-                for (const d of stepEcology(snap, {
-                    random: Math.random,
-                    skipCellIds: focusedCells.size > 0 ? focusedCells : undefined,
-                })) emit(d);
+                return focusedCells.size > 0
+                    ? stepEcology(
+                        projectEcologySnapshot(kernelState, tick, cal.season, loreDate, {
+                            activeDragon: cal.activeFlow?.dragon || "Tiraton",
+                            activeDomain: cal.activeFlow?.domain || "Mass",
+                            cruorbusPhase: cal.cruorbusPhase,
+                        }),
+                        { random: Math.random, skipCellIds: focusedCells }
+                    )
+                    : ecologyRule.run(kernelState, Math.random);
             });
             if (focusedCells.size > 0) {
                 await step('mesoRegions', async (emit) => {
                     await runFocusedMesoDay(client, tick, cal.season, loreDate, emit);
                 });
             }
-            await step('chaosFlows', async (emit) => {
-                const snap = await loadChaosFlow(client, tick, {
-                    active_flow: cal.activeFlow.domain,
-                    dragon_domain: cal.activeFlow.dragon,
-                    moon_phase: cal.cruorbusPhase
+            await runKernelStep('chaosFlows', () => {
+                const snap = projectChaosFlowSnapshot(kernelState, tick, {
+                    activeFlow: cal.activeFlow.domain,
+                    dragonDomain: cal.activeFlow.dragon,
+                    moonPhase: cal.cruorbusPhase,
                 });
-                const out = stepChaosFlow(snap, { random: Math.random });
-                for (const d of out.deltas) emit(d);
+                return stepChaosFlow(snap, { random: Math.random }).deltas;
             });
 
             // 3. Burgs: production, food, health, births and deaths
             await step('burgOperations', () => runBurgOperationsAgent(client, tick, loreDate));
+            await refreshBurgsInState(client, kernelState);
 
             // 4-5. Paragons, factions, expansion, trade, market
-            await step('paragons', () => runLocalParagonAgent(client, tick, loreDate));
-            await step('factionCollapse', async (emit) => {
-                const snap = await loadFactionCollapse(client, tick, loreDate);
-                for (const d of stepFactionCollapse(snap)) emit(d);
-            });
+            await runKernelStep('paragons', () =>
+                stepParagons(projectParagonsSnapshot(kernelState, tick, loreDate), { random: Math.random })
+            );
+            await runKernelStep('factionCollapse', () =>
+                stepFactionCollapse(projectFactionCollapseSnapshot(kernelState, tick, loreDate))
+            );
             await step('factionPlanning', () => runFactionPlanningAgent(client, tick, loreDate));
             await step('burgExpansion', () => runBurgExpansionAgent(client, tick, loreDate));
             // Each town's new buildings get their place on its regional map, in rings around the town.
@@ -261,12 +329,11 @@ async function runTick(): Promise<TickResult> {
                 const snap = await loadRegionalPlots(client, tick);
                 for (const d of stepRegionalPlots(snap).deltas) emit(d);
             });
-            await step('cultureReligion', async (emit) => {
-                const snap = await loadCultureReligion(client, tick, loreDate);
-                const out = stepCultureReligion(snap);
-                for (const d of out.deltas) emit(d);
-            });
+            await runKernelStep('cultureReligion', () =>
+                stepCultureReligion(projectCultureReligionSnapshot(kernelState, tick, loreDate)).deltas
+            );
             await step('trade', () => runInterFactionTradeEngine(client, tick, loreDate));
+            await refreshBurgsInState(client, kernelState);
             // Every 12 days each faction earns knowledge from what it lived through (macro/knowledge).
             if (tick % KNOWLEDGE_INTERVAL_DAYS === 0) {
                 await step('knowledge', async (emit) => {
@@ -274,44 +341,31 @@ async function runTick(): Promise<TickResult> {
                     for (const d of stepKnowledge(snap).deltas) emit(d);
                 });
             }
-            await step('market', async () => {
-                const snap = await loadMarket(client, tick);
-                const out = stepMarket(snap);
-                if (out.deltas.length > 0) await flushStepDeltas(client, 'market', tick, out.deltas);
-            });
+            await runKernelStep('market', () => economyRule.run(kernelState, Math.random));
 
             // 6-8. Wardens, cultists, the Mandate, cartels, Grind Canyon
-            await step('wardens', () => runWardenAgent(client, tick, loreDate));
-            await step('cultists', () => runCultistAgent(client, tick, loreDate));
-            await step('mandate', () => runMandateAgent(client, tick, loreDate));
+            await runKernelStep('wardens', () => wardenRule.run(kernelState, Math.random));
+            await runKernelStep('cultists', () => cultistRule.run(kernelState, Math.random));
+            await runKernelStep('mandate', () => mandateRule.run(kernelState, Math.random));
             await step('cartels', () => runCartelAgent(client, tick, loreDate));
-            await step('grindCanyon', async () => {
-                const snap = await loadGrindCanyon(client, tick, loreDate);
-                const deltas = stepGrindCanyon(snap);
-                if (deltas.length > 0) await flushStepDeltas(client, 'grindCanyon', tick, deltas);
-            });
+            await runKernelStep('grindCanyon', () =>
+                stepGrindCanyon(projectGrindCanyonSnapshot(kernelState, tick, loreDate))
+            );
 
             // 9. Encounters, NPC routines, the background story director & autonomous clashes
-            await step('encounters', async (emit) => {
-                const snap = await loadEncounter(client);
-                for (const d of stepEncounter(snap, { tick, random: Math.random })) emit(d);
-            });
-            await step('npcRoutines', async (emit) => {
-                const snap = await loadNpcRoutines(client, tick, loreDate);
-                for (const d of stepNpcRoutines(snap, { random: Math.random })) emit(d);
-            });
+            await runKernelStep('encounters', () =>
+                stepEncounter(projectEncounterSnapshot(kernelState), { tick, random: Math.random })
+            );
+            await runKernelStep('npcRoutines', () =>
+                stepNpcRoutines(projectNpcRoutinesSnapshot(kernelState, tick, loreDate, Math.random), { random: Math.random })
+            );
             await step('backgroundDirector', () => runBackgroundDirectorAgent(client, tick, loreDate));
-            await step('autonomousDrama', async (emit) => {
-                const snap = await loadAutonomousDrama(client, tick, loreDate);
-                const out = stepAutonomousDrama(snap);
-                for (const d of out.deltas) emit(d);
-            });
-            await step('tagCollisions', async (emit) => {
-                const snap = await loadTagCollisions(client, tick, loreDate, cal.cruorbusPhase, cal.isShadowWeek);
+            await runKernelStep('autonomousDrama', () =>
+                stepAutonomousDrama(projectAutonomousDramaSnapshot(kernelState, tick, loreDate)).deltas
+            );
+            await runKernelStep('tagCollisions', () => {
                 const tagRng = mulberry32(hashSeed(`tagCollisions:${tick}`));
-                const out = stepTagCollisions(snap, { random: tagRng });
-                for (const d of out.deltas) emit(d);
-                await persistTagCollisionExtras(client, out, tick);
+                return tagCollisionsRule.run(kernelState, tagRng);
             });
             await step('threadClocks', async () => {
                 const clocks = await advanceThreadClocks(client, tick, loreDate);

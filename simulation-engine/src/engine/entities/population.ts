@@ -286,7 +286,7 @@ function cohortBucketKey(k: CohortKey): string {
 
 /**
  * Rebuilds `population_cohorts` directly as a GROUP BY projection from `population_demographics`
- * (excluding living/dead notables registered in `entities` with `source_table = 'population_demographics'`).
+ * (excluding living/dead notables with `sim_lod = 'ACTIVE'`).
  * Eliminates incremental cohort drift permanently.
  */
 export async function rebuildCohortsFromDemographics(
@@ -663,7 +663,9 @@ export async function ageCohortsYearly(
 ): Promise<void> {
   await db.query(
     `UPDATE population_demographics SET age = age + 1 WHERE allegiance_status NOT IN ('DECEASED', 'DEPARTED')`
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn("[population] ageCohortsYearly demographic age bump skipped:", err instanceof Error ? err.message : err);
+  });
 
   const cohRes = await db.query(
     `SELECT burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count

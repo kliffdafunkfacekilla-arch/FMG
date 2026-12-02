@@ -7,14 +7,35 @@ import { flushDirtyState, loadSliceForDeltas } from "../core/dbSync.js";
 import { createDirtyTracker, reduce } from "../core/reduce.js";
 import type { AgentUpdateFields, Db, Delta } from "./types.js";
 
-const KERNEL_KINDS = new Set<string>([
+export const KERNEL_KINDS = new Set<string>([
   "burg.adjust",
   "burg.set",
+  "burg.stripRuin",
+  "burgStockpile.setInventory",
+  "infrastructure.adjust",
   "cell.adjust",
   "cell.set",
   "cell.setFaction",
   "ecology.setCells",
   "event.log",
+  "scheduled.add",
+  "overlay.add",
+  "calendar.set",
+  "faction.update",
+  "factionUnit.update",
+  "diplomacy.upsert",
+  "paragon.die",
+  "paragon.setCorruption",
+  "outlawFaction.adjust",
+  "fringeLair.update",
+  "fringeLair.delete",
+  "grindCanyon.update",
+  "market.setGoods",
+  "commodity.set",
+  "tradeShipment.update",
+  "grove.adjust",
+  "ancientWard.discharge",
+  "standing.adjust",
 ]);
 
 interface NumAcc {

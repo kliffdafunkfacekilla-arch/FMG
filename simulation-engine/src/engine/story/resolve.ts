@@ -757,7 +757,9 @@ export async function resolveStorylineFromActions(
          )::text
          WHERE id = $2`,
         [wg.tag, pid]
-      ).catch(() => {});
+      ).catch((err) => {
+        console.warn(`[story/resolve] failed to stamp witness grudge ${wg.tag} on paragon ${pid}:`, err instanceof Error ? err.message : err);
+      });
     }
   }
 

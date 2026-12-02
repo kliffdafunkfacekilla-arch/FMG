@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-12-02T17:17:36.237Z",
+  "recordedAt": "2026-12-02T21:13:35.085Z",
   "note": "re-recorded",
   "fingerprint": {
-    "burgs": "b5608148c9e9aa0c4ccadf63a3cf093f",
-    "cells": "3abdc0671c193a7df9563aa6368887e2",
-    "agents": "20fe7b43d7c4d2589f0180ac4739dcd1",
-    "people": "5b9f4f67632128bd4db9ab6d631faf4b",
-    "events": "bde0b6effce0f0e7196685c53e8192f5",
-    "shipments": "130044cbd02ef1244d60824149e481e5",
-    "cohorts": "d93accad9bff3c6ed6bd8486c2747344",
+    "burgs": "4fedfcd2aadd5dfc81a6e0bbc3d5ab12",
+    "cells": "80d39bd0b6609c4215a6a7988f507340",
+    "agents": "70990a804b263f09cc66463ff6161cc6",
+    "people": "db956897642d0db0d46670d425e81426",
+    "events": "ba792e9d833abc4b25c23a4d1f502ff8",
+    "shipments": "594f0d28c7ec8521cdbca1d48523ac6e",
+    "cohorts": "1042c26781ff72f4fb4ca90e101fe411",
     "scheduled": ""
   }
 }

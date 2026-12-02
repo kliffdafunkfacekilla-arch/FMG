@@ -54,24 +54,26 @@ async function main() {
     );
     console.log(`[repair] Graduated age>=18 CHILD rows -> ADULT: ${agedChildrenRes.rowCount || 0}`);
 
+    // Phase 2 collapsed citizen bridge rows into population_demographics.sim_lod; only demote sim_lod here.
     let removedEntityRows = 0;
     if (restoredIds.length > 0) {
       const refIds = restoredIds.map((id) => `citizen:${id}`);
-      const delEntRes = await client.query(
-        `DELETE FROM entities e
-         WHERE e.source_table = 'population_demographics'
-           AND e.ref = ANY($1::text[])
-           AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.entity_ref = e.ref)
-           AND NOT EXISTS (SELECT 1 FROM sim_threads st WHERE e.ref = ANY(st.actor_ids))
-           AND NOT EXISTS (SELECT 1 FROM sim_story_arcs sa WHERE sa.actor_id = e.ref)
+      const demoteRes = await client.query(
+        `UPDATE population_demographics p
+         SET sim_lod = 'BACKGROUND'
+         WHERE ('citizen:' || p.citizen_id) = ANY($1::text[])
+           AND p.sim_lod = 'ACTIVE'
+           AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
+           AND NOT EXISTS (SELECT 1 FROM sim_threads st WHERE ('citizen:' || p.citizen_id) = ANY(st.actor_ids))
+           AND NOT EXISTS (SELECT 1 FROM sim_story_arcs sa WHERE sa.actor_id = ('citizen:' || p.citizen_id))
            AND NOT EXISTS (
              SELECT 1 FROM sim_trade_shipments ts
-             WHERE ts.merchant_citizen_id::text = e.source_id
-                OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(ts.crew_citizen_ids, '[]'::jsonb)) c WHERE c = e.source_id)
+             WHERE ts.merchant_citizen_id = p.citizen_id
+                OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(ts.crew_citizen_ids, '[]'::jsonb)) c WHERE c = p.citizen_id::text)
            )`,
         [refIds]
       );
-      removedEntityRows = delEntRes.rowCount || 0;
+      removedEntityRows = demoteRes.rowCount || 0;
     }
     console.log(`[repair] Cleared unreferenced entities entries for restored group/child rows: ${removedEntityRows}`);
 

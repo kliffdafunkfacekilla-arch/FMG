@@ -82,7 +82,7 @@ async function main() {
   console.log(`[testWorld] Done. Now re-record the golden day: npm run test:golden -- --note="rebuilt test world"`);
 }
 
-/** `--check`: the test world exists and is a reset world (used by run-tests.cjs before any suite runs). */
+/** `--check`: verifies the test world exists and is a reset world before integration suites run. */
 async function check() {
   const testUrl = testDatabaseUrl();
   const c = new Client({ connectionString: testUrl });

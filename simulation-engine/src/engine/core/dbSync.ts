@@ -10,8 +10,8 @@ import { SPATIAL_BUCKET_SIZE, type WorldSnapshot } from "../macro/inMemoryDay/ty
 import type { DirtyTracker, WorldState } from "./reduce.js";
 
 /** Loads the complete continental world snapshot into memory. */
-export async function loadFullWorld(db: Db): Promise<WorldState> {
-  return loadWorldSnapshot(db);
+export async function loadFullWorld(db: Db, opts?: { forOrchestrator?: boolean }): Promise<WorldState> {
+  return loadWorldSnapshot(db, opts);
 }
 
 /**
@@ -133,7 +133,7 @@ export async function loadSpatialSlice(
       crimeRate: Number(b.crime_rate || 0),
       rawMaterials: Number(b.raw_materials || 0),
       refinedGoods: Number(b.refined_goods || 0),
-      urbanTier: Number(b.urban_tier || 1),
+      urbanTier: Number(b.urban_tier ?? 1),
       biome: b.biome !== null && b.biome !== undefined ? Number(b.biome) : null,
       architectureType: b.architecture_type ?? null,
       popNull: Number(b.pop_null || 0),
@@ -170,7 +170,7 @@ export async function loadSpatialSlice(
       ? db.query(`SELECT * FROM sim_agents WHERE location_cell_id = ANY($1::int[]) ORDER BY id ASC`, [cellIds])
       : Promise.resolve({ rows: [] }),
     cellIds.length > 0
-      ? db.query(`SELECT cell_id, tag FROM sim_cell_tags WHERE cell_id = ANY($1::int[])`, [cellIds])
+      ? db.query(`SELECT cell_id, tags FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [cellIds])
       : Promise.resolve({ rows: [] }),
   ]);
 
@@ -513,24 +513,29 @@ export async function flushDirtyState(
 
   // 4. Dirty Cell Tags
   if (dirty.cellTags.size > 0) {
-    const cids = Array.from(dirty.cellTags);
-    await db.query(`DELETE FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [cids]);
-    const insCells: number[] = [];
-    const insTags: string[] = [];
+    const cids = Array.from(dirty.cellTags).sort((a, b) => a - b);
+    const upsertIds: number[] = [];
+    const upsertTags: string[] = [];
+    const emptyIds: number[] = [];
     for (const cid of cids) {
       const tags = m.cellTags.get(cid);
-      if (!tags) continue;
-      for (const t of tags) {
-        insCells.push(cid);
-        insTags.push(t);
+      if (tags && tags.size > 0) {
+        upsertIds.push(cid);
+        upsertTags.push(JSON.stringify(Array.from(tags)));
+      } else {
+        emptyIds.push(cid);
       }
     }
-    if (insCells.length > 0) {
+    if (emptyIds.length > 0) {
+      await db.query(`DELETE FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [emptyIds]);
+    }
+    if (upsertIds.length > 0) {
       await db.query(
-        `INSERT INTO sim_cell_tags (cell_id, z_layer, tag)
-         SELECT unnest($1::int[]), 0, unnest($2::text[])
-         ON CONFLICT DO NOTHING`,
-        [insCells, insTags]
+        `INSERT INTO sim_cell_tags (cell_id, z_layer, tags)
+         SELECT unnest($1::int[]), 0, unnest($2::jsonb[])
+         ON CONFLICT (cell_id, z_layer) DO UPDATE SET tags = EXCLUDED.tags
+         WHERE sim_cell_tags.tags IS DISTINCT FROM EXCLUDED.tags`,
+        [upsertIds, upsertTags]
       );
     }
     counts.sim_cell_tags = cids.length;
@@ -589,6 +594,390 @@ export async function flushDirtyState(
     counts.sim_events = newEvents.length;
   }
 
+  // 6b. New Scheduled Events & Map Overlays
+  const newScheduled = m.scheduledEvents.slice(dirty.scheduledStartIdx);
+  if (newScheduled.length > 0) {
+    await db.query(
+      `INSERT INTO scheduled_events (due_tick, due_minute, kind, payload, created_tick)
+       SELECT unnest($1::int[]), unnest($2::int[]), unnest($3::text[]), unnest($4::jsonb[]), unnest($5::int[])`,
+      [
+        newScheduled.map((s) => s.dueTick),
+        newScheduled.map((s) => s.dueMinute),
+        newScheduled.map((s) => s.kind),
+        newScheduled.map((s) => JSON.stringify(s.payload || {})),
+        newScheduled.map((s) => s.createdTick),
+      ]
+    );
+    counts.scheduled_events = newScheduled.length;
+  }
+
+  const newOverlays = m.overlays.slice(dirty.overlayStartIdx);
+  if (newOverlays.length > 0) {
+    await db.query(
+      `INSERT INTO map_overlays (cell_id, rx, ry, z, x, y, object_ref, change, payload, tick, minute, source)
+       SELECT unnest($1::int[]), unnest($2::int[]), unnest($3::int[]), unnest($4::int[]),
+              unnest($5::int[]), unnest($6::int[]), unnest($7::text[]), unnest($8::text[]),
+              unnest($9::jsonb[]), unnest($10::int[]), unnest($11::int[]), unnest($12::text[])`,
+      [
+        newOverlays.map((o) => o.cellId),
+        newOverlays.map((o) => o.rx),
+        newOverlays.map((o) => o.ry),
+        newOverlays.map((o) => o.z),
+        newOverlays.map((o) => o.x ?? null),
+        newOverlays.map((o) => o.y ?? null),
+        newOverlays.map((o) => o.objectRef ?? null),
+        newOverlays.map((o) => o.change),
+        newOverlays.map((o) => JSON.stringify(o.payload ?? {})),
+        newOverlays.map((o) => o.tick),
+        newOverlays.map((o) => o.minute ?? 0),
+        newOverlays.map((o) => o.source),
+      ]
+    );
+    counts.map_overlays = newOverlays.length;
+  }
+
+  // 6c. Calendar
+  if (dirty.calendarDirty) {
+    const cal = m.calendar;
+    if (cal.id !== null && cal.id > 0) {
+      await db.query(
+        `UPDATE sim_calendar SET tick = $1, year = $2, month = $3, month_name = $4,
+            day_of_month = $5, day_of_year = $6, season = $7, moon_phase = $8,
+            active_flow = $9, dragon_domain = $10, is_shadow_week = $11 WHERE id = $12`,
+        [cal.tick, cal.year, cal.month, cal.monthName, cal.dayOfMonth, cal.dayOfYear,
+          cal.season, cal.moonPhase, cal.activeFlow, cal.dragonDomain, cal.isShadowWeek, cal.id]
+      );
+    } else {
+      await db.query(
+        `INSERT INTO sim_calendar (tick, year, month, month_name, day_of_month, day_of_year,
+            season, moon_phase, active_flow, dragon_domain, is_shadow_week)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [cal.tick, cal.year, cal.month, cal.monthName, cal.dayOfMonth, cal.dayOfYear,
+          cal.season, cal.moonPhase, cal.activeFlow, cal.dragonDomain, cal.isShadowWeek]
+      );
+    }
+    await db.query(
+      `INSERT INTO world_clock (id, tick, minute_of_day, running, speed_ms, mode)
+       VALUES (1, $1, 0, false, 1500, 'live')
+       ON CONFLICT (id) DO UPDATE SET tick = EXCLUDED.tick, updated_at = now()`,
+      [cal.tick]
+    );
+    counts.sim_calendar = 1;
+  }
+
+  // 6d. Factions, Faction Units & Diplomacy
+  if (dirty.factions.size > 0) {
+    const list = Array.from(dirty.factions)
+      .map((id) => m.factions.get(id))
+      .filter((f): f is NonNullable<typeof f> => Boolean(f));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_factions f SET treasury = v.treasury, fiscal_economy = v.fiscal::jsonb
+         FROM unnest($1::bigint[], $2::bigint[], $3::text[]) AS v(id, treasury, fiscal)
+         WHERE f.id = v.id AND (f.treasury IS DISTINCT FROM v.treasury OR f.fiscal_economy IS DISTINCT FROM v.fiscal::jsonb)`,
+        [
+          list.map((f) => f.id),
+          list.map((f) => Math.max(0, Math.round(f.treasury))),
+          list.map((f) => JSON.stringify(f.fiscalEconomy ?? {})),
+        ]
+      );
+      counts.sim_factions = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.factionUnits.size > 0) {
+    const list = Array.from(dirty.factionUnits)
+      .map((id) => m.factionUnits.get(id))
+      .filter((u): u is NonNullable<typeof u> => Boolean(u));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_faction_units u SET count = v.count, status = v.status
+         FROM unnest($1::int[], $2::int[], $3::text[]) AS v(id, count, status)
+         WHERE u.id = v.id AND (u.count IS DISTINCT FROM v.count OR u.status IS DISTINCT FROM v.status)`,
+        [list.map((u) => u.id), list.map((u) => Math.max(0, Math.round(u.count))), list.map((u) => u.status)]
+      );
+      counts.sim_faction_units = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.diplomacy.size > 0) {
+    const list = Array.from(dirty.diplomacy)
+      .map((k) => m.diplomacy.get(k))
+      .filter((d): d is NonNullable<typeof d> => Boolean(d));
+    if (list.length > 0) {
+      const res = await db.query(
+        `INSERT INTO sim_diplomacy (faction_a_id, faction_b_id, status, tension)
+         SELECT unnest($1::int[]), unnest($2::int[]), unnest($3::text[]), unnest($4::int[])
+         ON CONFLICT (faction_a_id, faction_b_id) DO UPDATE
+         SET status = EXCLUDED.status, tension = EXCLUDED.tension`,
+        [
+          list.map((d) => d.factionAId),
+          list.map((d) => d.factionBId),
+          list.map((d) => d.status),
+          list.map((d) => Math.round(d.tension)),
+        ]
+      );
+      counts.sim_diplomacy = res.rowCount || list.length;
+    }
+  }
+
+  // 6e. Paragons (corruption updates + removals)
+  if (dirty.paragons.size > 0) {
+    const deadIds: number[] = [];
+    const aliveList: Array<NonNullable<ReturnType<typeof m.paragons.get>>> = [];
+    for (const pid of dirty.paragons) {
+      const p = m.paragons.get(pid);
+      if (p) aliveList.push(p);
+      else deadIds.push(pid);
+    }
+    if (deadIds.length > 0) {
+      await db.query(`DELETE FROM sim_paragons WHERE id = ANY($1::int[])`, [deadIds]);
+      await db.query(
+        `UPDATE entities SET alive = false, died_tick = COALESCE(died_tick, $2) WHERE ref = ANY($1::text[]) AND alive`,
+        [deadIds.map((id) => `paragon:${id}`), m.calendar.tick]
+      );
+      counts.sim_paragons = (counts.sim_paragons || 0) + deadIds.length;
+    }
+    if (aliveList.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_paragons p SET corruption_score = v.score
+         FROM unnest($1::int[], $2::real[]) AS v(id, score)
+         WHERE p.id = v.id AND p.corruption_score IS DISTINCT FROM v.score`,
+        [aliveList.map((p) => p.id), aliveList.map((p) => p.corruptionScore)]
+      );
+      counts.sim_paragons = (counts.sim_paragons || 0) + (res.rowCount || 0);
+    }
+  }
+
+  // 6f. Outlaws, Lairs, Grind Canyons
+  if (dirty.outlaws.size > 0) {
+    const list = Array.from(dirty.outlaws)
+      .map((id) => m.outlaws.get(id))
+      .filter((o): o is NonNullable<typeof o> => Boolean(o));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_outlaw_factions o SET wealth = v.wealth, manpower = v.manpower, heat = v.heat
+         FROM unnest($1::int[], $2::int[], $3::int[], $4::int[]) AS v(id, wealth, manpower, heat)
+         WHERE o.id = v.id`,
+        [
+          list.map((o) => o.id),
+          list.map((o) => Math.max(0, Math.round(o.wealth))),
+          list.map((o) => Math.max(0, Math.round(o.manpower))),
+          list.map((o) => Math.min(100, Math.max(0, Math.round(o.heat)))),
+        ]
+      );
+      counts.sim_outlaw_factions = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.deletedLairs.size > 0) {
+    const res = await db.query(`DELETE FROM sim_fringe_lairs WHERE id = ANY($1::int[])`, [Array.from(dirty.deletedLairs)]);
+    counts.sim_fringe_lairs = (counts.sim_fringe_lairs || 0) + (res.rowCount || 0);
+  }
+  if (dirty.lairs.size > 0) {
+    const list = Array.from(dirty.lairs)
+      .filter((id) => !dirty.deletedLairs.has(id))
+      .map((id) => m.lairs.get(id))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_fringe_lairs l SET heat = v.heat, cell_id = v.cell_id, burg_id = v.burg_id, inventory = v.inv::jsonb
+         FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::text[]) AS v(id, heat, cell_id, burg_id, inv)
+         WHERE l.id = v.id`,
+        [
+          list.map((l) => l.id),
+          list.map((l) => Math.round(l.heat)),
+          list.map((l) => l.cellId),
+          list.map((l) => l.burgId),
+          list.map((l) => JSON.stringify(l.inventory ?? {})),
+        ]
+      );
+      counts.sim_fringe_lairs = (counts.sim_fringe_lairs || 0) + (res.rowCount || 0);
+    }
+  }
+
+  if (dirty.canyons.size > 0) {
+    const list = Array.from(dirty.canyons)
+      .map((id) => m.grindCanyons.get(id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_grind_canyons g
+         SET dragonstone_richness = v.richness, stability_ticks_remaining = v.stability, status = v.status, closed_tick = v.closed
+         FROM unnest($1::int[], $2::int[], $3::int[], $4::text[], $5::int[]) AS v(id, richness, stability, status, closed)
+         WHERE g.id = v.id`,
+        [
+          list.map((c) => c.id),
+          list.map((c) => Math.max(0, Math.round(c.dragonstoneRichness))),
+          list.map((c) => Math.round(c.stabilityTicksRemaining)),
+          list.map((c) => c.status),
+          list.map((c) => c.closedTick),
+        ]
+      );
+      counts.sim_grind_canyons = res.rowCount || 0;
+    }
+  }
+
+  // 6g. Markets, Commodity Prices, Groves, Ancient Wards, Shipments
+  if (dirty.markets.size > 0) {
+    const list = Array.from(dirty.markets)
+      .map((id) => m.markets.get(id))
+      .filter((mk): mk is NonNullable<typeof mk> => Boolean(mk));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_markets m SET goods = v.goods::jsonb
+         FROM unnest($1::int[], $2::text[]) AS v(id, goods) WHERE m.id = v.id`,
+        [list.map((mk) => mk.id), list.map((mk) => JSON.stringify(mk.goods ?? {}))]
+      );
+      counts.sim_markets = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.commodityPrices.size > 0) {
+    const list = Array.from(dirty.commodityPrices)
+      .map((k) => m.commodityPrices.get(k))
+      .filter((cp): cp is NonNullable<typeof cp> => Boolean(cp));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_commodity_prices c
+         SET current_price = v.price, global_supply = v.sup, global_demand = v.dem, last_updated_tick = v.tick
+         FROM unnest($1::text[], $2::float8[], $3::int[], $4::int[], $5::int[]) AS v(commodity, price, sup, dem, tick)
+         WHERE c.commodity = v.commodity`,
+        [
+          list.map((c) => c.commodity),
+          list.map((c) => c.currentPrice),
+          list.map((c) => Math.round(c.globalSupply)),
+          list.map((c) => Math.round(c.globalDemand)),
+          list.map((c) => Math.round(c.lastUpdatedTick)),
+        ]
+      );
+      counts.sim_commodity_prices = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.groves.size > 0) {
+    const list = Array.from(dirty.groves)
+      .map((id) => m.groves.get(id))
+      .filter((g): g is NonNullable<typeof g> => Boolean(g));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_sacred_groves g SET seal_strength = v.seal
+         FROM unnest($1::int[], $2::real[]) AS v(id, seal)
+         WHERE g.id = v.id AND g.seal_strength IS DISTINCT FROM v.seal`,
+        [list.map((g) => g.id), list.map((g) => Math.min(100, Math.max(0, g.sealStrength)))]
+      );
+      counts.sim_sacred_groves = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.ancientWards.size > 0) {
+    const list = Array.from(dirty.ancientWards)
+      .map((id) => m.ancientWards.get(id))
+      .filter((w): w is NonNullable<typeof w> => Boolean(w));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_ancient_path_wards w SET is_charged = v.charged, last_triggered_tick = v.tick
+         FROM unnest($1::int[], $2::boolean[], $3::int[]) AS v(id, charged, tick) WHERE w.id = v.id`,
+        [list.map((w) => w.id), list.map((w) => w.isCharged), list.map((w) => w.lastTriggeredTick)]
+      );
+      counts.sim_ancient_path_wards = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.shipments.size > 0) {
+    const list = Array.from(dirty.shipments)
+      .map((id) => m.tradeShipments.get(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    if (list.length > 0) {
+      const res = await db.query(
+        `UPDATE sim_trade_shipments sh
+         SET status = v.status, path_index = v.path_idx, current_cell_id = v.cell,
+             eta_ticks = v.eta, resolved_tick = v.res_tick, path_cells = v.path::jsonb
+         FROM unnest($1::int[], $2::text[], $3::int[], $4::int[], $5::int[], $6::int[], $7::text[])
+           AS v(id, status, path_idx, cell, eta, res_tick, path)
+         WHERE sh.id = v.id`,
+        [
+          list.map((s) => s.id),
+          list.map((s) => s.status),
+          list.map((s) => s.pathIndex),
+          list.map((s) => s.currentCellId),
+          list.map((s) => s.etaTicks),
+          list.map((s) => s.resolvedTick),
+          list.map((s) => JSON.stringify(s.pathCells ?? [])),
+        ]
+      );
+      counts.sim_trade_shipments = res.rowCount || 0;
+    }
+  }
+
+  // 6h. Standing, Infrastructure, Stockpiles, Ruined Burgs
+  if (dirty.standing.size > 0) {
+    const list = Array.from(dirty.standing)
+      .map((k) => m.standing.get(k))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    if (list.length > 0) {
+      const res = await db.query(
+        `INSERT INTO standing (subject_ref, party_ref, value, reasons)
+         SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::int[]), unnest($4::jsonb[])
+         ON CONFLICT (subject_ref, party_ref) DO UPDATE
+         SET value = LEAST(100, GREATEST(-100, EXCLUDED.value)),
+             reasons = EXCLUDED.reasons`,
+        [
+          list.map((s) => s.subjectRef),
+          list.map((s) => s.partyRef),
+          list.map((s) => Math.min(100, Math.max(-100, Math.round(s.value)))),
+          list.map((s) => JSON.stringify(s.reasons.slice(-20))),
+        ]
+      );
+      counts.standing = res.rowCount || list.length;
+    }
+  }
+
+  if (dirty.infrastructure.size > 0) {
+    const list = Array.from(dirty.infrastructure)
+      .map((k) => m.infrastructure.get(k))
+      .filter((inf): inf is NonNullable<typeof inf> => Boolean(inf));
+    if (list.length > 0) {
+      const res = await db.query(
+        `INSERT INTO sim_infrastructure (burg_id, cell_id, type, level, status)
+         SELECT unnest($1::int[]), unnest($2::int[]), unnest($3::text[]), unnest($4::int[]), unnest($5::text[])
+         ON CONFLICT (burg_id, type) DO UPDATE
+         SET level = EXCLUDED.level, status = EXCLUDED.status`,
+        [
+          list.map((i) => i.burgId),
+          list.map((i) => i.cellId),
+          list.map((i) => i.type),
+          list.map((i) => Math.max(0, Math.round(i.level))),
+          list.map((i) => i.status),
+        ]
+      );
+      counts.sim_infrastructure = res.rowCount || list.length;
+    }
+  }
+
+  if (dirty.stockpiles.size > 0) {
+    const bids = Array.from(dirty.stockpiles).filter((id) => m.stockpiles.has(id));
+    if (bids.length > 0) {
+      const res = await db.query(
+        `INSERT INTO sim_industrial_stockpiles (burg_id, complex_inventory)
+         SELECT unnest($1::int[]), unnest($2::text[])
+         ON CONFLICT (burg_id) DO UPDATE SET complex_inventory = EXCLUDED.complex_inventory
+         WHERE sim_industrial_stockpiles.complex_inventory IS DISTINCT FROM EXCLUDED.complex_inventory`,
+        [bids, bids.map((id) => JSON.stringify(m.stockpiles.get(id)!))]
+      );
+      counts.sim_industrial_stockpiles = res.rowCount || 0;
+    }
+  }
+
+  if (dirty.ruinedBurgs.size > 0) {
+    const stripIds = Array.from(dirty.ruinedBurgs).sort((a, b) => a - b);
+    await db.query(`DELETE FROM sim_regional_plots WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    await db.query(`DELETE FROM sim_build_projects WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    await db.query(`DELETE FROM sim_infrastructure WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    await db.query(`DELETE FROM sim_fringe_lairs WHERE burg_id = ANY($1::int[])`, [stripIds]);
+    await db.query(`DELETE FROM sim_industrial_stockpiles WHERE burg_id = ANY($1::int[])`, [stripIds]);
+  }
+
   // 7. Rebuild cohorts if citizens moved/changed status
   if (dirty.cohortsDirtyBurgs.size > 0) {
     await rebuildCohortsFromDemographics(db, Array.from(dirty.cohortsDirtyBurgs));
@@ -607,6 +996,19 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
   const tagCellIds = new Set<number>();
   const citizenIds = new Set<number>();
   const agentIds = new Set<number>();
+  const factionIds = new Set<number>();
+  const factionUnitIds = new Set<number>();
+  const paragonIds = new Set<number>();
+  const outlawIds = new Set<number>();
+  const lairIds = new Set<number>();
+  const canyonIds = new Set<number>();
+  const marketIds = new Set<number>();
+  const commodities = new Set<string>();
+  const groveIds = new Set<number>();
+  const wardIds = new Set<number>();
+  const shipmentIds = new Set<number>();
+  const standingSubjects = new Set<string>();
+  const infraBurgIds = new Set<number>();
 
   for (const d of deltas) {
     switch (d.kind) {
@@ -614,6 +1016,9 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       case "burg.set":
       case "burg.militaryAdjust":
         burgIds.add(d.burgId);
+        break;
+      case "infrastructure.adjust":
+        infraBurgIds.add(d.burgId);
         break;
       case "cell.adjust":
       case "cell.set":
@@ -636,12 +1041,54 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       case "agent.remove":
         agentIds.add(d.agentId);
         break;
+      case "faction.update":
+        factionIds.add(d.factionId);
+        break;
+      case "factionUnit.update":
+        factionUnitIds.add(d.unitId);
+        break;
+      case "paragon.die":
+      case "paragon.setCorruption":
+        paragonIds.add(d.paragonId);
+        break;
+      case "outlawFaction.adjust":
+        outlawIds.add(d.outlawId);
+        break;
+      case "fringeLair.update":
+      case "fringeLair.delete":
+        lairIds.add(d.lairId);
+        break;
+      case "grindCanyon.update":
+        canyonIds.add(d.canyonId);
+        break;
+      case "market.setGoods":
+        marketIds.add(d.marketId);
+        break;
+      case "commodity.set":
+        commodities.add(d.commodity);
+        break;
+      case "grove.adjust":
+        groveIds.add(d.groveId);
+        break;
+      case "ancientWard.discharge":
+        wardIds.add(d.wardId);
+        break;
+      case "tradeShipment.update":
+        shipmentIds.add(d.shipmentId);
+        break;
+      case "standing.adjust":
+        standingSubjects.add(d.subjectRef);
+        break;
       default:
         break;
     }
   }
 
-  const [burgRows, cellRows, tagRows, citRows, agentRows] = await Promise.all([
+  const [
+    burgRows, cellRows, tagRows, citRows, agentRows,
+    facRows, fuRows, paraRows, outlawRows, lairRows, canyonRows,
+    mktRows, commRows, groveRows, wardRows, shipRows, standRows, infraRows,
+  ] = await Promise.all([
     burgIds.size > 0
       ? db.query(`SELECT * FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`, [Array.from(burgIds)])
       : Promise.resolve({ rows: [] }),
@@ -655,13 +1102,52 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
         )
       : Promise.resolve({ rows: [] }),
     tagCellIds.size > 0
-      ? db.query(`SELECT cell_id, tag FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [Array.from(tagCellIds)])
+      ? db.query(`SELECT cell_id, tags FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [Array.from(tagCellIds)])
       : Promise.resolve({ rows: [] }),
     citizenIds.size > 0
       ? db.query(`SELECT * FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [Array.from(citizenIds)])
       : Promise.resolve({ rows: [] }),
     agentIds.size > 0
       ? db.query(`SELECT * FROM sim_agents WHERE id = ANY($1::int[])`, [Array.from(agentIds)])
+      : Promise.resolve({ rows: [] }),
+    factionIds.size > 0
+      ? db.query(`SELECT * FROM sim_factions WHERE id = ANY($1::int[])`, [Array.from(factionIds)])
+      : Promise.resolve({ rows: [] }),
+    factionUnitIds.size > 0
+      ? db.query(`SELECT * FROM sim_faction_units WHERE id = ANY($1::int[])`, [Array.from(factionUnitIds)])
+      : Promise.resolve({ rows: [] }),
+    paragonIds.size > 0
+      ? db.query(`SELECT * FROM sim_paragons WHERE id = ANY($1::int[])`, [Array.from(paragonIds)])
+      : Promise.resolve({ rows: [] }),
+    outlawIds.size > 0
+      ? db.query(`SELECT * FROM sim_outlaw_factions WHERE id = ANY($1::int[])`, [Array.from(outlawIds)])
+      : Promise.resolve({ rows: [] }),
+    lairIds.size > 0
+      ? db.query(`SELECT * FROM sim_fringe_lairs WHERE id = ANY($1::int[])`, [Array.from(lairIds)])
+      : Promise.resolve({ rows: [] }),
+    canyonIds.size > 0
+      ? db.query(`SELECT * FROM sim_grind_canyons WHERE id = ANY($1::int[])`, [Array.from(canyonIds)])
+      : Promise.resolve({ rows: [] }),
+    marketIds.size > 0
+      ? db.query(`SELECT * FROM sim_markets WHERE id = ANY($1::int[])`, [Array.from(marketIds)])
+      : Promise.resolve({ rows: [] }),
+    commodities.size > 0
+      ? db.query(`SELECT * FROM sim_commodity_prices WHERE commodity = ANY($1::text[])`, [Array.from(commodities)])
+      : Promise.resolve({ rows: [] }),
+    groveIds.size > 0
+      ? db.query(`SELECT * FROM sim_sacred_groves WHERE id = ANY($1::int[])`, [Array.from(groveIds)])
+      : Promise.resolve({ rows: [] }),
+    wardIds.size > 0
+      ? db.query(`SELECT * FROM sim_ancient_path_wards WHERE id = ANY($1::int[])`, [Array.from(wardIds)])
+      : Promise.resolve({ rows: [] }),
+    shipmentIds.size > 0
+      ? db.query(`SELECT * FROM sim_trade_shipments WHERE id = ANY($1::int[])`, [Array.from(shipmentIds)])
+      : Promise.resolve({ rows: [] }),
+    standingSubjects.size > 0
+      ? db.query(`SELECT * FROM standing WHERE subject_ref = ANY($1::text[])`, [Array.from(standingSubjects)])
+      : Promise.resolve({ rows: [] }),
+    infraBurgIds.size > 0
+      ? db.query(`SELECT * FROM sim_infrastructure WHERE burg_id = ANY($1::int[])`, [Array.from(infraBurgIds)])
       : Promise.resolve({ rows: [] }),
   ]);
 
@@ -739,7 +1225,7 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       crimeRate: Number(b.crime_rate || 0),
       rawMaterials: Number(b.raw_materials || 0),
       refinedGoods: Number(b.refined_goods || 0),
-      urbanTier: Number(b.urban_tier || 1),
+      urbanTier: Number(b.urban_tier ?? 1),
       biome: b.biome !== null && b.biome !== undefined ? Number(b.biome) : null,
       architectureType: b.architecture_type ?? null,
       popNull: Number(b.pop_null || 0),
@@ -811,12 +1297,192 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
   const cellTags = new Map<number, Set<string>>();
   for (const t of tagRows.rows) {
     const cid = Number(t.cell_id);
-    let set = cellTags.get(cid);
-    if (!set) {
-      set = new Set();
-      cellTags.set(cid, set);
-    }
-    set.add(String(t.tag));
+    const arr = Array.isArray(t.tags) ? t.tags.map(String) : [];
+    if (arr.length > 0) cellTags.set(cid, new Set(arr));
+  }
+
+  const factions = new Map<number, any>();
+  for (const f of facRows.rows) {
+    factions.set(Number(f.id), {
+      id: Number(f.id),
+      name: String(f.name || ""),
+      cultureId: f.culture_id !== null && f.culture_id !== undefined ? Number(f.culture_id) : null,
+      treasury: Number(f.treasury || 0),
+      fiscalEconomy: f.fiscal_economy ?? {},
+    });
+  }
+
+  const factionUnits = new Map<number, any>();
+  for (const u of fuRows.rows) {
+    factionUnits.set(Number(u.id), {
+      id: Number(u.id),
+      factionId: Number(u.faction_id),
+      count: Number(u.count || 0),
+      status: String(u.status || "ACTIVE"),
+    });
+  }
+
+  const paragons = new Map<number, any>();
+  for (const p of paraRows.rows) {
+    paragons.set(Number(p.id), {
+      id: Number(p.id),
+      burgId: p.burg_id !== null && p.burg_id !== undefined ? Number(p.burg_id) : null,
+      factionId: p.faction_id !== null && p.faction_id !== undefined ? Number(p.faction_id) : null,
+      outlawId: p.outlaw_id !== null && p.outlaw_id !== undefined ? Number(p.outlaw_id) : null,
+      domain: p.domain ?? null,
+      title: String(p.title || ""),
+      name: String(p.name || ""),
+      traits: p.traits ?? [],
+      want: p.want ?? null,
+      flaw: p.flaw ?? null,
+      lineWontCross: p.line_wont_cross ?? null,
+      corruptionScore: Number(p.corruption_score || 0),
+    });
+  }
+
+  const outlaws = new Map<number, any>();
+  for (const o of outlawRows.rows) {
+    outlaws.set(Number(o.id), {
+      id: Number(o.id),
+      name: String(o.name || ""),
+      type: String(o.type || ""),
+      originCellId: o.origin_cell_id !== null && o.origin_cell_id !== undefined ? Number(o.origin_cell_id) : null,
+      originBurgId: o.origin_burg_id !== null && o.origin_burg_id !== undefined ? Number(o.origin_burg_id) : null,
+      manpower: Number(o.manpower || 0),
+      wealth: Number(o.wealth || 0),
+      heat: Number(o.heat || 0),
+      workerGroups: Number(o.worker_groups || 0),
+    });
+  }
+
+  const lairs = new Map<number, any>();
+  for (const l of lairRows.rows) {
+    lairs.set(Number(l.id), {
+      id: Number(l.id),
+      factionId: Number(l.faction_id),
+      cellId: Number(l.cell_id),
+      burgId: l.burg_id !== null && l.burg_id !== undefined ? Number(l.burg_id) : null,
+      lairType: String(l.lair_type || ""),
+      manpower: Number(l.manpower || 0),
+      heat: Number(l.heat || 0),
+      inventory: (l.inventory && typeof l.inventory === "object" ? l.inventory : {}) as Record<string, number>,
+    });
+  }
+
+  const grindCanyons = new Map<number, any>();
+  for (const c of canyonRows.rows) {
+    grindCanyons.set(Number(c.id), {
+      id: Number(c.id),
+      name: String(c.name || ""),
+      cellId: Number(c.cell_id),
+      dragonName: String(c.dragon_name || ""),
+      dragonDomain: String(c.dragon_domain || ""),
+      dragonstoneRichness: Number(c.dragonstone_richness || 0),
+      stabilityTicksRemaining: Number(c.stability_ticks_remaining || 0),
+      status: String(c.status || "OPEN") as "OPEN" | "COLLAPSING" | "SEALED",
+      minerCrewName: String(c.miner_crew_name || ""),
+      closedTick: c.closed_tick !== null && c.closed_tick !== undefined ? Number(c.closed_tick) : null,
+    });
+  }
+
+  const markets = new Map<number, any>();
+  for (const mk of mktRows.rows) {
+    markets.set(Number(mk.id), {
+      id: Number(mk.id),
+      centerBurgId: Number(mk.center_burg_id),
+      goods: mk.goods ?? {},
+    });
+  }
+
+  const commodityPrices = new Map<string, any>();
+  for (const cp of commRows.rows) {
+    commodityPrices.set(String(cp.commodity), {
+      commodity: String(cp.commodity),
+      basePrice: Number(cp.base_price || 1),
+      currentPrice: Number(cp.current_price || 1),
+      globalSupply: Number(cp.global_supply || 0),
+      globalDemand: Number(cp.global_demand || 0),
+      lastUpdatedTick: Number(cp.last_updated_tick || 0),
+    });
+  }
+
+  const groves = new Map<number, any>();
+  for (const g of groveRows.rows) {
+    groves.set(Number(g.id), {
+      id: Number(g.id),
+      cellId: Number(g.cell_id),
+      dragonName: String(g.dragon_name || ""),
+      powerDomain: String(g.power_domain || ""),
+      sealStrength: Number(g.seal_strength || 100),
+    });
+  }
+
+  const ancientWards = new Map<number, any>();
+  for (const w of wardRows.rows) {
+    ancientWards.set(Number(w.id), {
+      id: Number(w.id),
+      cellId: Number(w.cell_id),
+      flowId: w.flow_id !== null && w.flow_id !== undefined ? Number(w.flow_id) : null,
+      pathName: String(w.path_name || ""),
+      isCharged: Boolean(w.is_charged),
+      lastTriggeredTick: Number(w.last_triggered_tick || 0),
+      rechargeTicks: Number(w.recharge_ticks || 0),
+    });
+  }
+
+  const tradeShipments = new Map<number, any>();
+  for (const s of shipRows.rows) {
+    tradeShipments.set(Number(s.id), {
+      id: Number(s.id),
+      sourceBurgId: Number(s.source_burg_id),
+      destBurgId: Number(s.dest_burg_id),
+      sourceFactionId: Number(s.source_faction_id),
+      destFactionId: Number(s.dest_faction_id),
+      transportMode: s.transport_mode,
+      goodId: Number(s.good_id),
+      goodKey: String(s.good_key || ""),
+      goodName: String(s.good_name || ""),
+      quantity: Number(s.quantity || 1),
+      unitPrice: Number(s.unit_price || 1),
+      totalGold: Number(s.total_gold || 0),
+      tariffGold: Number(s.tariff_gold || 0),
+      carriageWeight: Number(s.carriage_weight || 1),
+      merchantCitizenId: Number(s.merchant_citizen_id || 0),
+      crewCitizenIds: Array.isArray(s.crew_citizen_ids) ? s.crew_citizen_ids.map(Number) : [],
+      guardCount: Number(s.guard_count || 0),
+      pathCells: Array.isArray(s.path_cells) ? s.path_cells.map(Number) : [],
+      pathIndex: Number(s.path_index || 0),
+      currentCellId: Number(s.current_cell_id || 0),
+      status: String(s.status || "IN_TRANSIT"),
+      dispatchedTick: Number(s.dispatched_tick || 0),
+      etaTicks: Number(s.eta_ticks || 1),
+      resolvedTick: s.resolved_tick !== null && s.resolved_tick !== undefined ? Number(s.resolved_tick) : null,
+    });
+  }
+
+  const standing = new Map<string, any>();
+  for (const st of standRows.rows) {
+    const sr = String(st.subject_ref);
+    const pr = String(st.party_ref);
+    standing.set(`${sr}\0${pr}`, {
+      subjectRef: sr,
+      partyRef: pr,
+      value: Number(st.value || 0),
+      reasons: Array.isArray(st.reasons) ? st.reasons : [],
+    });
+  }
+
+  const infrastructure = new Map<string, any>();
+  for (const inf of infraRows.rows) {
+    const bid = Number(inf.burg_id);
+    const typ = String(inf.type);
+    infrastructure.set(`${bid}:${typ}`, {
+      burgId: bid,
+      cellId: Number(inf.cell_id),
+      type: typ,
+      level: Number(inf.level || 0),
+      status: String(inf.status || "ACTIVE"),
+    });
   }
 
   return {
@@ -871,7 +1537,7 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       religionId,
       burgs,
       stockpiles: new Map(),
-      infrastructure: new Map(),
+      infrastructure,
       activeProjects: [],
       nextProjectId: 1,
       weatherFronts: new Map(),
@@ -879,24 +1545,24 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       chaosZones: new Map(),
       nextChaosZoneId: 1,
       chaosFlows: new Map(),
-      factions: new Map(),
-      factionUnits: new Map(),
+      factions,
+      factionUnits,
       diplomacy: new Map(),
-      paragons: new Map(),
-      outlaws: new Map(),
-      lairs: new Map(),
+      paragons,
+      outlaws,
+      lairs,
       nextLairId: 1,
-      grindCanyons: new Map(),
+      grindCanyons,
       nextCanyonId: 1,
       ghostwindDrops: new Map(),
       nextDropId: 1,
-      markets: new Map(),
-      commodityPrices: new Map(),
+      markets,
+      commodityPrices,
       agents,
       nextAgentId: 1,
-      groves: new Map(),
-      ancientWards: new Map(),
-      tradeShipments: new Map(),
+      groves,
+      ancientWards,
+      tradeShipments,
       nextShipmentId: 1,
       citizens,
       nextCitizenId: 1,
@@ -912,7 +1578,7 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       scheduledEvents: [],
       nextScheduledId: 1,
       overlays: [],
-      standing: new Map(),
+      standing,
       cultureCellCounts: new Map(),
       religionCellCounts: new Map(),
     },
