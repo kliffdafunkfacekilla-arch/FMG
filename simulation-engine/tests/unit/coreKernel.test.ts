@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CANON_POWERS, CANON_SPECIES, isCanonPower, isCanonSpecies, isValidNamespaceTag } from "../../src/engine/canon/types.js";
 import { createDirtyTracker, reduce } from "../../src/engine/core/reduce.js";
-import { createSeededRng, executeRules, type NamedSimRule } from "../../src/engine/core/rules.js";
+import { createSeededRng, executeRules, MACRO_SIM_RULES, type NamedSimRule } from "../../src/engine/core/rules.js";
 import { assertWorldInvariants } from "../helpers/invariants.js";
 import { TestWorld } from "../helpers/worldBuilder.js";
 
@@ -79,5 +79,20 @@ describe("Core Kernel & Canon Types (Unit)", () => {
     assert.equal(w1.mutable.burgs.get(1)!.food, 85);
     assert.equal(w1.mutable.burgs.get(1)!.unrest, w2.mutable.burgs.get(1)!.unrest);
     assertWorldInvariants(w1);
+  });
+
+  it("MACRO_SIM_RULES executes all 7 promoted macro rules purely in memory", () => {
+    const world = new TestWorld()
+      .withCell(1)
+      .withBurg(1, 1, { food: 400, wealth: 600, unrest: 20 })
+      .withCitizen(1, 1, 1)
+      .withCitizen(2, 1, 1, { traits: ["#Courting"] })
+      .withCitizen(3, 1, 1, { traits: ["#Courting"] })
+      .build();
+
+    assert.equal(MACRO_SIM_RULES.length, 7);
+    const out = executeRules(world, MACRO_SIM_RULES, createSeededRng(77));
+    assert.ok(Object.keys(out.stepDeltas).length === 7);
+    assertWorldInvariants(world);
   });
 });

@@ -10,7 +10,7 @@
     "build:observer": "vite build",
     "start": "node dist/server.js",
     "worker": "node dist/worker/simWorker.js",
-    "test": "npm run build:server && npx tsc -p tsconfig.test.json && node --test dist-test/tests/unit/*.test.js dist-test/tests/property/*.test.js dist-test/tests/integration/*.test.js",
+    "test": "npm run build:server && npx tsc -p tsconfig.test.json && node --test dist-test/tests/unit/*.test.js dist-test/tests/property/*.test.js && node --test --test-concurrency=1 dist-test/tests/integration/*.test.js",
     "test:unit": "npx tsc -p tsconfig.test.json && node --test dist-test/tests/unit/*.test.js dist-test/tests/property/*.test.js",
     "db:backup": "node scripts/backup.cjs",
     "db:save": "node scripts/saveWorld.cjs",

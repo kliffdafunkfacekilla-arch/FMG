@@ -26,6 +26,8 @@ function resolveMigrationsDir(override?: string): string {
   const candidates = [
     path.resolve(__dirname, "migrations"),
     path.resolve(__dirname, "../../src/db/migrations"),
+    path.resolve(__dirname, "../../../src/db/migrations"),
+    path.resolve(process.cwd(), "src/db/migrations"),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(dir)) return dir;

@@ -3,7 +3,19 @@ import { TOWN_PEOPLE_STATUSES } from "../entities/ledgerReport.js";
 import { addCellTagsBatch, removeCellTagsBatch } from "../cellTags.js";
 import { markEntitiesDeadBatch, upsertEntitiesBatch, type UpsertEntityInput } from "../entities/registry.js";
 import { createThread } from "../threads/threadEngine.js";
+import { flushDirtyState, loadSliceForDeltas } from "../core/dbSync.js";
+import { createDirtyTracker, reduce } from "../core/reduce.js";
 import type { AgentUpdateFields, Db, Delta } from "./types.js";
+
+const KERNEL_KINDS = new Set<string>([
+  "burg.adjust",
+  "burg.set",
+  "cell.adjust",
+  "cell.set",
+  "cell.setFaction",
+  "ecology.setCells",
+  "event.log",
+]);
 
 interface NumAcc {
   hasSet: boolean;
@@ -24,122 +36,29 @@ const applyNumSet = (acc: NumAcc, val: number | undefined) => {
 };
 const numActive = (acc: NumAcc): boolean => acc.hasSet || acc.delta !== 0;
 
-interface BurgMerged {
-  food: NumAcc;
-  wealth: NumAcc;
-  unrest: NumAcc;
-  health: NumAcc;
-  crimeRate: NumAcc;
-  rawMaterials: NumAcc;
-  refinedGoods: NumAcc;
-  popNull: NumAcc;
-  popAttuned: NumAcc;
-  urbanTierSet: boolean;
-  urbanTierVal: number;
-  occSet: boolean;
-  occVal: number | null;
-  nameSet: boolean;
-  nameVal: string | null;
-  milSet: boolean;
-  milVal: string | null;
-  occTicksSet: boolean;
-  occTicksVal: number;
-  resSet: boolean;
-  resVal: number;
-  archSet: boolean;
-  archVal: string | null;
-  demoSet: boolean;
-  demoVal: string | null;
-  gpSet: boolean;
-  gpVal: number;
-  dpSet: boolean;
-  dpVal: number;
-  wfClr: boolean;
-  wfEmpty: boolean;
-  ruSet: boolean;
-  ruVal: number;
-}
-
-function emptyBurgMerged(): BurgMerged {
-  return {
-    food: zeroAcc(),
-    wealth: zeroAcc(),
-    unrest: zeroAcc(),
-    health: zeroAcc(),
-    crimeRate: zeroAcc(),
-    rawMaterials: zeroAcc(),
-    refinedGoods: zeroAcc(),
-    popNull: zeroAcc(),
-    popAttuned: zeroAcc(),
-    urbanTierSet: false,
-    urbanTierVal: 0,
-    occSet: false,
-    occVal: null,
-    nameSet: false,
-    nameVal: null,
-    milSet: false,
-    milVal: null,
-    occTicksSet: false,
-    occTicksVal: 0,
-    resSet: false,
-    resVal: 0,
-    archSet: false,
-    archVal: null,
-    demoSet: false,
-    demoVal: null,
-    gpSet: false,
-    gpVal: 0,
-    dpSet: false,
-    dpVal: 0,
-    wfClr: false,
-    wfEmpty: false,
-    ruSet: false,
-    ruVal: 12,
-  };
-}
-
-interface CellMerged {
-  ecoHealth: NumAcc;
-  ecoMax: NumAcc;
-  ecoPlants: NumAcc;
-  ecoPrey: NumAcc;
-  ecoPredators: NumAcc;
-  ecoApex: NumAcc;
-  ecoBlight: NumAcc;
-  currentTemp: NumAcc;
-  cultureSet: boolean;
-  cultureVal: number;
-  religionSet: boolean;
-  religionVal: number;
-}
-
-function emptyCellMerged(): CellMerged {
-  return {
-    ecoHealth: zeroAcc(),
-    ecoMax: zeroAcc(),
-    ecoPlants: zeroAcc(),
-    ecoPrey: zeroAcc(),
-    ecoPredators: zeroAcc(),
-    ecoApex: zeroAcc(),
-    ecoBlight: zeroAcc(),
-    currentTemp: zeroAcc(),
-    cultureSet: false,
-    cultureVal: 0,
-    religionSet: false,
-    religionVal: 0,
-  };
-}
-
 /**
- * Applies validated deltas to PostgreSQL grouped and batched per table. Relative `adjust` deltas sum
- * cleanly; a `set` overrides earlier `adjust`s on the same field while later `adjust`s add on top.
- * Rows whose clamped post-update values match existing DB columns are skipped (`IS DISTINCT FROM`).
+ * Applies validated deltas to PostgreSQL. Core state mutations (`burg.*`, `cell.*`, `ecology.*`, `event.log`)
+ * are executed via `loadSliceForDeltas -> reduce() -> flushDirtyState()`.
  */
 export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   if (deltas.length === 0) return counts;
 
-  const burgs = new Map<number, BurgMerged>();
+  const kernelDeltas = deltas.filter((d) => KERNEL_KINDS.has(d.kind));
+  const legacyDeltas = deltas.filter((d) => !KERNEL_KINDS.has(d.kind));
+
+  if (kernelDeltas.length > 0) {
+    const slice = await loadSliceForDeltas(db, kernelDeltas);
+    const dirty = createDirtyTracker(slice);
+    reduce(slice, kernelDeltas, dirty);
+    const kCounts = await flushDirtyState(db, slice, dirty);
+    for (const [k, v] of Object.entries(kCounts)) {
+      counts[k] = (counts[k] || 0) + v;
+    }
+  }
+
+  if (legacyDeltas.length === 0) return counts;
+
   const marketGoods = new Map<number, string>();
   const commoditySets = new Map<string, { currentPrice: number; globalSupply: number; globalDemand: number; lastUpdatedTick: number }>();
   const canyonUpdates = new Map<number, {
@@ -152,8 +71,6 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const outlawAdjusts = new Map<number, { wealthDelta: number; manpowerDelta: number; heatDelta: number }>();
   const lairDeletes: Array<{ factionId: number; cellId: number }> = [];
   const lairUpserts: Array<{ factionId: number; cellId: number; burgId: number | null; lairType: string; manpower: number; heat: number }> = [];
-  const cells = new Map<number, CellMerged>();
-  const cellFactions = new Map<number, number | null>();
   const citizenStatuses = new Map<number, { status: string; cause: string | null; motivation: string | null }>();
   const citizenMoves = new Map<number, { settlementId: number; homeCellId: number }>();
   const agentUpdates = new Map<number, AgentUpdateFields>();
@@ -235,82 +152,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   let wardRechargeTick: number | null = null;
   let lastCalendar: Extract<Delta, { kind: "calendar.set" }> | null = null;
 
-  for (const d of deltas) {
+  for (const d of legacyDeltas) {
     switch (d.kind) {
-      case "burg.adjust": {
-        let m = burgs.get(d.burgId);
-        if (!m) { m = emptyBurgMerged(); burgs.set(d.burgId, m); }
-        applyNumAdjust(m.food, d.food);
-        applyNumAdjust(m.wealth, d.wealth);
-        applyNumAdjust(m.unrest, d.unrest);
-        applyNumAdjust(m.health, d.health);
-        applyNumAdjust(m.crimeRate, d.crime);
-        applyNumAdjust(m.rawMaterials, d.rawMaterials);
-        applyNumAdjust(m.refinedGoods, d.refinedGoods);
-        applyNumAdjust(m.popNull, d.popNull);
-        applyNumAdjust(m.popAttuned, d.popAttuned);
-        break;
-      }
-      case "burg.set": {
-        let m = burgs.get(d.burgId);
-        if (!m) { m = emptyBurgMerged(); burgs.set(d.burgId, m); }
-        const f = d.fields;
-        applyNumSet(m.food, f.food);
-        applyNumSet(m.wealth, f.wealth);
-        applyNumSet(m.unrest, f.unrest);
-        applyNumSet(m.health, f.health);
-        applyNumSet(m.crimeRate, f.crime_rate);
-        applyNumSet(m.rawMaterials, f.raw_materials);
-        applyNumSet(m.refinedGoods, f.refined_goods);
-        applyNumSet(m.popNull, f.pop_null);
-        applyNumSet(m.popAttuned, f.pop_attuned);
-        if (f.urban_tier !== undefined) { m.urbanTierSet = true; m.urbanTierVal = f.urban_tier; }
-        if (f.occupier_faction_id !== undefined) { m.occSet = true; m.occVal = f.occupier_faction_id; }
-        if (f.name !== undefined) { m.nameSet = true; m.nameVal = f.name; }
-        if (f.military_forces !== undefined) { m.milSet = true; m.milVal = f.military_forces; }
-        if (f.occupation_ticks !== undefined) { m.occTicksSet = true; m.occTicksVal = f.occupation_ticks; }
-        if (f.resistance_strength !== undefined) { m.resSet = true; m.resVal = f.resistance_strength; }
-        if (f.architecture_type !== undefined) { m.archSet = true; m.archVal = f.architecture_type; }
-        if (f.demographics !== undefined) { m.demoSet = true; m.demoVal = f.demographics; }
-        if (f.pop_growth_pool !== undefined) { m.gpSet = true; m.gpVal = f.pop_growth_pool; }
-        if (f.pop_departure_pool !== undefined) { m.dpSet = true; m.dpVal = f.pop_departure_pool; }
-        if (f.clear_workforce) { m.wfClr = true; m.wfEmpty = false; }
-        if (f.workforce_empty) { m.wfEmpty = true; m.wfClr = false; }
-        if (f.record_unit !== undefined) { m.ruSet = true; m.ruVal = Math.round(f.record_unit); }
-        break;
-      }
-      case "cell.adjust": {
-        let m = cells.get(d.cellId);
-        if (!m) { m = emptyCellMerged(); cells.set(d.cellId, m); }
-        applyNumAdjust(m.ecoHealth, d.ecoHealth);
-        applyNumAdjust(m.ecoMax, d.ecoMax);
-        applyNumAdjust(m.ecoPlants, d.ecoPlants);
-        applyNumAdjust(m.ecoPrey, d.ecoPrey);
-        applyNumAdjust(m.ecoPredators, d.ecoPredators);
-        applyNumAdjust(m.ecoApex, d.ecoApex);
-        applyNumAdjust(m.ecoBlight, d.ecoBlight);
-        applyNumAdjust(m.currentTemp, d.currentTemp);
-        break;
-      }
-      case "cell.set": {
-        let m = cells.get(d.cellId);
-        if (!m) { m = emptyCellMerged(); cells.set(d.cellId, m); }
-        const f = d.fields;
-        applyNumSet(m.ecoHealth, f.eco_health);
-        applyNumSet(m.ecoMax, f.eco_max);
-        applyNumSet(m.ecoPlants, f.eco_plants);
-        applyNumSet(m.ecoPrey, f.eco_prey);
-        applyNumSet(m.ecoPredators, f.eco_predators);
-        applyNumSet(m.ecoApex, f.eco_apex);
-        applyNumSet(m.ecoBlight, f.eco_blight);
-        applyNumSet(m.currentTemp, f.current_temp);
-        if (f.culture_id !== undefined) { m.cultureSet = true; m.cultureVal = f.culture_id; }
-        if (f.religion_id !== undefined) { m.religionSet = true; m.religionVal = f.religion_id; }
-        break;
-      }
-      case "cell.setFaction":
-        cellFactions.set(d.cellId, d.factionId);
-        break;
       case "citizen.status":
         citizenStatuses.set(d.citizenId, {
           status: d.status,
@@ -815,232 +658,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_chaos_flows = (counts.sim_chaos_flows || 0) + (res.rowCount || ids.length);
   }
 
-  // 4. sim_burg_economy (batched unnest with IS DISTINCT FROM)
-  if (burgs.size > 0) {
-    const ids = Array.from(burgs.keys()).sort((a, b) => a - b);
-    const rows = ids.map((id) => burgs.get(id)!);
-    const res = await db.query(
-      `WITH v AS (
-         SELECT
-           unnest($1::int[]) AS burg_id,
-           unnest($2::boolean[]) AS food_act, unnest($3::boolean[]) AS food_set, unnest($4::float8[]) AS food_base, unnest($5::float8[]) AS food_delta,
-           unnest($6::boolean[]) AS wealth_act, unnest($7::boolean[]) AS wealth_set, unnest($8::float8[]) AS wealth_base, unnest($9::float8[]) AS wealth_delta,
-           unnest($10::boolean[]) AS unrest_act, unnest($11::boolean[]) AS unrest_set, unnest($12::float8[]) AS unrest_base, unnest($13::float8[]) AS unrest_delta,
-           unnest($14::boolean[]) AS health_act, unnest($15::boolean[]) AS health_set, unnest($16::float8[]) AS health_base, unnest($17::float8[]) AS health_delta,
-           unnest($18::boolean[]) AS crime_act, unnest($19::boolean[]) AS crime_set, unnest($20::float8[]) AS crime_base, unnest($21::float8[]) AS crime_delta,
-           unnest($22::boolean[]) AS raw_act, unnest($23::boolean[]) AS raw_set, unnest($24::float8[]) AS raw_base, unnest($25::float8[]) AS raw_delta,
-           unnest($26::boolean[]) AS popn_act, unnest($27::boolean[]) AS popn_set, unnest($28::float8[]) AS popn_base, unnest($29::float8[]) AS popn_delta,
-           unnest($30::boolean[]) AS popa_act, unnest($31::boolean[]) AS popa_set, unnest($32::float8[]) AS popa_base, unnest($33::float8[]) AS popa_delta,
-           unnest($34::boolean[]) AS tier_set, unnest($35::int[]) AS tier_val,
-           unnest($36::boolean[]) AS occ_set, unnest($37::int[]) AS occ_val,
-           unnest($38::boolean[]) AS name_set, unnest($39::text[]) AS name_val,
-           unnest($40::boolean[]) AS ref_act, unnest($41::boolean[]) AS ref_set, unnest($42::float8[]) AS ref_base, unnest($43::float8[]) AS ref_delta,
-           unnest($44::boolean[]) AS mil_set, unnest($45::text[]) AS mil_val,
-           unnest($46::boolean[]) AS ot_set, unnest($47::int[]) AS ot_val,
-           unnest($48::boolean[]) AS rs_set, unnest($49::int[]) AS rs_val,
-           unnest($50::boolean[]) AS arch_set, unnest($51::text[]) AS arch_val,
-           unnest($52::boolean[]) AS demo_set, unnest($53::text[]) AS demo_val,
-           unnest($54::boolean[]) AS gp_set, unnest($55::float8[]) AS gp_val,
-           unnest($56::boolean[]) AS dp_set, unnest($57::float8[]) AS dp_val,
-           unnest($58::boolean[]) AS wf_clr,
-           unnest($59::boolean[]) AS wf_empty,
-           unnest($60::boolean[]) AS ru_set, unnest($61::int[]) AS ru_val
-       ),
-       computed AS (
-         SELECT
-           b.burg_id,
-           CASE WHEN v.food_act THEN GREATEST(0, ROUND((CASE WHEN v.food_set THEN v.food_base + v.food_delta ELSE COALESCE(b.food, 0) + v.food_delta END)::numeric))::int ELSE b.food END AS next_food,
-           CASE WHEN v.wealth_act THEN GREATEST(0, ROUND((CASE WHEN v.wealth_set THEN v.wealth_base + v.wealth_delta ELSE COALESCE(b.wealth, 0) + v.wealth_delta END)::numeric))::int ELSE b.wealth END AS next_wealth,
-           CASE WHEN v.unrest_act THEN LEAST(100, GREATEST(0, ROUND((CASE WHEN v.unrest_set THEN v.unrest_base + v.unrest_delta ELSE COALESCE(b.unrest, 0) + v.unrest_delta END)::numeric)))::int ELSE b.unrest END AS next_unrest,
-           CASE WHEN v.health_act THEN LEAST(100, GREATEST(0, ROUND((CASE WHEN v.health_set THEN v.health_base + v.health_delta ELSE COALESCE(b.health, 90) + v.health_delta END)::numeric)))::int ELSE b.health END AS next_health,
-           CASE WHEN v.crime_act THEN LEAST(100.0, GREATEST(0.0, CASE WHEN v.crime_set THEN v.crime_base + v.crime_delta ELSE COALESCE(b.crime_rate, 0) + v.crime_delta END))::real ELSE b.crime_rate END AS next_crime,
-           CASE WHEN v.raw_act THEN GREATEST(0, ROUND((CASE WHEN v.raw_set THEN v.raw_base + v.raw_delta ELSE COALESCE(b.raw_materials, 0) + v.raw_delta END)::numeric))::int ELSE b.raw_materials END AS next_raw,
-           CASE WHEN v.ref_act THEN GREATEST(0, ROUND((CASE WHEN v.ref_set THEN v.ref_base + v.ref_delta ELSE COALESCE(b.refined_goods, 0) + v.ref_delta END)::numeric))::int ELSE b.refined_goods END AS next_refined,
-           CASE WHEN v.popn_act THEN GREATEST(0, ROUND((CASE WHEN v.popn_set THEN v.popn_base + v.popn_delta ELSE COALESCE(b.pop_null, 0) + v.popn_delta END)::numeric))::int ELSE b.pop_null END AS next_pop_null,
-           CASE WHEN v.popa_act THEN GREATEST(0, ROUND((CASE WHEN v.popa_set THEN v.popa_base + v.popa_delta ELSE COALESCE(b.pop_attuned, 0) + v.popa_delta END)::numeric))::int ELSE b.pop_attuned END AS next_pop_attuned,
-           CASE WHEN v.tier_set THEN GREATEST(0, v.tier_val) ELSE b.urban_tier END AS next_tier,
-           CASE WHEN v.occ_set THEN v.occ_val ELSE b.occupier_faction_id END AS next_occ,
-           CASE WHEN v.name_set THEN v.name_val ELSE b.name END AS next_name,
-           CASE WHEN v.mil_set THEN v.mil_val ELSE b.military_forces END AS next_mil,
-           CASE WHEN v.ot_set THEN GREATEST(0, v.ot_val) ELSE b.occupation_ticks END AS next_ot,
-           CASE WHEN v.rs_set THEN GREATEST(0, v.rs_val) ELSE b.resistance_strength END AS next_rs,
-           CASE WHEN v.arch_set THEN v.arch_val ELSE b.architecture_type END AS next_arch,
-           CASE WHEN v.demo_set THEN v.demo_val ELSE b.demographics END AS next_demo,
-           CASE WHEN v.gp_set THEN v.gp_val ELSE b.pop_growth_pool END AS next_gp,
-           -- Population removed by an adjust (weather deaths, killings, recruits) joins the departure pool,
-           -- which burgOperations retires from population_cohorts, so the two ledgers stay in step.
-           (CASE WHEN v.dp_set THEN v.dp_val ELSE COALESCE(b.pop_departure_pool, 0) END)
-             + (CASE WHEN v.popn_act AND NOT v.popn_set AND v.popn_delta < 0 THEN LEAST(COALESCE(b.pop_null, 0), -v.popn_delta) ELSE 0 END)
-             + (CASE WHEN v.popa_act AND NOT v.popa_set AND v.popa_delta < 0 THEN LEAST(COALESCE(b.pop_attuned, 0), -v.popa_delta) ELSE 0 END) AS next_dp,
-           v.wf_clr AS wf_clr,
-           v.wf_empty AS wf_empty,
-           CASE WHEN v.ru_set THEN 12 ELSE b.record_unit END AS next_ru
-         FROM v
-         JOIN sim_burg_economy b ON b.burg_id = v.burg_id
-       )
-       UPDATE sim_burg_economy b SET
-         food = u.next_food,
-         wealth = u.next_wealth,
-         unrest = u.next_unrest,
-         health = u.next_health,
-         crime_rate = u.next_crime,
-         raw_materials = u.next_raw,
-         refined_goods = u.next_refined,
-         pop_null = u.next_pop_null,
-         pop_attuned = u.next_pop_attuned,
-         urban_tier = u.next_tier,
-         occupier_faction_id = u.next_occ,
-         name = u.next_name,
-         military_forces = u.next_mil,
-         occupation_ticks = u.next_ot,
-         resistance_strength = u.next_rs,
-         architecture_type = u.next_arch,
-         demographics = u.next_demo,
-         pop_growth_pool = u.next_gp,
-         pop_departure_pool = u.next_dp,
-         workforce = CASE WHEN u.wf_clr THEN NULL WHEN u.wf_empty THEN '{}'::jsonb ELSE b.workforce END,
-         record_unit = u.next_ru
-       FROM computed u
-       WHERE b.burg_id = u.burg_id
-         AND (
-           b.food IS DISTINCT FROM u.next_food OR
-           b.wealth IS DISTINCT FROM u.next_wealth OR
-           b.unrest IS DISTINCT FROM u.next_unrest OR
-           b.health IS DISTINCT FROM u.next_health OR
-           b.crime_rate IS DISTINCT FROM u.next_crime OR
-           b.raw_materials IS DISTINCT FROM u.next_raw OR
-           b.refined_goods IS DISTINCT FROM u.next_refined OR
-           b.pop_null IS DISTINCT FROM u.next_pop_null OR
-           b.pop_attuned IS DISTINCT FROM u.next_pop_attuned OR
-           b.urban_tier IS DISTINCT FROM u.next_tier OR
-           b.occupier_faction_id IS DISTINCT FROM u.next_occ OR
-           b.name IS DISTINCT FROM u.next_name OR
-           b.military_forces IS DISTINCT FROM u.next_mil OR
-           b.occupation_ticks IS DISTINCT FROM u.next_ot OR
-           b.resistance_strength IS DISTINCT FROM u.next_rs OR
-           b.architecture_type IS DISTINCT FROM u.next_arch OR
-           b.demographics IS DISTINCT FROM u.next_demo OR
-           b.pop_growth_pool IS DISTINCT FROM u.next_gp OR
-           b.pop_departure_pool IS DISTINCT FROM u.next_dp OR
-           b.record_unit IS DISTINCT FROM u.next_ru OR
-           (u.wf_clr AND b.workforce IS NOT NULL) OR
-           (u.wf_empty AND b.workforce IS DISTINCT FROM '{}'::jsonb)
-         )`,
-      [
-        ids,
-        rows.map((r) => numActive(r.food)), rows.map((r) => r.food.hasSet), rows.map((r) => r.food.setVal), rows.map((r) => r.food.delta),
-        rows.map((r) => numActive(r.wealth)), rows.map((r) => r.wealth.hasSet), rows.map((r) => r.wealth.setVal), rows.map((r) => r.wealth.delta),
-        rows.map((r) => numActive(r.unrest)), rows.map((r) => r.unrest.hasSet), rows.map((r) => r.unrest.setVal), rows.map((r) => r.unrest.delta),
-        rows.map((r) => numActive(r.health)), rows.map((r) => r.health.hasSet), rows.map((r) => r.health.setVal), rows.map((r) => r.health.delta),
-        rows.map((r) => numActive(r.crimeRate)), rows.map((r) => r.crimeRate.hasSet), rows.map((r) => r.crimeRate.setVal), rows.map((r) => r.crimeRate.delta),
-        rows.map((r) => numActive(r.rawMaterials)), rows.map((r) => r.rawMaterials.hasSet), rows.map((r) => r.rawMaterials.setVal), rows.map((r) => r.rawMaterials.delta),
-        rows.map((r) => numActive(r.popNull)), rows.map((r) => r.popNull.hasSet), rows.map((r) => r.popNull.setVal), rows.map((r) => r.popNull.delta),
-        rows.map((r) => numActive(r.popAttuned)), rows.map((r) => r.popAttuned.hasSet), rows.map((r) => r.popAttuned.setVal), rows.map((r) => r.popAttuned.delta),
-        rows.map((r) => r.urbanTierSet), rows.map((r) => r.urbanTierVal),
-        rows.map((r) => r.occSet), rows.map((r) => r.occVal),
-        rows.map((r) => r.nameSet), rows.map((r) => r.nameVal),
-        rows.map((r) => numActive(r.refinedGoods)), rows.map((r) => r.refinedGoods.hasSet), rows.map((r) => r.refinedGoods.setVal), rows.map((r) => r.refinedGoods.delta),
-        rows.map((r) => r.milSet), rows.map((r) => r.milVal),
-        rows.map((r) => r.occTicksSet), rows.map((r) => r.occTicksVal),
-        rows.map((r) => r.resSet), rows.map((r) => r.resVal),
-        rows.map((r) => r.archSet), rows.map((r) => r.archVal),
-        rows.map((r) => r.demoSet), rows.map((r) => r.demoVal),
-        rows.map((r) => r.gpSet), rows.map((r) => r.gpVal),
-        rows.map((r) => r.dpSet), rows.map((r) => r.dpVal),
-        rows.map((r) => r.wfClr),
-        rows.map((r) => r.wfEmpty),
-        rows.map((r) => r.ruSet), rows.map((r) => r.ruVal),
-      ]
-    );
-    counts.sim_burg_economy = res.rowCount || 0;
-  }
-
-  // 5. sim_cells (batched unnest with IS DISTINCT FROM so untouched rows keep xmin)
-  if (cells.size > 0) {
-    const ids = Array.from(cells.keys()).sort((a, b) => a - b);
-    const rows = ids.map((id) => cells.get(id)!);
-    const res = await db.query(
-      `WITH v AS (
-         SELECT
-           unnest($1::int[]) AS id,
-           unnest($2::boolean[]) AS em_act, unnest($3::boolean[]) AS em_set, unnest($4::float8[]) AS em_base, unnest($5::float8[]) AS em_delta,
-           unnest($6::boolean[]) AS eh_act, unnest($7::boolean[]) AS eh_set, unnest($8::float8[]) AS eh_base, unnest($9::float8[]) AS eh_delta,
-           unnest($10::boolean[]) AS ep_act, unnest($11::boolean[]) AS ep_set, unnest($12::float8[]) AS ep_base, unnest($13::float8[]) AS ep_delta,
-           unnest($14::boolean[]) AS py_act, unnest($15::boolean[]) AS py_set, unnest($16::float8[]) AS py_base, unnest($17::float8[]) AS py_delta,
-           unnest($18::boolean[]) AS pd_act, unnest($19::boolean[]) AS pd_set, unnest($20::float8[]) AS pd_base, unnest($21::float8[]) AS pd_delta,
-           unnest($22::boolean[]) AS ax_act, unnest($23::boolean[]) AS ax_set, unnest($24::float8[]) AS ax_base, unnest($25::float8[]) AS ax_delta,
-           unnest($26::boolean[]) AS bl_act, unnest($27::boolean[]) AS bl_set, unnest($28::float8[]) AS bl_base, unnest($29::float8[]) AS bl_delta,
-           unnest($30::boolean[]) AS tm_act, unnest($31::boolean[]) AS tm_set, unnest($32::float8[]) AS tm_base, unnest($33::float8[]) AS tm_delta,
-           unnest($34::boolean[]) AS cu_set, unnest($35::int[]) AS cu_val,
-           unnest($36::boolean[]) AS re_set, unnest($37::int[]) AS re_val
-       ),
-       em_calc AS (
-         SELECT
-           v.*,
-           c.eco_max AS old_em, c.eco_health AS old_eh, c.eco_plants AS old_ep,
-           c.eco_prey AS old_py, c.eco_predators AS old_pd, c.eco_apex AS old_ax,
-           c.eco_blight AS old_bl, c.current_temp AS old_tm, c.culture_id AS old_cu, c.religion_id AS old_re,
-           CASE WHEN v.em_act THEN GREATEST(10.0, CASE WHEN v.em_set THEN v.em_base + v.em_delta ELSE COALESCE(c.eco_max, 100.0) + v.em_delta END) ELSE c.eco_max END AS next_em
-         FROM v
-         JOIN sim_cells c ON c.id = v.id
-       ),
-       computed AS (
-         SELECT
-           e.id,
-           e.next_em,
-           CASE WHEN e.eh_act THEN LEAST(COALESCE(e.next_em, 100.0), GREATEST(0.0, CASE WHEN e.eh_set THEN e.eh_base + e.eh_delta ELSE COALESCE(e.old_eh, 100.0) + e.eh_delta END)) ELSE e.old_eh END AS next_eh,
-           CASE WHEN e.ep_act THEN LEAST(200.0, GREATEST(0.0, CASE WHEN e.ep_set THEN e.ep_base + e.ep_delta ELSE COALESCE(e.old_ep, 50.0) + e.ep_delta END))::real ELSE e.old_ep END AS next_ep,
-           CASE WHEN e.py_act THEN LEAST(100.0, GREATEST(0.0, CASE WHEN e.py_set THEN e.py_base + e.py_delta ELSE COALESCE(e.old_py, 50.0) + e.py_delta END))::real ELSE e.old_py END AS next_py,
-           CASE WHEN e.pd_act THEN LEAST(60.0, GREATEST(0.0, CASE WHEN e.pd_set THEN e.pd_base + e.pd_delta ELSE COALESCE(e.old_pd, 10.0) + e.pd_delta END))::real ELSE e.old_pd END AS next_pd,
-           CASE WHEN e.ax_act THEN LEAST(100.0, GREATEST(0.0, CASE WHEN e.ax_set THEN e.ax_base + e.ax_delta ELSE COALESCE(e.old_ax, 5.0) + e.ax_delta END))::real ELSE e.old_ax END AS next_ax,
-           CASE WHEN e.bl_act THEN LEAST(100.0, GREATEST(0.0, CASE WHEN e.bl_set THEN e.bl_base + e.bl_delta ELSE COALESCE(e.old_bl, 0.0) + e.bl_delta END))::real ELSE e.old_bl END AS next_bl,
-           CASE WHEN e.tm_act THEN (CASE WHEN e.tm_set THEN e.tm_base + e.tm_delta ELSE COALESCE(e.old_tm, 15.0) + e.tm_delta END)::real ELSE e.old_tm END AS next_tm,
-           CASE WHEN e.cu_set THEN e.cu_val ELSE e.old_cu END AS next_cu,
-           CASE WHEN e.re_set THEN e.re_val ELSE e.old_re END AS next_re
-         FROM em_calc e
-       )
-       UPDATE sim_cells c SET
-         eco_max = u.next_em,
-         eco_health = u.next_eh,
-         eco_plants = u.next_ep,
-         eco_prey = u.next_py,
-         eco_predators = u.next_pd,
-         eco_apex = u.next_ax,
-         eco_blight = u.next_bl,
-         current_temp = u.next_tm,
-         culture_id = u.next_cu,
-         religion_id = u.next_re
-       FROM computed u
-       WHERE c.id = u.id
-         AND (
-           c.eco_max IS DISTINCT FROM u.next_em OR
-           c.eco_health IS DISTINCT FROM u.next_eh OR
-           c.eco_plants IS DISTINCT FROM u.next_ep OR
-           c.eco_prey IS DISTINCT FROM u.next_py OR
-           c.eco_predators IS DISTINCT FROM u.next_pd OR
-           c.eco_apex IS DISTINCT FROM u.next_ax OR
-           c.eco_blight IS DISTINCT FROM u.next_bl OR
-           c.current_temp IS DISTINCT FROM u.next_tm OR
-           c.culture_id IS DISTINCT FROM u.next_cu OR
-           c.religion_id IS DISTINCT FROM u.next_re
-         )`,
-      [
-        ids,
-        rows.map((r) => numActive(r.ecoMax)), rows.map((r) => r.ecoMax.hasSet), rows.map((r) => r.ecoMax.setVal), rows.map((r) => r.ecoMax.delta),
-        rows.map((r) => numActive(r.ecoHealth)), rows.map((r) => r.ecoHealth.hasSet), rows.map((r) => r.ecoHealth.setVal), rows.map((r) => r.ecoHealth.delta),
-        rows.map((r) => numActive(r.ecoPlants)), rows.map((r) => r.ecoPlants.hasSet), rows.map((r) => r.ecoPlants.setVal), rows.map((r) => r.ecoPlants.delta),
-        rows.map((r) => numActive(r.ecoPrey)), rows.map((r) => r.ecoPrey.hasSet), rows.map((r) => r.ecoPrey.setVal), rows.map((r) => r.ecoPrey.delta),
-        rows.map((r) => numActive(r.ecoPredators)), rows.map((r) => r.ecoPredators.hasSet), rows.map((r) => r.ecoPredators.setVal), rows.map((r) => r.ecoPredators.delta),
-        rows.map((r) => numActive(r.ecoApex)), rows.map((r) => r.ecoApex.hasSet), rows.map((r) => r.ecoApex.setVal), rows.map((r) => r.ecoApex.delta),
-        rows.map((r) => numActive(r.ecoBlight)), rows.map((r) => r.ecoBlight.hasSet), rows.map((r) => r.ecoBlight.setVal), rows.map((r) => r.ecoBlight.delta),
-        rows.map((r) => numActive(r.currentTemp)), rows.map((r) => r.currentTemp.hasSet), rows.map((r) => r.currentTemp.setVal), rows.map((r) => r.currentTemp.delta),
-        rows.map((r) => r.cultureSet), rows.map((r) => r.cultureVal),
-        rows.map((r) => r.religionSet), rows.map((r) => r.religionVal),
-      ]
-    );
-    counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
-  }
-
+  // 4. sim_diplomacy (end wars)
   if (endWarFactions.size > 0) {
     const fids = Array.from(endWarFactions).sort((a, b) => a - b);
     const res = await db.query(
@@ -1051,17 +669,6 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_diplomacy = (counts.sim_diplomacy || 0) + (res.rowCount || 0);
   }
 
-  if (cellFactions.size > 0) {
-    const ids = Array.from(cellFactions.keys()).sort((a, b) => a - b);
-    const fids = ids.map((id) => cellFactions.get(id) ?? null);
-    const res = await db.query(
-      `UPDATE sim_cells c SET faction_id = v.faction_id
-       FROM (SELECT unnest($1::int[]) AS id, unnest($2::int[]) AS faction_id) v
-       WHERE c.id = v.id AND c.faction_id IS DISTINCT FROM v.faction_id`,
-      [ids, fids]
-    );
-    counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
-  }
 
   // 6. population_demographics (statuses, moves, direct tags, burg-sampled tags)
   const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
@@ -1482,36 +1089,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.sim_cell_tags = (counts.sim_cell_tags || 0) + entries.length;
   }
 
-  // 9. sim_events (multi-row unnest insert)
-  if (events.length > 0) {
-    const res = await db.query(
-      `INSERT INTO sim_events (tick, type, message, tier, lore_date, burg_id, cell_id, faction_id, outlaw_id, z_layer)
-       SELECT
-         unnest($1::int[]),
-         unnest($2::text[]),
-         unnest($3::text[]),
-         unnest($4::text[]),
-         unnest($5::text[]),
-         unnest($6::int[]),
-         unnest($7::int[]),
-         unnest($8::int[]),
-         unnest($9::int[]),
-         unnest($10::int[])`,
-      [
-        events.map((e) => e.tick),
-        events.map((e) => e.type),
-        events.map((e) => e.message),
-        events.map((e) => e.tier),
-        events.map((e) => e.loreDate ?? null),
-        events.map((e) => e.burgId ?? null),
-        events.map((e) => e.cellId ?? null),
-        events.map((e) => e.factionId ?? null),
-        events.map((e) => e.outlawId ?? null),
-        events.map((e) => e.zLayer ?? 0),
-      ]
-    );
-    counts.sim_events = res.rowCount || events.length;
-  }
+  // 10. sim_threads
 
   // 10. sim_threads
   for (const t of threads) {
@@ -2568,18 +2146,6 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
        projectCreates.map((d) => d.work), projectCreates.map((d) => d.tick)]
     );
     counts.sim_build_projects = (counts.sim_build_projects || 0) + (res.rowCount || 0);
-  }
-
-  // 36b. ecology.setCells (the week's plants, prey, predators, apex and blight, one bulk update)
-  for (const d of ecologySets) {
-    if (d.cellIds.length === 0) continue;
-    const res = await db.query(
-      `UPDATE sim_cells c SET eco_plants = u.pl, eco_prey = u.pr, eco_predators = u.pd, eco_apex = u.ap, eco_blight = u.bl
-       FROM unnest($1::int[], $2::real[], $3::real[], $4::real[], $5::real[], $6::real[]) AS u(id, pl, pr, pd, ap, bl)
-       WHERE c.id = u.id`,
-      [d.cellIds, d.plants, d.prey, d.predators, d.apex, d.blight]
-    );
-    counts.sim_cells = (counts.sim_cells || 0) + (res.rowCount || 0);
   }
 
   // 36z. faction.knowledge (points only ever added; the log replaced when given)

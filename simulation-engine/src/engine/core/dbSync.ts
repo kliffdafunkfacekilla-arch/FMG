@@ -3,7 +3,7 @@
  * Bridges PostgreSQL and the pure `reduce(WorldState, Delta[], DirtyTracker)` kernel.
  */
 
-import type { Db } from "../deltas/types.js";
+import type { Db, Delta } from "../deltas/types.js";
 import { rebuildCohortsFromDemographics } from "../entities/population.js";
 import { loadWorldSnapshot } from "../macro/inMemoryDay/loadWorld.js";
 import { SPATIAL_BUCKET_SIZE, type WorldSnapshot } from "../macro/inMemoryDay/types.js";
@@ -24,21 +24,21 @@ export async function loadSpatialSlice(
   radiusWorldUnits: number = 180
 ): Promise<WorldState> {
   const centerRes = await db.query(
-    `SELECT id, x, y FROM sim_cells WHERE id = $1 LIMIT 1`,
+    `SELECT id, center_x, center_y FROM sim_cells WHERE id = $1 LIMIT 1`,
     [centerCellId]
   );
-  const cx = Number(centerRes.rows[0]?.x ?? 0);
-  const cy = Number(centerRes.rows[0]?.y ?? 0);
+  const cx = Number(centerRes.rows[0]?.center_x ?? 0);
+  const cy = Number(centerRes.rows[0]?.center_y ?? 0);
   const r2 = radiusWorldUnits * radiusWorldUnits;
 
   const [calRes, cellsRes] = await Promise.all([
     db.query(`SELECT * FROM sim_calendar ORDER BY id DESC LIMIT 1`),
     db.query(
-      `SELECT id, x, y, biome, elevation, base_temp, current_temp, river_id, flux, market_id,
+      `SELECT id, center_x, center_y, biome, elevation, base_temp, current_temp, river_id, flux, market_id,
               faction_id, culture_id, religion_id, eco_health, eco_max, eco_plants, eco_prey,
               eco_predators, eco_apex, eco_blight
        FROM sim_cells
-       WHERE id = $1 OR ((x - $2) * (x - $2) + (y - $3) * (y - $3)) <= $4
+       WHERE id = $1 OR ((center_x - $2) * (center_x - $2) + (center_y - $3) * (center_y - $3)) <= $4
        ORDER BY id ASC`,
       [centerCellId, cx, cy, r2]
     ),
@@ -72,8 +72,8 @@ export async function loadSpatialSlice(
     const r = cellsRes.rows[i]!;
     const id = Number(r.id);
     cellIndexById.set(id, i);
-    const x = Number(r.x ?? 0);
-    const y = Number(r.y ?? 0);
+    const x = Number(r.center_x ?? 0);
+    const y = Number(r.center_y ?? 0);
     cellCenterX[i] = x;
     cellCenterY[i] = y;
     cellElevation[i] = Number(r.elevation ?? 0);
@@ -85,9 +85,9 @@ export async function loadSpatialSlice(
     ecoHealth[i] = Number(r.eco_health ?? 100);
     ecoMax[i] = Number(r.eco_max ?? 100);
     ecoPlants[i] = Number(r.eco_plants ?? 50);
-    ecoPrey[i] = Number(r.eco_prey ?? 20);
-    ecoPredators[i] = Number(r.eco_predators ?? 5);
-    ecoApex[i] = Number(r.eco_apex ?? 1);
+    ecoPrey[i] = Number(r.eco_prey ?? 50);
+    ecoPredators[i] = Number(r.eco_predators ?? 10);
+    ecoApex[i] = Number(r.eco_apex ?? 5);
     ecoBlight[i] = Number(r.eco_blight ?? 0);
     currentTemp[i] = Number(r.current_temp ?? r.base_temp ?? 15);
     factionId[i] = Number(r.faction_id ?? 0);
@@ -128,7 +128,7 @@ export async function loadSpatialSlice(
       resistanceStrength: Number(b.resistance_strength || 0),
       food: Number(b.food || 0),
       wealth: Number(b.wealth || 0),
-      health: Number(b.health ?? 80),
+      health: Number(b.health ?? 90),
       unrest: Number(b.unrest || 0),
       crimeRate: Number(b.crime_rate || 0),
       rawMaterials: Number(b.raw_materials || 0),
@@ -142,8 +142,8 @@ export async function loadSpatialSlice(
       popGrowthPool: Number(b.pop_growth_pool || 0),
       popDeparturePool: Number(b.pop_departure_pool || 0),
       speciesDemographics: typeof b.species_demographics === "string" ? b.species_demographics : JSON.stringify(b.species_demographics || {}),
-      demographics: typeof b.demographics === "string" ? b.demographics : JSON.stringify(b.demographics || {}),
-      militaryForces: b.military_forces ?? {},
+      demographics: b.demographics === null || b.demographics === undefined ? null : typeof b.demographics === "string" ? b.demographics : JSON.stringify(b.demographics),
+      militaryForces: b.military_forces === null || b.military_forces === undefined ? null : b.military_forces,
       resourceProfile: b.resource_profile ?? {},
       production: b.production ?? {},
       workforce: b.workforce ?? null,
@@ -384,13 +384,29 @@ export async function flushDirtyState(
              crime_rate = v.crime_rate, raw_materials = v.raw_materials, refined_goods = v.refined_goods,
              pop_null = v.pop_null, pop_attuned = v.pop_attuned, urban_tier = v.urban_tier,
              occupier_faction_id = v.occ, occupation_ticks = v.occ_ticks, resistance_strength = v.res_str,
-             pop_growth_pool = v.gp, pop_departure_pool = v.dp
+             pop_growth_pool = v.gp, pop_departure_pool = v.dp,
+             name = v.name, military_forces = v.mil, architecture_type = v.arch,
+             demographics = v.demo, workforce = v.wf::jsonb, record_unit = v.ru
          FROM unnest(
            $1::int[], $2::int[], $3::int[], $4::int[], $5::int[], $6::real[],
            $7::int[], $8::int[], $9::int[], $10::int[], $11::int[],
-           $12::int[], $13::int[], $14::int[], $15::real[], $16::real[]
-         ) AS v(burg_id, food, wealth, unrest, health, crime_rate, raw_materials, refined_goods, pop_null, pop_attuned, urban_tier, occ, occ_ticks, res_str, gp, dp)
-         WHERE b.burg_id = v.burg_id`,
+           $12::int[], $13::int[], $14::int[], $15::real[], $16::real[],
+           $17::text[], $18::text[], $19::text[], $20::text[], $21::text[], $22::int[]
+         ) AS v(burg_id, food, wealth, unrest, health, crime_rate, raw_materials, refined_goods, pop_null, pop_attuned, urban_tier, occ, occ_ticks, res_str, gp, dp, name, mil, arch, demo, wf, ru)
+         WHERE b.burg_id = v.burg_id
+           AND (
+             b.food IS DISTINCT FROM v.food OR b.wealth IS DISTINCT FROM v.wealth
+             OR b.unrest IS DISTINCT FROM v.unrest OR b.health IS DISTINCT FROM v.health
+             OR b.crime_rate IS DISTINCT FROM v.crime_rate OR b.raw_materials IS DISTINCT FROM v.raw_materials
+             OR b.refined_goods IS DISTINCT FROM v.refined_goods OR b.pop_null IS DISTINCT FROM v.pop_null
+             OR b.pop_attuned IS DISTINCT FROM v.pop_attuned OR b.urban_tier IS DISTINCT FROM v.urban_tier
+             OR b.occupier_faction_id IS DISTINCT FROM v.occ OR b.occupation_ticks IS DISTINCT FROM v.occ_ticks
+             OR b.resistance_strength IS DISTINCT FROM v.res_str
+             OR b.pop_growth_pool IS DISTINCT FROM v.gp OR b.pop_departure_pool IS DISTINCT FROM v.dp
+             OR b.name IS DISTINCT FROM v.name OR b.military_forces IS DISTINCT FROM v.mil
+             OR b.architecture_type IS DISTINCT FROM v.arch OR b.demographics IS DISTINCT FROM v.demo
+             OR b.workforce IS DISTINCT FROM v.wf::jsonb OR b.record_unit IS DISTINCT FROM v.ru
+           )`,
         [
           list.map((b) => b.burgId),
           list.map((b) => Math.round(b.food)),
@@ -408,6 +424,12 @@ export async function flushDirtyState(
           list.map((b) => Math.round(b.resistanceStrength)),
           list.map((b) => b.popGrowthPool),
           list.map((b) => b.popDeparturePool),
+          list.map((b) => b.name),
+          list.map((b) => (b.militaryForces === null || b.militaryForces === undefined ? null : typeof b.militaryForces === "string" ? b.militaryForces : JSON.stringify(b.militaryForces))),
+          list.map((b) => b.architectureType),
+          list.map((b) => (b.demographics === null || b.demographics === undefined ? null : typeof b.demographics === "string" ? b.demographics : JSON.stringify(b.demographics))),
+          list.map((b) => (b.workforce === null ? null : JSON.stringify(b.workforce))),
+          list.map((b) => b.recordUnit),
         ]
       );
       counts.sim_burg_economy = res.rowCount || list.length;
@@ -435,7 +457,15 @@ export async function flushDirtyState(
            $1::int[], $2::real[], $3::real[], $4::real[], $5::real[], $6::real[],
            $7::real[], $8::real[], $9::real[], $10::int[], $11::int[], $12::int[]
          ) AS v(id, eh, em, ep, epr, epd, ea, eb, ct, fid, cuid, rid)
-         WHERE c.id = v.id`,
+         WHERE c.id = v.id
+           AND (
+             c.eco_health IS DISTINCT FROM v.eh OR c.eco_max IS DISTINCT FROM v.em
+             OR c.eco_plants IS DISTINCT FROM v.ep OR c.eco_prey IS DISTINCT FROM v.epr
+             OR c.eco_predators IS DISTINCT FROM v.epd OR c.eco_apex IS DISTINCT FROM v.ea
+             OR c.eco_blight IS DISTINCT FROM v.eb OR c.current_temp IS DISTINCT FROM v.ct
+             OR c.faction_id IS DISTINCT FROM v.fid OR c.culture_id IS DISTINCT FROM v.cuid
+             OR c.religion_id IS DISTINCT FROM v.rid
+           )`,
         [
           cids,
           idxs.map((i) => m.ecoHealth[i]!),
@@ -565,4 +595,326 @@ export async function flushDirtyState(
   }
 
   return counts;
+}
+
+/**
+ * Loads ONLY the rows referenced by `deltas` into a minimal `WorldState` slice,
+ * executing zero unnecessary queries for untouched tables.
+ */
+export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<WorldState> {
+  const burgIds = new Set<number>();
+  const cellIds = new Set<number>();
+  const tagCellIds = new Set<number>();
+  const citizenIds = new Set<number>();
+  const agentIds = new Set<number>();
+
+  for (const d of deltas) {
+    switch (d.kind) {
+      case "burg.adjust":
+      case "burg.set":
+      case "burg.militaryAdjust":
+        burgIds.add(d.burgId);
+        break;
+      case "cell.adjust":
+      case "cell.set":
+      case "cell.setFaction":
+        cellIds.add(d.cellId);
+        break;
+      case "ecology.setCells":
+        for (const cid of d.cellIds) cellIds.add(cid);
+        break;
+      case "tags.add":
+      case "tags.remove":
+        if (d.target.kind === "cell") tagCellIds.add(d.target.cellId);
+        else if (d.target.kind === "citizen") citizenIds.add(d.target.citizenId);
+        break;
+      case "citizen.status":
+      case "citizen.move":
+        citizenIds.add(d.citizenId);
+        break;
+      case "agent.update":
+      case "agent.remove":
+        agentIds.add(d.agentId);
+        break;
+      default:
+        break;
+    }
+  }
+
+  const [burgRows, cellRows, tagRows, citRows, agentRows] = await Promise.all([
+    burgIds.size > 0
+      ? db.query(`SELECT * FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`, [Array.from(burgIds)])
+      : Promise.resolve({ rows: [] }),
+    cellIds.size > 0
+      ? db.query(
+          `SELECT id, center_x, center_y, biome, elevation, base_temp, current_temp, river_id, flux, market_id,
+                  faction_id, culture_id, religion_id, eco_health, eco_max, eco_plants, eco_prey,
+                  eco_predators, eco_apex, eco_blight
+           FROM sim_cells WHERE id = ANY($1::int[])`,
+          [Array.from(cellIds)]
+        )
+      : Promise.resolve({ rows: [] }),
+    tagCellIds.size > 0
+      ? db.query(`SELECT cell_id, tag FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`, [Array.from(tagCellIds)])
+      : Promise.resolve({ rows: [] }),
+    citizenIds.size > 0
+      ? db.query(`SELECT * FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [Array.from(citizenIds)])
+      : Promise.resolve({ rows: [] }),
+    agentIds.size > 0
+      ? db.query(`SELECT * FROM sim_agents WHERE id = ANY($1::int[])`, [Array.from(agentIds)])
+      : Promise.resolve({ rows: [] }),
+  ]);
+
+  const loadedCellIds = cellRows.rows.map((r: any) => Number(r.id));
+  const cellIndexById = new Map<number, number>();
+  const n = loadedCellIds.length;
+  const cellCenterX = new Float64Array(n);
+  const cellCenterY = new Float64Array(n);
+  const cellElevation = new Int16Array(n);
+  const cellBiome = new Int16Array(n);
+  const cellBaseTemp = new Float32Array(n);
+  const cellRiverId = new Int32Array(n);
+  const cellFlux = new Int32Array(n);
+  const cellMarketId = new Int32Array(n);
+  const ecoHealth = new Float32Array(n);
+  const ecoMax = new Float32Array(n);
+  const ecoPlants = new Float32Array(n);
+  const ecoPrey = new Float32Array(n);
+  const ecoPredators = new Float32Array(n);
+  const ecoApex = new Float32Array(n);
+  const ecoBlight = new Float32Array(n);
+  const currentTemp = new Float32Array(n);
+  const factionId = new Int32Array(n);
+  const cultureId = new Int32Array(n);
+  const religionId = new Int32Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const r = cellRows.rows[i]!;
+    cellIndexById.set(Number(r.id), i);
+    cellCenterX[i] = Number(r.center_x ?? 0);
+    cellCenterY[i] = Number(r.center_y ?? 0);
+    cellElevation[i] = Number(r.elevation ?? 0);
+    cellBiome[i] = Number(r.biome ?? 0);
+    cellBaseTemp[i] = Number(r.base_temp ?? 15);
+    cellRiverId[i] = Number(r.river_id ?? 0);
+    cellFlux[i] = Number(r.flux ?? 0);
+    cellMarketId[i] = Number(r.market_id ?? 0);
+    ecoHealth[i] = Number(r.eco_health ?? 100);
+    ecoMax[i] = Number(r.eco_max ?? 100);
+    ecoPlants[i] = Number(r.eco_plants ?? 50);
+    ecoPrey[i] = Number(r.eco_prey ?? 50);
+    ecoPredators[i] = Number(r.eco_predators ?? 10);
+    ecoApex[i] = Number(r.eco_apex ?? 5);
+    ecoBlight[i] = Number(r.eco_blight ?? 0);
+    currentTemp[i] = Number(r.current_temp ?? r.base_temp ?? 15);
+    factionId[i] = Number(r.faction_id ?? 0);
+    cultureId[i] = Number(r.culture_id ?? 0);
+    religionId[i] = Number(r.religion_id ?? 0);
+  }
+
+  const burgs = new Map<number, any>();
+  for (const b of burgRows.rows) {
+    const bid = Number(b.burg_id);
+    burgs.set(bid, {
+      burgId: bid,
+      name: String(b.name || `Burg #${bid}`),
+      cellId: Number(b.cell_id),
+      parentBurgId: b.parent_burg_id !== null && b.parent_burg_id !== undefined ? Number(b.parent_burg_id) : null,
+      upstreamBurgId: b.upstream_burg_id !== null && b.upstream_burg_id !== undefined ? Number(b.upstream_burg_id) : null,
+      settlementType: b.settlement_type ?? null,
+      isCapital: Boolean(b.is_capital),
+      port: Boolean(b.port),
+      citadel: Boolean(b.citadel),
+      walls: Boolean(b.walls),
+      plaza: Boolean(b.plaza),
+      temple: Boolean(b.temple),
+      shanty: Boolean(b.shanty),
+      occupierFactionId: b.occupier_faction_id !== null && b.occupier_faction_id !== undefined ? Number(b.occupier_faction_id) : null,
+      occupationTicks: Number(b.occupation_ticks || 0),
+      resistanceStrength: Number(b.resistance_strength || 0),
+      food: Number(b.food || 0),
+      wealth: Number(b.wealth || 0),
+      health: Number(b.health ?? 90),
+      unrest: Number(b.unrest || 0),
+      crimeRate: Number(b.crime_rate || 0),
+      rawMaterials: Number(b.raw_materials || 0),
+      refinedGoods: Number(b.refined_goods || 0),
+      urbanTier: Number(b.urban_tier || 1),
+      biome: b.biome !== null && b.biome !== undefined ? Number(b.biome) : null,
+      architectureType: b.architecture_type ?? null,
+      popNull: Number(b.pop_null || 0),
+      popAttuned: Number(b.pop_attuned || 0),
+      recordUnit: b.record_unit !== null && b.record_unit !== undefined ? Number(b.record_unit) : null,
+      popGrowthPool: Number(b.pop_growth_pool || 0),
+      popDeparturePool: Number(b.pop_departure_pool || 0),
+      speciesDemographics: typeof b.species_demographics === "string" ? b.species_demographics : JSON.stringify(b.species_demographics || {}),
+      demographics: b.demographics === null || b.demographics === undefined ? null : typeof b.demographics === "string" ? b.demographics : JSON.stringify(b.demographics),
+      militaryForces: b.military_forces === null || b.military_forces === undefined ? null : b.military_forces,
+      resourceProfile: b.resource_profile ?? {},
+      production: b.production ?? {},
+      workforce: b.workforce ?? null,
+    });
+  }
+
+  const citizens = new Map<number, any>();
+  for (const r of citRows.rows) {
+    const cid = Number(r.citizen_id);
+    citizens.set(cid, {
+      citizenId: cid,
+      settlementId: Number(r.settlement_id || 0),
+      homeCellId: Number(r.home_cell_id || 0),
+      name: String(r.name || `Citizen #${cid}`),
+      profession: String(r.profession || "Commoner"),
+      species: String(r.species || "Wolf-Kin"),
+      sparkTier: String(r.spark_tier || "NONE"),
+      isNull: Boolean(r.is_null ?? true),
+      lifeStage: String(r.life_stage || "ADULT"),
+      age: Number(r.age ?? 25),
+      temper: String(r.temper || "STOIC"),
+      instinct: String(r.instinct || "WARY"),
+      motivation: String(r.motivation || ""),
+      allegianceStatus: String(r.allegiance_status || "CIVILIAN"),
+      unitSize: Math.max(1, Number(r.unit_size || 1)),
+      traits: Array.isArray(r.traits) ? r.traits.map(String) : [],
+      causeOfDeath: r.cause_of_death ?? null,
+    });
+  }
+
+  const agents = new Map<number, any>();
+  for (const a of agentRows.rows) {
+    const aid = Number(a.id);
+    agents.set(aid, {
+      id: aid,
+      name: String(a.name || ""),
+      role: String(a.role || ""),
+      subRole: a.sub_role ?? null,
+      citizenName: a.citizen_name ?? null,
+      profession: a.profession ?? null,
+      species: a.species ?? null,
+      sparkTier: a.spark_tier ?? null,
+      personalityTemper: a.personality_temper ?? null,
+      personalityInstinct: a.personality_instinct ?? null,
+      motivation: a.motivation ?? null,
+      locationCellId: Number(a.location_cell_id || 0),
+      targetCellId: a.target_cell_id !== null && a.target_cell_id !== undefined ? Number(a.target_cell_id) : null,
+      targetGroveId: a.target_grove_id !== null && a.target_grove_id !== undefined ? Number(a.target_grove_id) : null,
+      homeBurgId: a.home_burg_id !== null && a.home_burg_id !== undefined ? Number(a.home_burg_id) : null,
+      factionId: a.faction_id !== null && a.faction_id !== undefined ? Number(a.faction_id) : null,
+      state: String(a.state || "IDLE"),
+      corruption: Number(a.corruption || 0),
+      drainedPower: Number(a.drained_power || 0),
+      ageTicks: Number(a.age_ticks || 0),
+      activePlot: a.active_plot ?? null,
+    });
+  }
+
+  const cellTags = new Map<number, Set<string>>();
+  for (const t of tagRows.rows) {
+    const cid = Number(t.cell_id);
+    let set = cellTags.get(cid);
+    if (!set) {
+      set = new Set();
+      cellTags.set(cid, set);
+    }
+    set.add(String(t.tag));
+  }
+
+  return {
+    static: {
+      bounds: { minX: 0, maxX: 6125, minY: 0, maxY: 2496 },
+      cellIds: loadedCellIds,
+      cellIndexById,
+      cellCenterX,
+      cellCenterY,
+      cellElevation,
+      cellBiome,
+      cellBaseTemp,
+      cellRiverId,
+      cellFlux,
+      cellMarketId,
+      spatialBuckets: new Map(),
+      rivers: new Map(),
+      goods: [],
+      chaosFlowAnchors: [],
+      factionBorders: [],
+      cultures: [],
+      religions: [],
+      tradeDeals: [],
+      tradeRoutes: [],
+      routeGraphCellIds: new Set(loadedCellIds),
+    },
+    mutable: {
+      calendar: {
+        id: null,
+        tick: 1,
+        year: 1,
+        month: 1,
+        monthName: "Firstseed",
+        dayOfMonth: 1,
+        dayOfYear: 1,
+        season: "Early Spring",
+        moonPhase: "New",
+        activeFlow: "",
+        dragonDomain: "",
+        isShadowWeek: false,
+      },
+      ecoHealth,
+      ecoMax,
+      ecoPlants,
+      ecoPrey,
+      ecoPredators,
+      ecoApex,
+      ecoBlight,
+      currentTemp,
+      factionId,
+      cultureId,
+      religionId,
+      burgs,
+      stockpiles: new Map(),
+      infrastructure: new Map(),
+      activeProjects: [],
+      nextProjectId: 1,
+      weatherFronts: new Map(),
+      nextFrontId: 1,
+      chaosZones: new Map(),
+      nextChaosZoneId: 1,
+      chaosFlows: new Map(),
+      factions: new Map(),
+      factionUnits: new Map(),
+      diplomacy: new Map(),
+      paragons: new Map(),
+      outlaws: new Map(),
+      lairs: new Map(),
+      nextLairId: 1,
+      grindCanyons: new Map(),
+      nextCanyonId: 1,
+      ghostwindDrops: new Map(),
+      nextDropId: 1,
+      markets: new Map(),
+      commodityPrices: new Map(),
+      agents,
+      nextAgentId: 1,
+      groves: new Map(),
+      ancientWards: new Map(),
+      tradeShipments: new Map(),
+      nextShipmentId: 1,
+      citizens,
+      nextCitizenId: 1,
+      cohorts: new Map(),
+      cohortCrewCounts: [],
+      cellTags,
+      npcInstances: new Map(),
+      sectorLayers: new Map(),
+      events: [],
+      nextEventId: 1,
+      storylines: new Map(),
+      nextStorylineId: 1,
+      scheduledEvents: [],
+      nextScheduledId: 1,
+      overlays: [],
+      standing: new Map(),
+      cultureCellCounts: new Map(),
+      religionCellCounts: new Map(),
+    },
+  };
 }
