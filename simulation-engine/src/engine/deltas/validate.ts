@@ -317,7 +317,7 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         } else if (d.target.kind === "cell") {
           if (!Number.isFinite(d.target.cellId)) structuralErrors.set(i, "Non-finite cellId");
           else cellIds.add(d.target.cellId);
-        } else if (d.kind === "tags.add" && d.target.kind === "citizen") {
+        } else if (d.target.kind === "citizen") {
           if (!Number.isFinite(d.target.citizenId)) structuralErrors.set(i, "Non-finite citizenId");
           else citizenIds.add(d.target.citizenId);
         } else {
@@ -1242,6 +1242,10 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
       case "tags.remove":
         if (d.target.kind === "cell" && !validCells.has(d.target.cellId)) {
           rejected.push({ delta: d, reason: `Unknown cellId ${d.target.cellId}` });
+          break;
+        }
+        if (d.target.kind === "citizen" && !validCitizens.has(d.target.citizenId)) {
+          rejected.push({ delta: d, reason: `Unknown citizenId ${d.target.citizenId}` });
           break;
         }
         ok.push(d);

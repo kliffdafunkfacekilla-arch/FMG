@@ -5,6 +5,7 @@
  * Pure: a snapshot in (loadLives), a plan out (applied by applyLives). Every chance is a per-day rate in
  * RATES below, so the world can be tuned in one place.
  */
+import { DAYS_PER_YEAR } from "../../canon/calendar.js";
 import { familyName, NameBook } from "../../names/names.js";
 
 export interface LifeLink {
@@ -107,12 +108,12 @@ export interface LivesPlan {
   townEvents: TownEventPlan[];
 }
 
-/** Per-day chances. A year is 576 days. */
+/** Per-day chances. A year matches canon DAYS_PER_YEAR (589 days). */
 export const RATES = {
   /** Yearly natural mortality is BASE * e^(SLOPE * age): ~0.5% at 30, ~6.5% at 60, ~24% at 75. */
   naturalBase: 0.0004,
   naturalSlope: 0.085,
-  daysPerYear: 576,
+  daysPerYear: DAYS_PER_YEAR,
   famineDeath: 0.005,
   famineHunger: 0.02,
   battleDeathFighter: 0.04,

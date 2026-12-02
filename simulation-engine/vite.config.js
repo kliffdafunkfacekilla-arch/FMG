@@ -13,7 +13,11 @@ exports.default = (0, vite_1.defineConfig)({
         proxy: {
             '/api': {
                 // API_TARGET points a second dashboard at another server (e.g. a soak copy); default is the live one.
-                target: process.env.API_TARGET || 'http://localhost:3000',
+                target: process.env.API_TARGET || 'http://127.0.0.1:3000',
+                changeOrigin: true
+            },
+            '/teller': {
+                target: process.env.API_TARGET || 'http://127.0.0.1:3000',
                 changeOrigin: true
             }
         }

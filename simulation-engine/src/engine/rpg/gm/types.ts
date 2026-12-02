@@ -34,6 +34,16 @@ export interface ActionInput {
   recentContext?: string[] | undefined;
   playerName?: string | undefined;
   playerSpecies?: string | undefined;
+  /** Read-only plot guidance from the separate Story Director (GM can observe, never alter). */
+  storyPoints?: {
+    arcId?: string | undefined;
+    hook?: string | undefined;
+    phase: number;
+    objective: string;
+    discoveryMethod?: string | undefined;
+    spotlightedNpcs?: string[] | undefined;
+    spotlightedProps?: string[] | undefined;
+  } | undefined;
   /** When true, fail loudly (LlmError) if Ollama is down, returns invalid JSON/empty, or breaks character instead of faking output. */
   strictLlm?: boolean | undefined;
 }
@@ -85,6 +95,8 @@ export interface GMResolutionOutput {
   systemLog: string;
   narrativeResponse: string;
   dialogue?: string | undefined;
+  npcTargetName?: string | undefined;
+  gmContextSummary?: string | undefined;
   lootAwarded?: {
     gold: number;
     item?: string | undefined;
@@ -115,12 +127,15 @@ export type StrictModelCaller = (
 ) => Promise<string>;
 
 export interface SocialDialogueRequest {
+  speakerName?: string | undefined;
   npcName: string;
   npcRole: string;
   npcFaction: string;
   targetNPC: InjectedNPC | undefined;
   targetFactionRep: number;
   actionText: string;
+  spokenDialogue?: string | undefined;
+  recentContext?: string[] | undefined;
   hit: boolean;
   socialOutcomeNote: string;
   isMoraleBroken: boolean;

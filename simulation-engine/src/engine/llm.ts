@@ -2,8 +2,7 @@
  * The only way the engine talks to a language model: a local Ollama server.
  *
  *   OLLAMA_URL    default http://127.0.0.1:11434
- *   OLLAMA_MODEL  default llama3.2:latest   (one model everywhere; the aftermath writer used to ask
- *                                            for llama3:latest, which isn't installed)
+ *   OLLAMA_MODEL  default gemma2:9b       (one model everywhere unless overridden in .env)
  *   STORY_LLM=off  no model calls at all (tests, or playing fully offline): callers use their
  *                  procedural fallbacks
  *   LLM_KEEP_ALIVE default 30m   how long Ollama keeps the model in memory after the last call.
@@ -20,14 +19,14 @@
  */
 
 export const OLLAMA_URL = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
-export const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.2:latest";
+export const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "gemma2:9b";
 
 export function getOllamaUrl(): string {
   return (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
 }
 
 export function getOllamaModel(): string {
-  return process.env.OLLAMA_MODEL || "llama3.2:latest";
+  return process.env.OLLAMA_MODEL || "gemma2:9b";
 }
 
 export function llmDisabled(): boolean {

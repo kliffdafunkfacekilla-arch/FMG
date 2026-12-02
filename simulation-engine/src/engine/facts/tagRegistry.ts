@@ -6,7 +6,25 @@
  * must be declared in one of the four groups below or match `DYNAMIC_TAG_PATTERNS`.
  */
 
-export type TagGroup = "derived" | "history" | "motive" | "reaction";
+import {
+  formatCooldownMarker,
+  formatExpiryMarker,
+  isInternalTagMarker,
+  parsePairCooldowns,
+  parseTagExpiries,
+  visibleTags,
+} from "./tagMarkers.js";
+
+export {
+  formatCooldownMarker,
+  formatExpiryMarker,
+  isInternalTagMarker,
+  parsePairCooldowns,
+  parseTagExpiries,
+  visibleTags,
+};
+
+export type TagGroup = "derived" | "history" | "motive" | "reaction" | "state" | "ephemeral";
 
 export const DERIVED_TAGS: readonly string[] = [
   "#Acidic",
@@ -1028,6 +1046,72 @@ export const REACTION_TAGS: readonly string[] = [
   "#Waterproof",
 ];
 
+/**
+ * Durable entity/cell state tags governed by explicit resolution rules (G1 & G2).
+ * Never time out automatically; removed only when a state-transition rule consumes them.
+ */
+export const STATE_TAGS: readonly string[] = [
+  "#AtWar",
+  "#BanditPlagued",
+  "#Bruised",
+  "#Caravan",
+  "#ChaosSurge",
+  "#Conned",
+  "#Courting",
+  "#Cultist",
+  "#Curious",
+  "#Devout",
+  "#EspionageCompromised",
+  "#GoodSamaritan",
+  "#Heartbroken",
+  "#InDebt",
+  "#Kidnapped",
+  "#MandateZealot",
+  "#MarketVenue",
+  "#Married",
+  "#MurderWitness",
+  "#PeaceTalks",
+  "#Pilgrim",
+  "#Predator",
+  "#Prey",
+  "#Prosperous",
+  "#RoadVenue",
+  "#Robbed",
+  "#RuinDiscovered",
+  "#Scholarly",
+  "#ShrineVenue",
+  "#Single",
+  "#SpyRing",
+  "#StolenGoods",
+  "#SwornRival",
+  "#TavernVenue",
+  "#TradeEmbargo",
+  "#TradePartner",
+  "#TreatyBound",
+  "#Wanted",
+  "#Warden",
+  "#Widowed",
+];
+
+/**
+ * Ephemeral transient tags governed by inline `@exp:<tag>:<untilTick>` TTL decay (G1).
+ * Automatically expire after 1–3 ticks (and optionally convert to a durable aftermath tag).
+ */
+export const EPHEMERAL_TAGS: readonly string[] = [
+  "#BorderSkirmish",
+  "#Brawling",
+  "#Celebrating",
+  "#ChaosContagion",
+  "#Conspiring",
+  "#Drunk",
+  "#FestivalActive",
+  "#InvestigatingClue",
+  "#NegotiatingDeal",
+  "#Pilgrimage",
+  "#RumorCarrier",
+  "#Shaken",
+];
+
 export const DYNAMIC_TAG_PATTERNS: readonly RegExp[] = [
   /^#AwakenedChaosDragon_[A-Za-z0-9_-]*$/,
   /^#DragonLeys_[A-Za-z0-9_-]*$/,
@@ -1040,12 +1124,16 @@ const DERIVED_SET = new Set<string>(DERIVED_TAGS);
 const HISTORY_SET = new Set<string>(HISTORY_TAGS);
 const MOTIVE_SET = new Set<string>(MOTIVE_TAGS);
 const REACTION_SET = new Set<string>(REACTION_TAGS);
+const STATE_SET = new Set<string>(STATE_TAGS);
+const EPHEMERAL_SET = new Set<string>(EPHEMERAL_TAGS);
 
 export const ALL_REGISTERED_TAGS: ReadonlySet<string> = new Set<string>([
   ...DERIVED_TAGS,
   ...HISTORY_TAGS,
   ...MOTIVE_TAGS,
   ...REACTION_TAGS,
+  ...STATE_TAGS,
+  ...EPHEMERAL_TAGS,
 ]);
 
 export function getTagGroup(tag: string): TagGroup | null {
@@ -1053,6 +1141,8 @@ export function getTagGroup(tag: string): TagGroup | null {
   if (HISTORY_SET.has(tag)) return "history";
   if (MOTIVE_SET.has(tag)) return "motive";
   if (REACTION_SET.has(tag)) return "reaction";
+  if (STATE_SET.has(tag)) return "state";
+  if (EPHEMERAL_SET.has(tag)) return "ephemeral";
   if (DYNAMIC_TAG_PATTERNS.some((re) => re.test(tag))) {
     return /^#(Want|Flaw|Line)_/.test(tag) ? "motive" : "history";
   }

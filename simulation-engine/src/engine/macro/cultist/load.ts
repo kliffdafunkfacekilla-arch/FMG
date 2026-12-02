@@ -1,6 +1,6 @@
 import { dateForTick } from "../../canon/calendar.js";
 import type { Db } from "../../deltas/types.js";
-import { promoteFromCohort } from "../../lod/promote.js";
+import { promoteBatchFromCohorts } from "../../lod/promote.js";
 import { sqlShuffle } from "../../rng.js";
 import { findNearestCell, getCellCoords, initSpatialCache } from "../../agents/agentMovementHelper.js";
 import type { CellPoint, OpposingAgentSnap } from "../shared/agentNav.js";
@@ -25,101 +25,120 @@ export async function loadCultistRecruitCandidates(
   tick: number,
   loreDate: string
 ): Promise<CultistRecruitSnapshot> {
-  const countsRes = await client.query(`
-    SELECT
-      COUNT(*) FILTER (WHERE role = 'Cultist')::int AS total_cultists,
-      COUNT(*) FILTER (WHERE role = 'Cultist' AND state = 'INFILTRATING')::int AS current_infiltrators
-    FROM sim_agents
-  `);
-  const totalCultists = Number(countsRes.rows[0]?.total_cultists) || 0;
-  const currentInfiltrators = Number(countsRes.rows[0]?.current_infiltrators) || 0;
+  const res = await client.query(
+    `WITH agent_counts AS (
+       SELECT
+         COUNT(*) FILTER (WHERE role = 'Cultist')::int AS total_cultists,
+         COUNT(*) FILTER (WHERE role = 'Cultist' AND state = 'INFILTRATING')::int AS current_infiltrators
+       FROM sim_agents
+     ),
+     unrest_burgs AS (
+       SELECT b.burg_id, b.cell_id, b.wealth, b.unrest, b.name,
+              COALESCE((
+                SELECT COUNT(*)::int FROM sim_agents a
+                WHERE a.role = 'Cultist' AND a.home_burg_id = b.burg_id AND a.state = 'INFILTRATING'
+              ), 0) AS inf_cnt,
+              ROW_NUMBER() OVER (ORDER BY b.unrest DESC, ${sqlShuffle("b.burg_id")}) AS rn,
+              LEAST(10, $1 - ac.current_infiltrators) * 2 AS max_rows
+       FROM sim_burg_economy b
+       CROSS JOIN agent_counts ac
+       WHERE b.unrest >= 15
+         AND ac.current_infiltrators < $1
+         AND ac.total_cultists < $2
+     )
+     SELECT ub.burg_id, ub.cell_id, ub.wealth, ub.unrest, ub.name, ub.inf_cnt,
+            cand.citizen_id, cand.cname, cand.cprof, cand.cspecies,
+            cand.cspark, cand.ctemper, cand.cinstinct, cand.cmotivation
+     FROM unrest_burgs ub
+     LEFT JOIN LATERAL (
+       SELECT p.citizen_id, p.name AS cname, p.profession AS cprof, p.species AS cspecies,
+              p.spark_tier AS cspark, p.temper AS ctemper, p.instinct AS cinstinct, p.motivation AS cmotivation
+       FROM population_demographics p
+       WHERE p.settlement_id = ub.burg_id
+         AND p.allegiance_status = 'CIVILIAN'
+         AND p.life_stage IN ('ADULT', 'ELDER')
+         AND COALESCE(p.unit_size, 1) = 1
+         AND EXISTS (
+           SELECT 1 FROM entities e
+           WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
+         )
+         AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
+       ORDER BY
+         CASE WHEN p.temper = 'FANATICAL' THEN 1 WHEN p.temper = 'DESPERATE' THEN 2 WHEN p.temper = 'GREEDY' THEN 3 ELSE 4 END,
+         ${sqlShuffle("p.citizen_id")}
+       LIMIT 1
+     ) cand ON ub.inf_cnt < 3
+     WHERE ub.rn <= ub.max_rows
+     ORDER BY ub.rn ASC`,
+    [TARGET_INFILTRATOR_COUNT, TARGET_TOTAL_CULTISTS]
+  );
 
-  if (currentInfiltrators >= TARGET_INFILTRATOR_COUNT || totalCultists >= TARGET_TOTAL_CULTISTS) {
+  if (res.rows.length === 0) {
     return { tick, loreDate, candidates: [] };
   }
 
-  const recruitBatch = Math.min(10, TARGET_INFILTRATOR_COUNT - currentInfiltrators);
-  const unrestBurgsRes = await client.query(
-    `SELECT b.burg_id, b.cell_id, b.wealth, b.unrest, b.name,
-            COALESCE((
-              SELECT COUNT(*)::int FROM sim_agents a
-              WHERE a.role = 'Cultist' AND a.home_burg_id = b.burg_id AND a.state = 'INFILTRATING'
-            ), 0) AS inf_cnt
-     FROM sim_burg_economy b
-     WHERE b.unrest >= 15
-     ORDER BY b.unrest DESC, ${sqlShuffle("b.burg_id")}
-     LIMIT $1`,
-    [recruitBatch * 2]
-  );
+  const eligibleBurgs = res.rows.filter((burg: any) => Number(burg.inf_cnt) < 3);
+  const existingByBurg = new Map<number, CultistRecruitCitizen>();
 
-  const candidates: CultistRecruitCandidate[] = [];
-  for (const burg of unrestBurgsRes.rows) {
-    if (Number(burg.inf_cnt) >= 3) continue;
-    const burgId = Number(burg.burg_id);
-    const burgName = String(burg.name);
-
-    const recruitRes = await client.query(
-      `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-       FROM population_demographics
-       WHERE settlement_id = $1 AND allegiance_status = 'CIVILIAN'
-       ORDER BY
-         CASE WHEN temper = 'FANATICAL' THEN 1 WHEN temper = 'DESPERATE' THEN 2 WHEN temper = 'GREEDY' THEN 3 ELSE 4 END,
-         ${sqlShuffle("citizen_id")}
-       LIMIT 1`,
-      [burgId]
-    );
-
-    let citizen: CultistRecruitCitizen | null = recruitRes.rows[0]
-      ? {
-          dbCitizenId: Number(recruitRes.rows[0].citizen_id),
-          citizenName: String(recruitRes.rows[0].name),
-          profession: String(recruitRes.rows[0].profession),
-          species: String(recruitRes.rows[0].species),
-          sparkTier: String(recruitRes.rows[0].spark_tier || "DORMANT_SPARK"),
-          temper: String(recruitRes.rows[0].temper || "DESPERATE"),
-          instinct: String(recruitRes.rows[0].instinct || "WARY"),
-          motivation: String(recruitRes.rows[0].motivation || ""),
-        }
-      : null;
-
-    if (!citizen) {
-      const promoted = await promoteFromCohort(
-        client as any,
-        burgId,
-        { ageBand: "ADULT", allegiance: "CIVILIAN" },
-        `cultist:${tick}:${burgId}`,
-        tick
-      );
-      if (promoted) {
-        const pr = await client.query(
-          `SELECT name, profession, species, spark_tier, temper, instinct, motivation
-           FROM population_demographics WHERE citizen_id = $1`,
-          [promoted.citizenId]
-        );
-        const row = pr.rows[0];
-        citizen = {
-          dbCitizenId: promoted.citizenId,
-          citizenName: String(row?.name || promoted.name),
-          profession: String(row?.profession || promoted.profession),
-          species: String(row?.species || promoted.species),
-          sparkTier: String(row?.spark_tier || promoted.sparkTier),
-          temper: String(row?.temper || "DESPERATE"),
-          instinct: String(row?.instinct || "WARY"),
-          motivation: String(row?.motivation || `Drawn into shadow inside ${burgName}`),
-        };
-        await client.query(`DELETE FROM promoted_slots WHERE citizen_id = $1`, [promoted.citizenId]);
-      }
+  for (const r of eligibleBurgs) {
+    if (r.citizen_id != null) {
+      existingByBurg.set(Number(r.burg_id), {
+        dbCitizenId: Number(r.citizen_id),
+        citizenName: String(r.cname),
+        profession: String(r.cprof),
+        species: String(r.cspecies),
+        sparkTier: String(r.cspark || "DORMANT_SPARK"),
+        temper: String(r.ctemper || "DESPERATE"),
+        instinct: String(r.cinstinct || "WARY"),
+        motivation: String(r.cmotivation || ""),
+      });
     }
+  }
 
-    candidates.push({
+  const missingBurgs = eligibleBurgs.filter((b: any) => !existingByBurg.has(Number(b.burg_id)));
+  if (missingBurgs.length > 0) {
+    const promotedList = await promoteBatchFromCohorts(
+      client as any,
+      missingBurgs.map((b: any) => ({
+        burgId: Number(b.burg_id),
+        cellId: Number(b.cell_id),
+        filter: { ageBand: "ADULT", allegiance: "CIVILIAN" },
+        slotKey: `cultist:${tick}:${Number(b.burg_id)}`,
+        permanent: true,
+        workplaceBurgName: String(b.name),
+        motivationOverride: `Drawn into shadow inside ${String(b.name)}`,
+      })),
+      tick
+    );
+    for (let i = 0; i < missingBurgs.length; i++) {
+      const promoted = promotedList[i];
+      if (!promoted) continue;
+      const burgId = Number(missingBurgs[i]!.burg_id);
+      const burgName = String(missingBurgs[i]!.name);
+      existingByBurg.set(burgId, {
+        dbCitizenId: promoted.citizenId,
+        citizenName: promoted.name,
+        profession: promoted.profession,
+        species: promoted.species,
+        sparkTier: promoted.sparkTier || "DORMANT_SPARK",
+        temper: promoted.temper || "DESPERATE",
+        instinct: promoted.instinct || "WARY",
+        motivation: promoted.motivation || `Drawn into shadow inside ${burgName}`,
+      });
+    }
+  }
+
+  const candidates: CultistRecruitCandidate[] = eligibleBurgs.map((burg: any) => {
+    const burgId = Number(burg.burg_id);
+    return {
       burgId,
       cellId: Number(burg.cell_id),
       wealth: Number(burg.wealth) || 0,
       unrest: Number(burg.unrest) || 0,
-      burgName,
-      citizen,
-    });
-  }
+      burgName: String(burg.name),
+      citizen: existingByBurg.get(burgId) ?? null,
+    };
+  });
 
   return { tick, loreDate, candidates };
 }

@@ -17,7 +17,7 @@ const SUITES = [
   "testCalendar", "testCanonMandates", "testTagMatrixFull", "testBrutalGMVisual", "testChaosFlows",
   "testThreadActors", "testThreadReactions", "testThreadClocks", "testQuestChainResolution", "testSystemicOutcomes",
   "testTacticalInteractions", "testStoryPipeline", "testStoryContext", "testStorylines", "testActionsAndStanding", "testMesoCalibration", "testMesoReplay", "testMicroObjectsAndClock", "testStoryMetricsAndSaves", "testSettlement", "testTickReplay", "testGoldenDay", "testMigrations", "testDeltas", "testMacroAgentsUnit", "testWorker", "testEntityRegistry", "testMicroWriteBack", "testTagRegistry", "testCohorts", "testLodRoundTrip", "testPopulationLedger", "testPopulationBalance", "testHousing", "testRegionalPlots", "testMarine", "testGathering", "testBuildings", "testSoldiers", "testKnowledge", "testAquatic", "testLabour", "testArmy", "testSimHealth", "testStoryCooldowns",
-  "testTTRPGRules", "testVerticalSlice", "testAutonomousDrama", "testStrictPartyLlm", "testOstrakaMapParser", "testCitizenEconomy", "testCitizenLogistics", "testObserverApi", "testWeatherHealth", "testFactionFinances", "testCivicFlags", "testRiversAndClimate", "testCultureReligion", "testInMemoryDay", "testNotableLives", "testNaming", "testCitizenLedger",
+  "testTTRPGRules", "testVerticalSlice", "testAutonomousDrama", "testStrictPartyLlm", "testOstrakaMapParser", "testCitizenEconomy", "testCitizenLogistics", "testObserverApi", "testWeatherHealth", "testFactionFinances", "testCivicFlags", "testRiversAndClimate", "testCultureReligion", "testInMemoryDay", "testNotableLives", "testNaming", "testCitizenLedger", "testUnifiedTagEngine",
 ];
 const root = __dirname;
 

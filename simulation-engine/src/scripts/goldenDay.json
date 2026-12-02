@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "recordedAt": "2026-11-30T16:51:05.912Z",
-  "note": "audit remediation + citizen ledger stage 2",
+  "recordedAt": "2026-12-02T08:02:28.348Z",
+  "note": "re-recorded",
   "fingerprint": {
-    "burgs": "abdcfe38d0061097e46a20ab0383acdc",
-    "cells": "6b7e7459641909ae2d018c25b5e03c49",
-    "agents": "6651d9f0dd664917484769ee15e908ff",
-    "people": "20c583a15214eb7fca142c8e1b351452",
-    "events": "b0b13c1e6949420fd6ba4b8ad80b28a3",
-    "shipments": "f1a785e97468f469e5cef4e00ee11a4d",
-    "cohorts": "c4f3285e3a64de57ba8ac05382c4b09a",
+    "burgs": "5eabf4cc308706f1b1ed3df0b454ef21",
+    "cells": "2a25f2e1149d37d84cd4f62405d1cf53",
+    "agents": "860b11cd1a2b611db73db1f9a76bc415",
+    "people": "121eaf85c0024a85f3fb49dbe6b2ba7d",
+    "events": "12e87dd8f6286dd6c93e78ef9dd52d11",
+    "shipments": "ed15be2475e3b573c99aa0a5a2ee7b27",
+    "cohorts": "ef5db54b63b5346c0d56fed33281c1d4",
     "scheduled": ""
   }
 }

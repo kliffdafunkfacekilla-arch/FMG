@@ -81,10 +81,19 @@ export async function runFocusedMesoDay(
     popNull: Number(b.pop_null || 0),
   }));
 
+  const cellTagsRes = await db.query(
+    `SELECT cell_id, tags FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`,
+    [allCellIds]
+  );
+  const cellTagsByCell = new Map<number, string[]>();
+  for (const ct of cellTagsRes.rows) {
+    if (Array.isArray(ct.tags)) cellTagsByCell.set(Number(ct.cell_id), ct.tags.map(String));
+  }
+
   const agents = await loadMesoAgents(db, allCellIds, tick);
   const seed = regions[0]?.seed || process.env.SIM_SEED || "ostraka";
   const result = stepMesoDay(
-    { tick, season, loreDate, cells, burgs, agents },
+    { tick, season, loreDate, cells, burgs, agents, cellTagsByCell },
     { seed, tick }
   );
 

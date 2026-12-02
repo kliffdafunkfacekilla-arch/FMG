@@ -117,7 +117,7 @@ start "Ostraka World Clock Worker" /min cmd /k "cd /d ""%~dp0simulation-engine""
 echo [3/3] Starting observer dashboard on port 5174...
 start "Ostraka Dashboard (Port 5174)" /min cmd /k "cd /d ""%~dp0simulation-engine"" && npm run observer"
 ping 127.0.0.1 -n 5 >nul
-start http://localhost:5174
+start http://127.0.0.1:5174
 
 echo.
 echo ========================================================

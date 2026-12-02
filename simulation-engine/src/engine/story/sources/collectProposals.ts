@@ -10,6 +10,15 @@ import { synthesizeProceduralStoryArc, buildDirectorInputPayload } from "../../r
 import { facts, factTags } from "../../facts/facts.js";
 import { buildStoryContext } from "../context.js";
 import { promoteFromCohort } from "../../lod/promote.js";
+import { hashSeed, mulberry32 } from "../../rng.js";
+import {
+  MAX_PROPOSALS_PER_CELL_PER_TICK,
+  countDurableStateTags,
+  resolveTagMeetings,
+  visibleTags,
+  type TagMeetingCandidate,
+  type TagParticipant,
+} from "../../tags/tagInteractionEngine.js";
 import type { StoryProposalSpec } from "./types.js";
 
 export interface CollectProposalsInput {
@@ -98,7 +107,7 @@ export async function collectStoryProposals(
       ry,
     };
     const rxResult = evaluateSectorReactions([...rawNpcs, ...rawProps], globalTags, secCtx);
-    for (const cand of (rxResult.threadsToOpen || []).slice(0, 2)) {
+    for (const cand of (rxResult.threadsToOpen || []).slice(0, MAX_PROPOSALS_PER_CELL_PER_TICK)) {
       const firstProp = rawProps[0];
       proposals.push({
         scale: "thread",
@@ -130,6 +139,107 @@ export async function collectStoryProposals(
         on_expire: cand.on_expire,
         on_resolved_by_party: cand.on_resolved_by_party,
       });
+    }
+  }
+
+  // 1b. Unified Tag-Collision Salient Source (G3 gated + per-(rule_id, cell_id) cooldown + hard cap of 2)
+  if (burg) {
+    const [cellTagRowRes, recentRulesRes, taggedCitsRes, parNamesRes] = await Promise.all([
+      db.query(`SELECT tags FROM sim_cell_tags WHERE cell_id = $1 AND z_layer = 0 LIMIT 1`, [cellId]),
+      db.query(
+        `SELECT DISTINCT rule_id FROM storylines WHERE cell_id = $1 AND rule_id IS NOT NULL AND created_tick >= $2`,
+        [cellId, Math.max(0, currentTick - 12)]
+      ),
+      db.query(
+        `SELECT citizen_id, name, COALESCE(profession, 'Citizen') AS profession, COALESCE(temper, 'STOIC') AS temper,
+                COALESCE(unit_size, 12)::int AS unit_size, COALESCE(traits, '[]'::jsonb) AS traits, line_wont_cross
+         FROM population_demographics
+         WHERE settlement_id = $1 AND COALESCE(NULLIF(life_stage, ''), 'ADULT') = 'ADULT' AND allegiance_status = 'CIVILIAN'
+         ORDER BY (unit_size = 1) DESC, citizen_id ASC
+         LIMIT 6`,
+        [burg.burg_id]
+      ),
+      db.query(`SELECT name FROM sim_paragons WHERE burg_id = $1`, [burg.burg_id]),
+    ]);
+    const recentRuleIds = new Set<string>(recentRulesRes.rows.map((r: any) => String(r.rule_id)));
+    const parNames = new Set<string>(parNamesRes.rows.map((r: any) => String(r.name || "")));
+    const rawCellTags: string[] = Array.isArray(cellTagRowRes.rows[0]?.tags)
+      ? cellTagRowRes.rows[0].tags.map(String)
+      : [...envTags];
+
+    if (taggedCitsRes.rows.length >= 2) {
+      const bf = {
+        food: Number(burg.food || 0),
+        wealth: Number(burg.wealth || 0),
+        unrest: Number(burg.unrest || 0),
+        pop_null: Number(burg.pop_null || 0),
+        pop_attuned: Number(burg.pop_attuned || 0),
+        occupier_faction_id: null,
+      };
+      const wTags = factTags(bf);
+      const parts: TagParticipant[] = taggedCitsRes.rows.map((c: any) => {
+        const rawT: string[] = Array.isArray(c.traits) ? c.traits.map(String) : [];
+        return {
+          id: `citizen:${Number(c.citizen_id)}`,
+          kind: "citizen" as const,
+          numericId: Number(c.citizen_id),
+          name: String(c.name || "Citizen"),
+          role: String(c.profession || "Citizen"),
+          rawTags: rawT,
+          isNotable: Number(c.unit_size) === 1,
+          isParagon: parNames.has(String(c.name || "")),
+          tieCount: countDurableStateTags(rawT),
+          lineWontCross: c.line_wont_cross ? String(c.line_wont_cross) : null,
+        };
+      });
+
+      const candMeetings: TagMeetingCandidate[] = [];
+      for (let i = 0; i + 1 < parts.length; i += 2) {
+        candMeetings.push({ actorA: parts[i]!, actorB: parts[i + 1]!, scale: "citizen" });
+      }
+      const propRng = mulberry32(hashSeed(`collectProposals:${cellId}:${currentTick}`));
+      const tagRes = resolveTagMeetings(
+        candMeetings,
+        {
+          tick: currentTick,
+          loreDate: `Tick ${currentTick}`,
+          cellId,
+          burgId: Number(burg.burg_id),
+          burgName,
+          rawCellTags,
+          worldTags: [...wTags.econTags, ...wTags.factionTags],
+        },
+        propRng
+      );
+
+      for (const sp of tagRes.proposals.slice(0, MAX_PROPOSALS_PER_CELL_PER_TICK)) {
+        if (recentRuleIds.has(sp.ruleId) || sp.actorRefs.length === 0) continue;
+        proposals.push({
+          scale: "thread",
+          scope_cells: [cellId],
+          cell_id: cellId,
+          rx,
+          ry,
+          z,
+          question: sp.question,
+          stakes: sp.stakes,
+          actor_ids: sp.actorRefs,
+          clock_max: 6,
+          source: "reaction",
+          origin: "reaction",
+          rule_id: sp.ruleId,
+          why: sp.why,
+          facts: [
+            { kind: "cell", id: `cell:${cellId}`, summary: `${burgName} tags=${visibleTags(rawCellTags).join(",") || "calm"}` },
+            ...sp.actorRefs.map((ref) => ({ kind: "entity", id: ref, summary: ref })),
+          ],
+          hook: {
+            dialogueLine: sp.question,
+            rumor: sp.stakes,
+          },
+          rank_score: 78,
+        });
+      }
     }
   }
 

@@ -293,6 +293,7 @@ export async function shiftGroupRecords(db: Db, rawOps: Array<CohortKey & { delt
     else merged.set(k, { ...o });
   }
   const ops = [...merged.values()].filter((o) => Math.round(o.delta) !== 0);
+  if (ops.length === 0) return 0;
   let moved = 0;
   for (const op of ops) {
     let left = Math.abs(Math.round(op.delta));
@@ -579,6 +580,14 @@ export const YEARLY_AGING = { comeOfAge: 16, growOld: 40, dieOfAge: 20 };
  */
 export async function ageCitizensYearly(db: Db, adultTradeMap: Record<string, string>, tick: number = 0): Promise<{ cameOfAge: number; grewOld: number; died: number }> {
   await db.query(`UPDATE population_demographics SET age = age + 1 WHERE allegiance_status NOT IN ('DECEASED', 'DEPARTED')`);
+  // Non-civilian children (legacy faction flips before recruitment guards) still mature into adults at 18+.
+  await db.query(
+    `UPDATE population_demographics
+     SET life_stage = 'ADULT'
+     WHERE allegiance_status NOT IN ('CIVILIAN', 'DECEASED', 'DEPARTED')
+       AND life_stage = 'CHILD'
+       AND age >= 18`
+  );
   const res = await db.query(
     `SELECT p.citizen_id, p.settlement_id, COALESCE(NULLIF(p.species, ''), $1) AS species,
             COALESCE(NULLIF(p.profession, ''), 'Commoner') AS profession, p.life_stage, COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
@@ -601,8 +610,22 @@ export async function ageCitizensYearly(db: Db, adultTradeMap: Record<string, st
     if (!t) towns.set(c.burgId, (t = { CHILD: [], ADULT: [], ELDER: [] }));
     t[c.lifeStage]!.push(c);
   }
-  const oldest = (list: Candidate[], n: number) =>
-    [...list].sort((a, b) => b.age - a.age || citizenJitter(a.citizenId, tick) - citizenJitter(b.citizenId, tick) || a.citizenId - b.citizenId).slice(0, n);
+  const oldestByPeople = (list: Candidate[], denom: number) => {
+    const totalPeople = list.reduce((s, c) => s + c.unitSize, 0);
+    const targetPeople = Math.floor(totalPeople / denom);
+    if (targetPeople <= 0) return [] as Candidate[];
+    const sorted = [...list].sort(
+      (a, b) => b.age - a.age || citizenJitter(a.citizenId, tick) - citizenJitter(b.citizenId, tick) || a.citizenId - b.citizenId
+    );
+    const chosen: Candidate[] = [];
+    let taken = 0;
+    for (const c of sorted) {
+      if (taken + c.unitSize / 2 > targetPeople) break;
+      chosen.push(c);
+      taken += c.unitSize;
+    }
+    return chosen;
+  };
 
   const ops: Array<CohortKey & { delta: number }> = [];
   const graduates: Array<{ c: Candidate; trade: string }> = [];
@@ -615,17 +638,17 @@ export async function ageCitizensYearly(db: Db, adultTradeMap: Record<string, st
     heads.set(c.burgId, h);
   };
   for (const t of towns.values()) {
-    for (const c of oldest(t.CHILD!, Math.floor(t.CHILD!.length / YEARLY_AGING.comeOfAge))) {
+    for (const c of oldestByPeople(t.CHILD!, YEARLY_AGING.comeOfAge)) {
       const trade = adultTradeMap[c.profession] || "Laborer";
       graduates.push({ c, trade });
       head(c, +1);
       if (!c.notable) ops.push({ ...keyOf(c), delta: -c.unitSize }, { ...keyOf(c, { ageBand: "ADULT", profession: trade }), delta: c.unitSize });
     }
-    for (const c of oldest(t.ADULT!, Math.floor(t.ADULT!.length / YEARLY_AGING.growOld))) {
+    for (const c of oldestByPeople(t.ADULT!, YEARLY_AGING.growOld)) {
       aged.push(c);
       if (!c.notable) ops.push({ ...keyOf(c), delta: -c.unitSize }, { ...keyOf(c, { ageBand: "ELDER" }), delta: c.unitSize });
     }
-    for (const c of oldest(t.ELDER!, Math.floor(t.ELDER!.length / YEARLY_AGING.dieOfAge))) {
+    for (const c of oldestByPeople(t.ELDER!, YEARLY_AGING.dieOfAge)) {
       dead.push(c);
       head(c, -1);
       if (!c.notable) ops.push({ ...keyOf(c), delta: -c.unitSize });

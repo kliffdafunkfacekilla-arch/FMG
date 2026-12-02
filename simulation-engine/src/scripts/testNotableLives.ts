@@ -11,7 +11,8 @@ import { getEntityByRef } from "../engine/entities/registry.js";
 import { attachLivesToNpcs, citizenIdOfNpc, getLifeStories } from "../engine/entities/lifeStory.js";
 import { applyLives } from "../engine/macro/lives/apply.js";
 import { loadLives } from "../engine/macro/lives/load.js";
-import { stepLives, type LifeNotable, type LivesPlan, type LivesSnapshot } from "../engine/macro/lives/step.js";
+import { DAYS_PER_YEAR } from "../engine/canon/calendar.js";
+import { stepLives, RATES, type LifeNotable, type LivesPlan, type LivesSnapshot } from "../engine/macro/lives/step.js";
 import { isolateTest } from "./testIsolation.js";
 import { cultureFor, familyName, NameBook, nameSpace, stripRole } from "../engine/names/names.js";
 import { mulberry32 } from "../engine/rng.js";
@@ -172,6 +173,7 @@ async function main() {
   assert.match(same[1]!, / the (Younger|Elder)$/);
   assert.equal(familyName("Mara Ashwood the Younger"), "Ashwood");
   assert.equal(stripRole("Skye Feather-Bound (Baker)"), "Skye Feather-Bound");
+  assert.equal(RATES.daysPerYear, DAYS_PER_YEAR, "RATES.daysPerYear must match canon DAYS_PER_YEAR");
   console.log(`8. Names: thousands per species, ${town.length} unique Avians in one town, bynames when crowded... PASSED`);
 
   console.log("\nALL NOTABLE LIFE TESTS PASSED");

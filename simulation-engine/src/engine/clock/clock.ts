@@ -44,9 +44,13 @@ export async function readWorldClock(db: Db): Promise<WorldClockRow> {
   };
 }
 
-export async function setClockRunning(db: Db, running: boolean): Promise<WorldClockRow> {
+export async function setClockRunning(db: Db, running: boolean, mode?: WorldClockMode): Promise<WorldClockRow> {
   await ensureWorldClock(db);
-  await db.query(`UPDATE world_clock SET running = $1, updated_at = now() WHERE id = 1`, [running]);
+  if (mode) {
+    await db.query(`UPDATE world_clock SET running = $1, mode = $2, updated_at = now() WHERE id = 1`, [running, mode]);
+  } else {
+    await db.query(`UPDATE world_clock SET running = $1, updated_at = now() WHERE id = 1`, [running]);
+  }
   return readWorldClock(db);
 }
 

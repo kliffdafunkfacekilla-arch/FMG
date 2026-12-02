@@ -1,6 +1,7 @@
 import express from 'express';
 import zlib from 'zlib';
 import { BrutalGameMaster } from '../engine/rpg/BrutalGM.js';
+import { resolveActivePlayerId } from '../engine/rpg/playerLookup.js';
 import pool from '../db/pool.js';
 import { updateSectorNPCRoutines } from '../engine/agents/npcRoutineAgent.js';
 import { getActiveChaosFlows, evaluatePointChaosFlowProximity } from '../engine/agents/chaosFlowAgent.js';
@@ -11,12 +12,15 @@ import { generateWardDistrictMap, deriveWardLayers } from '../engine/maps/WardDi
 import { seedLayerNarrative } from '../engine/rpg/narrativeSeeds.js';
 import { LlmError, warmModel, unloadModel } from '../engine/llm.js';
 import { attachLivesToNpcs } from '../engine/entities/lifeStory.js';
+import { applyInlineTagDelta, visibleTags, withTagLifecycle } from '../engine/tags/tagInteractionEngine.js';
 import {
   PartySessionMember,
   PartySessionState,
   INITIAL_MEMBERS,
   createInitialPartySessionState,
   fetchOllamaPlayerIntent,
+  reasonSessionStoryArc,
+  evaluateStoryPlotProgress,
 } from '../engine/story/partySession.js';
 
 export type { PartySessionMember, PartySessionState };
@@ -1796,9 +1800,10 @@ router.post('/action', async (req, res) => {
       sneakAttack?: boolean;
     };
 
+    const resolvedPlayerId = await resolveActivePlayerId(pool, playerId);
     const result = await brutalGM.executeTurn({
       actionText,
-      playerId: playerId || 1,
+      playerId: resolvedPlayerId,
       playerPos: playerPos || [128, 128],
       coverBonus,
       coverLevel,
@@ -1838,9 +1843,10 @@ router.post('/action_stream', async (req, res) => {
       sneakAttack?: boolean;
     };
 
+    const resolvedPlayerId = await resolveActivePlayerId(pool, playerId);
     const result = await brutalGM.executeTurn({
       actionText,
-      playerId: playerId || 1,
+      playerId: resolvedPlayerId,
       playerPos: playerPos || [128, 128],
       coverBonus,
       coverLevel,
@@ -2579,17 +2585,46 @@ router.post('/party_session/init', async (req, res) => {
     }
 
     brutalGM.clearPlayerInjuryStates();
-    brutalGM.setTileContext(targetCellId, targetRx, targetRy, targetZ);
+    await brutalGM.hydrateTileContext(targetCellId, targetRx, targetRy, targetZ);
     brutalGM.activeNPCs.clear();
-    const rawNPCs = realLayer?.npcs || [];
+    const rawNPCs: any[] = await attachLivesToNpcs(pool, (realLayer?.npcs || []) as any[]);
+
+    // Merge live citizen traits from population_demographics so autonomous tick tags appear in tactical play
+    const citIdByNpcId = new Map<string, number>();
     for (const n of rawNPCs) {
+      const refMatch = typeof n.entity_ref === "string" ? /^citizen:(\d+)$/.exec(n.entity_ref) : null;
+      const idMatch = /^npc_(?:citizen|ward|demographic)_(\d+)$/.exec(String(n.id || ""));
+      const cid = Number(n.citizenId || refMatch?.[1] || idMatch?.[1] || 0);
+      if (cid > 0) citIdByNpcId.set(n.id, cid);
+    }
+    const liveTraitsByCit = new Map<number, string[]>();
+    if (citIdByNpcId.size > 0) {
+      const trRes = await pool
+        .query(
+          `SELECT citizen_id, traits FROM population_demographics WHERE citizen_id = ANY($1::int[])`,
+          [Array.from(new Set(citIdByNpcId.values()))]
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      for (const r of trRes.rows) {
+        if (Array.isArray(r.traits)) {
+          liveTraitsByCit.set(Number(r.citizen_id), r.traits.map(String));
+        }
+      }
+    }
+
+    for (const n of rawNPCs) {
+      const cid = citIdByNpcId.get(n.id);
+      const citTraits = cid ? (liveTraitsByCit.get(cid) || []).filter((t) => t.startsWith("#")) : [];
+      const mergedTags = Array.from(new Set([...(n.tags || []), ...citTraits]));
       brutalGM.activeNPCs.set(n.id, {
         id: n.id,
         entity_ref: n.entity_ref,
+        ...(cid ? { citizenId: cid } : {}),
+        ...(n.lifeStory ? { lifeStory: n.lifeStory } : {}),
         name: n.name,
         role: n.role || "Citizen",
         pos: n.pos || [128, 128],
-        tags: n.tags || [],
+        tags: mergedTags,
         faction: n.faction || "Civilian",
         hp: n.hp ?? 30,
         maxHp: n.maxHp ?? 30,
@@ -2609,46 +2644,76 @@ router.post('/party_session/init', async (req, res) => {
       });
     }
 
-    // 3. Check for persistent open threads in this sector (STORY_AUDIT Step 2)
-    // A stable economy must NOT produce a crisis thread!
-    // Prefer a thread on the tile the party is standing on, then any in the cell
+    // 3. Separate Story Director AI: reason over real threads, events, economy, and sector cast
     const openThreads = (await getOpenThreads(pool, targetCellId))
       .sort((a, b) => Number(b.rx === targetRx && b.ry === targetRy) - Number(a.rx === targetRx && a.ry === targetRy));
-    let activeStoryArc: any;
+    const [eventsRes, burgStatRes] = await Promise.all([
+      pool.query(
+        `SELECT type, message, tier FROM sim_events WHERE cell_id = $1 OR tier IN ('CRITICAL', 'MAJOR') ORDER BY id DESC LIMIT 8`,
+        [targetCellId]
+      ).catch(() => ({ rows: [] as any[] })),
+      pool.query(
+        `SELECT name, food, wealth, unrest, crime_rate FROM sim_burg_economy WHERE cell_id = $1 LIMIT 1`,
+        [targetCellId]
+      ).catch(() => ({ rows: [] as any[] }))
+    ]);
 
-    if (openThreads.length > 0 && openThreads[0]) {
-      const activeThread = openThreads[0];
-      activeStoryArc = {
-        arc_id: `thread_${activeThread.id}`,
-        thread_id: activeThread.id,
-        inciting_incident: activeThread.stakes,
-        active_phase: 1,
-        resolved: false,
-        beats: [
-          {
-            phase: 1,
-            objective: activeThread.question,
-            discovery_method: "Direct action and investigation."
-          }
-        ]
-      };
-    } else {
-      // Peaceful state: No crisis fabricated when the economy and district are stable
-      activeStoryArc = {
-        arc_id: `peace_${targetCellId}_${targetRx}_${targetRy}`,
-        inciting_incident: "The district rests in peace. Commerce flows steadily and no open crisis looms.",
-        active_phase: 1,
-        beats: [
-          {
-            phase: 1,
-            objective: "Survey the area, speak with citizens, or pursue independent ventures.",
-            discovery_method: "Open exploration."
-          }
-        ]
-      };
-    }
+    const gmCtx = brutalGM.getActiveContext();
+    const burgRow = burgStatRes.rows[0] || null;
+    const locationTitle = realLayer?.layer_name || burgRow?.name || (gmCtx as any)?.burgName || `Cell #${targetCellId} (${targetRx}, ${targetRy})`;
+    const activeStoryArc = await reasonSessionStoryArc({
+      cellId: targetCellId,
+      rx: targetRx,
+      ry: targetRy,
+      z: targetZ,
+      locationTitle,
+      burgStats: burgRow,
+      activeThread: openThreads[0] ? {
+        id: Number(openThreads[0].id),
+        question: openThreads[0].question,
+        stakes: openThreads[0].stakes,
+        actor_ids: openThreads[0].actor_ids
+      } : null,
+      recentEvents: eventsRes.rows,
+      sectorNpcs: Array.from(brutalGM.activeNPCs.values()).map(n => ({
+        id: n.id,
+        name: n.name,
+        role: n.role,
+        disposition: n.disposition,
+        ...(n.lifeStory ? { lifeStory: n.lifeStory } : {}),
+        ...(n.want ? { want: n.want } : {}),
+        ...(n.flaw ? { flaw: n.flaw } : {})
+      })),
+      sectorProps: Array.from(brutalGM.activeProps.values()).map(p => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        tags: Array.from(p.tags)
+      })),
+      moonPhase: gmCtx?.moonPhase,
+      activeFlow: gmCtx?.activeFlow
+    });
 
-    // 4. Initialize session state with real thread or peaceful baseline
+    // 4. GM AI Opening Scene (Round 0 Arrival): reads only real assets + read-only Story Points
+    const initUnzipped = realLayer?.compressed_terrain ? zlib.gunzipSync(realLayer.compressed_terrain) : null;
+    const initGridArray = initUnzipped ? new Uint8Array(initUnzipped.buffer, initUnzipped.byteOffset, initUnzipped.byteLength) : undefined;
+    const partyStartMembers: PartySessionMember[] = JSON.parse(JSON.stringify(INITIAL_MEMBERS));
+    const partyAnchorPos: [number, number] = partyStartMembers[0]?.pos || [128, 128];
+    const phase1Beat = activeStoryArc.beats?.[0];
+    const { openingScene, openingSceneContext } = await brutalGM.generateOpeningScene({
+      partyPos: partyAnchorPos,
+      grid: initGridArray,
+      zLayer: targetZ,
+      storyPoints: {
+        hook: activeStoryArc.hookSummary || activeStoryArc.inciting_incident,
+        incitingIncident: activeStoryArc.inciting_incident,
+        objective: phase1Beat?.objective,
+        spotlightedNpcs: activeStoryArc.spotlightedNpcs,
+        spotlightedProps: activeStoryArc.spotlightedProps
+      }
+    });
+
+    // 5. Initialize session state cleanly with Opening Scene + Story Director arc
     const worldClock = await setClockMode(pool, "session");
     livePartySessionState = {
       active: true,
@@ -2656,21 +2721,25 @@ router.post('/party_session/init', async (req, res) => {
       rx: targetRx,
       ry: targetRy,
       z: targetZ,
+      locationTitle,
+      openingScene,
+      openingSceneContext,
       round: 1,
       encounterRound: 0,
       encounterSeconds: 0,
       turnIndex: 0,
-      members: JSON.parse(JSON.stringify(INITIAL_MEMBERS)),
+      members: partyStartMembers,
       activeStoryArc,
       history: []
     };
 
     res.json({
       success: true,
-      message: "Party session initialized with live AI Director story arc and real sector assets.",
+      message: "Party session initialized with Story Director arc, GM Opening Scene, and real sector assets.",
       sessionState: livePartySessionState,
       propsLoaded: brutalGM.activeProps.size,
       npcsLoaded: brutalGM.activeNPCs.size,
+      openThreads,
       worldClock
     });
   } catch (err: any) {
@@ -2725,9 +2794,35 @@ router.post('/party_session/step', async (req, res) => {
 
     const recentChronicle = livePartySessionState.history.slice(-4).map(h => {
       const gmSnippet = String(h.narrative || "").replace(/\s+/g, " ").trim().slice(0, 220);
-      const npcReply = h.npcDialogue ? ` | NPC Reply: ${String(h.npcDialogue).replace(/\s+/g, " ").trim().slice(0, 160)}` : "";
+      const npcReply = h.npcDialogue
+        ? ` | ${h.npcTargetName || "NPC"} Reply: ${String(h.npcDialogue).replace(/\s+/g, " ").trim().slice(0, 160)}`
+        : "";
       return `[Round ${h.round}] ${h.characterName} said: "${h.dialogue}" | Action: ${h.action} (${h.success ? "Success" : "Failed"})${npcReply} | GM Outcome: ${gmSnippet}`;
     });
+
+    // Capture pre-turn state so we can report exact local story / entity / prop changes
+    const beforeNpcSnap = new Map<string, { name: string; hp: number; disposition: number; composure: number; alive: boolean; tags: string[] }>();
+    for (const [id, n] of brutalGM.activeNPCs.entries()) {
+      beforeNpcSnap.set(id, {
+        name: n.name,
+        hp: n.hp ?? 30,
+        disposition: n.disposition ?? 0,
+        composure: n.composure ?? 12,
+        alive: n.alive !== false,
+        tags: [...(n.tags || [])]
+      });
+    }
+    const beforePropSnap = new Map<string, { name: string; hp: number; tags: string[] }>();
+    for (const [id, p] of brutalGM.activeProps.entries()) {
+      beforePropSnap.set(id, {
+        name: p.name,
+        hp: p.hp ?? 30,
+        tags: Array.from(p.tags || [])
+      });
+    }
+    const beforeThreads = await getOpenThreads(pool, livePartySessionState.cellId).catch(() => [] as any[]);
+    const beforeDecisiveCount = livePartySessionState.activeStoryArc?.decisiveSuccessCount || 0;
+    const beforeArcResolved = Boolean(livePartySessionState.activeStoryArc?.resolved);
 
     // 2. Query Ollama for player dialogue and declared action
     // Gather tactical sight
@@ -2739,9 +2834,17 @@ router.post('/party_session/step', async (req, res) => {
       livePartySessionState.z
     );
 
-    const activeTrouble = livePartySessionState.activeStoryArc?.inciting_incident || "Local civic unrest.";
-    const currentBeat = livePartySessionState.activeStoryArc?.beats?.[(livePartySessionState.activeStoryArc?.active_phase || 1) - 1];
-    const currentObjective = currentBeat ? currentBeat.objective : "Investigate surroundings and act with full agency.";
+    const currentPhase = livePartySessionState.activeStoryArc?.active_phase || 1;
+    const currentBeat = livePartySessionState.activeStoryArc?.beats?.[currentPhase - 1];
+    const readOnlyStoryPoints = livePartySessionState.activeStoryArc ? {
+      arcId: livePartySessionState.activeStoryArc.arc_id,
+      hook: livePartySessionState.activeStoryArc.hookSummary || livePartySessionState.activeStoryArc.inciting_incident,
+      phase: currentPhase,
+      objective: currentBeat ? currentBeat.objective : livePartySessionState.activeStoryArc.inciting_incident,
+      discoveryMethod: currentBeat?.discovery_method,
+      spotlightedNpcs: livePartySessionState.activeStoryArc.spotlightedNpcs,
+      spotlightedProps: livePartySessionState.activeStoryArc.spotlightedProps
+    } : undefined;
 
     let dialogue = req.body?.dialogueOverride;
     let action = req.body?.actionOverride;
@@ -2752,9 +2855,9 @@ router.post('/party_session/step', async (req, res) => {
         activePropsList,
         activeNPCsList,
         tacticalSight,
-        activeTrouble,
-        currentObjective,
-        recentChronicle
+        livePartySessionState.openingScene,
+        recentChronicle,
+        livePartySessionState.locationTitle || realLayerData?.layer_name
       );
       if (!dialogue) dialogue = intent.dialogue;
       if (!action) action = intent.action;
@@ -2764,6 +2867,19 @@ router.post('/party_session/step', async (req, res) => {
     const declaredAction = action;
     const declaredDialogue = dialogue;
 
+    const currentRoundEntries = livePartySessionState.history.filter(h => h.round === livePartySessionState.round);
+    const otherSpeakersCount = new Set(currentRoundEntries.map(h => h.characterName).filter(n => n !== currentMember.name)).size;
+    const mentionedTargetId = Array.from(brutalGM.activeNPCs.values()).find(n =>
+      declaredAction.toLowerCase().includes(n.name.toLowerCase())
+    )?.id;
+    const alreadySpokenToTargetThisRound = Boolean(
+      mentionedTargetId && currentRoundEntries.some(h => h.resolvedIntent?.targetId === mentionedTargetId)
+    );
+    const gmRecentContext = [
+      ...(livePartySessionState.openingScene ? [`[GM Opening Scene]: ${livePartySessionState.openingScene}`] : []),
+      ...recentChronicle
+    ];
+
     // 3. Resolve through BrutalGameMaster (B.R.U.T.A.L. v5.0 dice math & grounded narration)
     const gmResult = await brutalGM.executeTurn({
       actionText: declaredAction,
@@ -2771,15 +2887,19 @@ router.post('/party_session/step', async (req, res) => {
       playerName: currentMember.name,
       playerSpecies: currentMember.species,
       spokenDialogue: declaredDialogue,
-      recentContext: recentChronicle,
+      recentContext: gmRecentContext,
       playerPos: currentMember.pos,
+      otherSpeakersCount,
+      alreadySpokenToTargetThisRound,
       playerStats: {
         stamina: currentMember.stamina,
         focus: currentMember.focus,
         composure: currentMember.composure,
         owed: currentMember.owed
       },
+      grid: gridArray,
       zLayer: livePartySessionState.z,
+      storyPoints: readOnlyStoryPoints,
       strictLlm: !isManualOverride
     });
 
@@ -2803,46 +2923,89 @@ router.post('/party_session/step', async (req, res) => {
       if (inj.spent) currentMember.spent = { ...inj.spent };
     }
 
-    // Systemic thread resolution via real physical entity state mutation
+    // Systemic tag & state write-back for ANY player choice + non-linear storyline evaluation
     let threadResolutionResult: ResolveThreadByPartyResult | null = null;
-    if (livePartySessionState.activeStoryArc?.thread_id && !livePartySessionState.activeStoryArc?.resolved && gmResult.success) {
-      const actLower = declaredAction.toLowerCase();
-      let targetDoran = Array.from(brutalGM.activeNPCs.values()).find(n => n.name.toLowerCase().includes("doran") || n.role.toLowerCase().includes("blacksmith"));
+    const actLower = declaredAction.toLowerCase();
+    const activeTick = Number((brutalGM.getActiveContext() as any)?.tick || 1);
 
-      if (targetDoran) {
-        if (actLower.includes("kill") || actLower.includes("stab") || actLower.includes("slay") || actLower.includes("execute") || actLower.includes("murder") || actLower.includes("throat")) {
-          targetDoran.alive = false;
-          targetDoran.hp = 0;
-          if (!targetDoran.tags.includes("#Dead")) targetDoran.tags.push("#Dead", "#Slain");
-          targetDoran.tags = targetDoran.tags.filter(t => !["#InCustody", "#Imprisoned"].includes(t));
-        } else if (actLower.includes("free") || actLower.includes("liberat") || actLower.includes("unlock") || actLower.includes("unchain") || actLower.includes("pick") || actLower.includes("pardon") || actLower.includes("release")) {
-          targetDoran.tags = targetDoran.tags.filter(t => !["#InCustody", "#Imprisoned"].includes(t));
-          if (!targetDoran.tags.includes("#RebelAlly")) targetDoran.tags.push("#RebelAlly", "#VindicatedArtisan");
-          targetDoran.disposition = (targetDoran.disposition || 0) + 3;
-        } else if (actLower.includes("flee") || actLower.includes("escape") || actLower.includes("smuggle") || actLower.includes("hills") || actLower.includes("wild")) {
-          targetDoran.tags = targetDoran.tags.filter(t => !["#InCustody", "#Imprisoned"].includes(t));
-          if (!targetDoran.tags.includes("#Fugitive")) targetDoran.tags.push("#Fugitive", "#InHiding");
-        }
+    // Resolve target NPC from intent or direct mention in declaredAction (never hard-coding a single NPC name)
+    const interactedNpc =
+      (gmResult.intent?.targetId && brutalGM.activeNPCs.get(gmResult.intent.targetId)) ||
+      Array.from(brutalGM.activeNPCs.values()).find((n) => {
+        const full = n.name.toLowerCase();
+        const first = full.split(/\s+/)[0] || "";
+        return actLower.includes(full) || (first.length >= 4 && actLower.includes(first));
+      });
 
-        // Persist NPC updates to sim_sector_layers
-        const npcsArray = Array.from(brutalGM.activeNPCs.values()).map(n => ({
-          ...n,
-          id: n.id,
-          name: n.name,
-          role: n.role,
-          disposition: n.disposition,
-          alive: n.alive,
-          hp: n.hp,
-          tags: n.tags,
-          foeStack: n.foeStack
-        }));
-        await pool.query(
-          `UPDATE sim_sector_layers SET npcs = $1 WHERE cell_id = $2 AND rx = $3 AND ry = $4 AND z_layer = $5`,
-          [JSON.stringify(npcsArray), livePartySessionState.cellId, livePartySessionState.rx, livePartySessionState.ry, livePartySessionState.z]
-        );
+    if (gmResult.success && interactedNpc) {
+      const rmNpcTags: string[] = [];
+      const addNpcTags: string[] = [];
+
+      if (/\b(kill|stab|slay|execute|murder|throat)\b/.test(actLower) || interactedNpc.hp <= 0 || !interactedNpc.alive) {
+        interactedNpc.alive = false;
+        interactedNpc.hp = 0;
+        rmNpcTags.push("#InCustody", "#Imprisoned", "#Brawling", "#Kidnapped");
+        addNpcTags.push("#Dead", "#Slain");
+      } else if (/\b(free|liberat|unlock|unchain|pick|pardon|release|rescue)\b/.test(actLower)) {
+        rmNpcTags.push("#InCustody", "#Imprisoned", "#Kidnapped");
+        addNpcTags.push("#RebelAlly", "#VindicatedArtisan");
+        interactedNpc.disposition = (interactedNpc.disposition || 0) + 3;
+      } else if (/\b(flee|escape|smuggle)\b/.test(actLower)) {
+        rmNpcTags.push("#InCustody", "#Imprisoned", "#Kidnapped");
+        addNpcTags.push("#Fugitive", "#InHiding");
+      } else if (/\b(arrest|detain|shackle|apprehend|turn in)\b/.test(actLower)) {
+        rmNpcTags.push("#Wanted", "#StolenGoods", "#Brawling");
+        addNpcTags.push("#InCustody");
+      } else if (/\b(repay|compensate|clear debt|hire|trade|deal|contract)\b/.test(actLower)) {
+        rmNpcTags.push("#InDebt", "#Robbed", "#Conned");
+        addNpcTags.push("#TradePartner");
+        interactedNpc.disposition = Math.min(2, (interactedNpc.disposition || 0) + 1);
+      } else if (/\b(help|heal|tend|comfort|aid)\b/.test(actLower)) {
+        rmNpcTags.push("#Bruised", "#Heartbroken", "#Shaken");
+        addNpcTags.push("#GoodSamaritan");
+        interactedNpc.disposition = Math.min(2, (interactedNpc.disposition || 0) + 1);
+      } else if (/\b(steal|pickpocket|rob|loot)\b/.test(actLower)) {
+        addNpcTags.push("#Robbed", ...withTagLifecycle(["#Shaken"], activeTick));
+        interactedNpc.disposition = Math.max(-2, (interactedNpc.disposition || 0) - 2);
       }
 
-      // Check systemic thread resolution based on real entity states
+      if (rmNpcTags.length > 0 || addNpcTags.length > 0) {
+        const expandedAdd = addNpcTags.flatMap((t) => (t.startsWith("@") ? [t] : withTagLifecycle([t], activeTick)));
+        interactedNpc.tags = applyInlineTagDelta(interactedNpc.tags || [], rmNpcTags, expandedAdd);
+
+        // Mirror citizen tag changes directly to population_demographics.traits so the next sim tick sees them
+        const refMatch = typeof interactedNpc.entity_ref === "string" ? /^citizen:(\d+)$/.exec(interactedNpc.entity_ref) : null;
+        const idMatch = /^npc_(?:citizen|ward|demographic)_(\d+)$/.exec(String(interactedNpc.id || ""));
+        const citId = Number(interactedNpc.citizenId || refMatch?.[1] || idMatch?.[1] || 0);
+        if (citId > 0) {
+          const curTrRes = await pool.query(`SELECT traits FROM population_demographics WHERE citizen_id = $1 LIMIT 1`, [citId]).catch(() => ({ rows: [] as any[] }));
+          const curTraits: string[] = Array.isArray(curTrRes.rows[0]?.traits) ? curTrRes.rows[0].traits.map(String) : [];
+          const nextTraits = applyInlineTagDelta(curTraits, rmNpcTags, expandedAdd);
+          await pool.query(`UPDATE population_demographics SET traits = $1::jsonb WHERE citizen_id = $2`, [JSON.stringify(nextTraits), citId]).catch(() => {});
+        }
+      }
+
+      // Persist active NPC updates to sim_sector_layers
+      const npcsArray = Array.from(brutalGM.activeNPCs.values()).map(n => ({
+        ...n,
+        id: n.id,
+        name: n.name,
+        role: n.role,
+        disposition: n.disposition,
+        alive: n.alive,
+        hp: n.hp,
+        composure: n.composure,
+        tags: n.tags,
+        foeStack: n.foeStack
+      }));
+      await pool.query(
+        `UPDATE sim_sector_layers SET npcs = $1 WHERE cell_id = $2 AND rx = $3 AND ry = $4 AND z_layer = $5`,
+        [JSON.stringify(npcsArray), livePartySessionState.cellId, livePartySessionState.rx, livePartySessionState.ry, livePartySessionState.z]
+      );
+    }
+
+    // Evaluate open world thread purely from real entity/tag state transitions (no arbitrary 3-keyword counter)
+    if (livePartySessionState.activeStoryArc?.thread_id && !livePartySessionState.activeStoryArc?.resolved && gmResult.success) {
       const threadRes = await pool.query(`SELECT * FROM sim_threads WHERE id = $1 LIMIT 1`, [livePartySessionState.activeStoryArc.thread_id]);
       if (threadRes.rows.length > 0) {
         const currentThread = threadRes.rows[0];
@@ -2850,27 +3013,31 @@ router.post('/party_session/step', async (req, res) => {
         const propsList = Array.from(brutalGM.activeProps.values());
         const evaluation = evaluateThreadState(currentThread, npcsList, propsList);
 
-        // Check keyword alignment between action and thread stakes/objective
-        const textToMatch = `${currentThread.question} ${currentThread.stakes}`.toLowerCase();
-        const actionTokens = actLower.split(/\W+/).filter((w: string) => w.length > 3);
-        const matchesObjective = actionTokens.some((tok: string) => textToMatch.includes(tok));
+        const threadActors = new Set<string>(Array.isArray(currentThread.actor_ids) ? currentThread.actor_ids.map(String) : []);
+        const touchedThreadActor = Boolean(
+          interactedNpc &&
+          (threadActors.size === 0 ||
+            (interactedNpc.entity_ref && threadActors.has(interactedNpc.entity_ref)) ||
+            threadActors.has(interactedNpc.id) ||
+            (interactedNpc.citizenId && threadActors.has(`citizen:${interactedNpc.citizenId}`)))
+        );
+        const npcVisTags = new Set(visibleTags(interactedNpc?.tags || []));
+        const decisiveTagOutcome =
+          touchedThreadActor &&
+          (interactedNpc?.alive === false ||
+            npcVisTags.has("#RebelAlly") ||
+            npcVisTags.has("#Fugitive") ||
+            npcVisTags.has("#InCustody") ||
+            npcVisTags.has("#TradePartner") ||
+            npcVisTags.has("#GoodSamaritan"));
 
-        if (matchesObjective && gmResult.success) {
-          livePartySessionState.activeStoryArc.decisiveSuccessCount =
-            (livePartySessionState.activeStoryArc.decisiveSuccessCount || 0) + 1;
-        }
-
-        const shouldResolve =
-          evaluation.isResolved ||
-          req.body?.resolveThread ||
-          (livePartySessionState.activeStoryArc.decisiveSuccessCount || 0) >= 3;
-
-        if (shouldResolve) {
+        if (evaluation.isResolved || decisiveTagOutcome || req.body?.resolveThread) {
+          livePartySessionState.activeStoryArc.decisiveSuccessCount = 3;
           const outcome = (evaluation.outcomeType !== 'UNRESOLVED' ? evaluation.outcomeType : 'SUCCESS') as 'SUCCESS' | 'FAILURE' | 'SABOTAGE';
           threadResolutionResult = await resolveThreadByParty(pool, {
             threadId: Number(currentThread.id),
             playerOutcome: outcome === 'FAILURE' || outcome === 'SABOTAGE' ? outcome : 'SUCCESS',
-            resolutionNarrative: `Party action resolved thread #${currentThread.id}: ${currentMember.name} performed "${declaredAction}". ${evaluation.resolutionNarrative || 'The party achieved decisive victory on this objective.'}`
+            resolutionNarrative: `Party action resolved thread #${currentThread.id}: ${currentMember.name} performed "${declaredAction}". ${evaluation.resolutionNarrative || 'The situation shifted decisively through real tag and entity state changes.'}`
           });
           livePartySessionState.activeStoryArc.resolved = true;
           livePartySessionState.activeStoryArc.resolution = threadResolutionResult.resolution;
@@ -2904,18 +3071,116 @@ router.post('/party_session/step', async (req, res) => {
       ];
     }
 
-    // Record turn in history
+    // Compute concrete local story & entity state diffs from this turn
+    const storyChanges: string[] = [];
+    for (const [id, prev] of beforeNpcSnap.entries()) {
+      const cur = brutalGM.activeNPCs.get(id);
+      if (!cur) continue;
+      if (prev.alive && cur.alive === false) {
+        storyChanges.push(`${cur.name} was defeated / slain`);
+      } else if ((cur.hp ?? 30) !== prev.hp) {
+        storyChanges.push(`${cur.name} HP ${prev.hp} → ${cur.hp}`);
+      }
+      if ((cur.disposition ?? 0) !== prev.disposition) {
+        storyChanges.push(`${cur.name} disposition ${prev.disposition} → ${cur.disposition}`);
+      }
+      if ((cur.composure ?? 12) !== prev.composure) {
+        storyChanges.push(`${cur.name} Composure ${prev.composure} → ${cur.composure}`);
+      }
+      const prevVis = visibleTags(prev.tags);
+      const addedTags = visibleTags(cur.tags || []).filter(t => !prevVis.includes(t));
+      if (addedTags.length > 0) {
+        storyChanges.push(`${cur.name} gained tag${addedTags.length > 1 ? 's' : ''}: ${addedTags.join(', ')}`);
+      }
+      const removedTags = prevVis.filter(t => !visibleTags(cur.tags || []).includes(t));
+      if (removedTags.length > 0) {
+        storyChanges.push(`${cur.name} cleared tag${removedTags.length > 1 ? 's' : ''}: ${removedTags.join(', ')}`);
+      }
+    }
+    for (const [id, prev] of beforePropSnap.entries()) {
+      const cur = brutalGM.activeProps.get(id);
+      if (!cur) continue;
+      const curTags = Array.from(cur.tags || []);
+      if ((cur.hp ?? 30) !== prev.hp) {
+        storyChanges.push(`${cur.name} HP ${prev.hp} → ${cur.hp}`);
+      }
+      const addedTags = curTags.filter(t => !prev.tags.includes(t));
+      if (addedTags.length > 0) {
+        storyChanges.push(`${cur.name} state: ${addedTags.join(', ')}`);
+      }
+    }
+    if (gmResult.lootAwarded) {
+      const parts = [
+        gmResult.lootAwarded.gold ? `+${gmResult.lootAwarded.gold}g` : "",
+        gmResult.lootAwarded.item ? gmResult.lootAwarded.item : ""
+      ].filter(Boolean);
+      if (parts.length > 0) storyChanges.push(`Looted: ${parts.join(', ')}`);
+    }
+    const afterDecisiveCount = livePartySessionState.activeStoryArc?.decisiveSuccessCount || 0;
+    if (afterDecisiveCount !== beforeDecisiveCount) {
+      storyChanges.push(`Story objective progress ${beforeDecisiveCount}/3 → ${afterDecisiveCount}/3`);
+    }
+    if (!beforeArcResolved && livePartySessionState.activeStoryArc?.resolved) {
+      storyChanges.push(`Story Arc RESOLVED: ${livePartySessionState.activeStoryArc.resolution || 'Completed'}`);
+    }
+    const afterThreads = await getOpenThreads(pool, livePartySessionState.cellId).catch(() => [] as any[]);
+    const afterById = new Map<number, any>(afterThreads.map((t: any) => [Number(t.id), t]));
+    for (const bt of beforeThreads) {
+      const at = afterById.get(Number(bt.id));
+      if (!at) {
+        storyChanges.push(`Thread #${bt.id} ("${bt.question}") closed / resolved`);
+      } else {
+        if (at.state !== bt.state) storyChanges.push(`Thread #${bt.id} state ${bt.state} → ${at.state}`);
+        if (Number(at.clock) !== Number(bt.clock)) storyChanges.push(`Thread #${bt.id} clock ${bt.clock} → ${at.clock}/${at.clock_max}`);
+      }
+    }
+    for (const at of afterThreads) {
+      if (!beforeThreads.some((bt: any) => Number(bt.id) === Number(at.id))) {
+        storyChanges.push(`New local thread opened: "${at.question}"`);
+      }
+    }
+
+    // Separate Story Director evaluation: advance plot beat if this turn meaningfully moved the story
+    if (!isManualOverride && !livePartySessionState.activeStoryArc?.resolved) {
+      const plotProgress = await evaluateStoryPlotProgress({
+        arc: livePartySessionState.activeStoryArc,
+        characterName: currentMember.name,
+        action: declaredAction,
+        narrative: gmResult.narrativeResponse,
+        success: Boolean(gmResult.success),
+        storyChanges
+      });
+      if (plotProgress.advancePhase && plotProgress.nextPhase && livePartySessionState.activeStoryArc) {
+        livePartySessionState.activeStoryArc.active_phase = plotProgress.nextPhase;
+        if (plotProgress.plotNote) storyChanges.push(plotProgress.plotNote);
+      }
+    }
+
+    // Record turn in history with full transparent GM + AI Player Table context
     const historyEntry: any = {
       round: livePartySessionState.round,
       turn: livePartySessionState.turnIndex + 1,
+      characterId: currentMember.id,
       characterName: currentMember.name,
       dialogue: declaredDialogue,
       action: declaredAction,
+      resolvedIntent: gmResult.intent,
+      systemLog: gmResult.systemLog,
       rollOutcome: gmResult.rollOutcome,
+      npcTargetName: gmResult.npcTargetName || null,
       npcDialogue: gmResult.dialogue || null,
       narrative: gmResult.narrativeResponse,
       success: gmResult.success,
-      threadResolution: threadResolutionResult
+      threadResolution: threadResolutionResult,
+      storyChanges,
+      aiContext: {
+        openingScene: livePartySessionState.openingScene,
+        tableFeed: recentChronicle.slice(-4),
+        tacticalSight,
+        visibleNpcs: activeNPCsList.slice(0, 8).map(n => `${n.name} (${n.role})`),
+        visibleProps: activePropsList.slice(0, 8).map(p => p.name),
+      },
+      gmContext: gmResult.gmContextSummary || null
     };
     livePartySessionState.history.push(historyEntry);
 
@@ -2976,6 +3241,7 @@ router.post('/party_session/step', async (req, res) => {
       sessionState: livePartySessionState,
       gmOutput: gmResult,
       threadResolution: threadResolutionResult,
+      openThreads: afterThreads,
       worldClock
     });
   } catch (err: any) {

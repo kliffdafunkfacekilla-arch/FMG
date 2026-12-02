@@ -36,7 +36,7 @@ import { runBackgroundDirectorAgent } from "./agents/backgroundDirector";
 import { backfillBlankPersonas } from "./agents/citizenPersonaHelper";
 import { initSpatialCache } from "./agents/agentMovementHelper";
 import { stepActiveRegions } from "../api/regionalRouter";
-import { DAYS_PER_MONTH } from "./canon/calendar.js";
+import { DAYS_PER_MONTH, DAYS_PER_YEAR } from "./canon/calendar.js";
 import { loadMarket } from "./macro/market/load.js";
 import { stepMarket } from "./macro/market/step.js";
 import { loadFactionCollapse } from "./macro/factionCollapse/load.js";
@@ -48,10 +48,12 @@ import { loadLives } from "./macro/lives/load.js";
 import { stepLives } from "./macro/lives/step.js";
 import { applyLives } from "./macro/lives/apply.js";
 import { stepReaper } from "./macro/reaper/step.js";
-import { runSeeded, seedSql, tickSeed } from "./rng.js";
+import { hashSeed, mulberry32, runSeeded, seedSql, tickSeed } from "./rng.js";
 import { recordHealthSnapshot } from "./health/worldHealth.js";
 import { loadAutonomousDrama } from "./macro/autonomousDrama/load.js";
 import { stepAutonomousDrama } from "./macro/autonomousDrama/step.js";
+import { loadTagCollisions, persistTagCollisionExtras } from "./macro/tagCollisions/load.js";
+import { stepTagCollisions } from "./macro/tagCollisions/step.js";
 import { advanceThreadClocks } from "./threads/threadEngine.js";
 import { advanceArcForThread } from "./threads/storyArcs.js";
 import { checkStoryEscalations, sweepStaleStorylines } from "./story/storylines.js";
@@ -304,6 +306,13 @@ async function runTick(): Promise<TickResult> {
                 const out = stepAutonomousDrama(snap);
                 for (const d of out.deltas) emit(d);
             });
+            await step('tagCollisions', async (emit) => {
+                const snap = await loadTagCollisions(client, tick, loreDate, cal.cruorbusPhase, cal.isShadowWeek);
+                const tagRng = mulberry32(hashSeed(`tagCollisions:${tick}`));
+                const out = stepTagCollisions(snap, { random: tagRng });
+                for (const d of out.deltas) emit(d);
+                await persistTagCollisionExtras(client, out, tick);
+            });
             await step('threadClocks', async () => {
                 const clocks = await advanceThreadClocks(client, tick, loreDate);
                 // With no party in play, a calm town (unrest < 50) carries an arc's beat itself, so arcs can
@@ -327,8 +336,9 @@ async function runTick(): Promise<TickResult> {
             // 10b. Named people live through the day: what it did to their town, age, ties, weddings, children, grief
             await step('lives', async () => {
                 const snap = await loadLives(client, tick);
-                const plan = stepLives(snap, Math.random);
-                await applyLives(client, plan, tick, loreDate, Math.random);
+                const livesRng = mulberry32(hashSeed(`${seed}:lives`));
+                const plan = stepLives(snap, livesRng);
+                await applyLives(client, plan, tick, loreDate, livesRng);
             });
 
             // 11. The Reaper: a burg with nobody left stays as a ruin, stripped of its agents and assets
@@ -344,7 +354,8 @@ async function runTick(): Promise<TickResult> {
             });
 
             // 12. Once a month keep a rolling buffer of ~25,000 MINOR and ~25,000 MAJOR events; CRITICAL lore stays forever,
-            // and prune world_deltas older than one canon month.
+            // prune world_deltas older than one canon month, and trim routine sim_life_events older than 2 canon years
+            // (life milestones: born, came_of_age, married, child_born, death stay forever).
             if (tick % DAYS_PER_MONTH === 0) {
                 await step('eventRetention', async () => {
                     await client.query(`
@@ -360,6 +371,13 @@ async function runTick(): Promise<TickResult> {
                         ), 0)
                     `);
                     await client.query(`DELETE FROM world_deltas WHERE tick < $1`, [tick - DAYS_PER_MONTH]);
+                    const lifeCutoff = tick - DAYS_PER_YEAR * 2;
+                    if (lifeCutoff > 0) {
+                        await client.query(
+                            `DELETE FROM sim_life_events WHERE tick < $1 AND kind = ANY($2::text[])`,
+                            [lifeCutoff, ['hunger', 'grief', 'survived_raid', 'friend', 'rival']]
+                        );
+                    }
                 });
             }
 

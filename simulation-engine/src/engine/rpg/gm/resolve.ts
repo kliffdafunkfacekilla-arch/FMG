@@ -55,6 +55,7 @@ export async function resolveTurnMechanics(params: {
   targetObj: TaggedObject | null;
   activeProps: Map<string, TaggedObject>;
   activeContext: SectorContext | null;
+  rng?: (() => number) | undefined;
   ops: ResolveMechanicsOps;
 }): Promise<GmMechanicsResult> {
   const {
@@ -71,6 +72,7 @@ export async function resolveTurnMechanics(params: {
     targetObj,
     activeProps,
     activeContext,
+    rng = Math.random,
     ops,
   } = params;
 
@@ -123,6 +125,38 @@ export async function resolveTurnMechanics(params: {
           },
           systemLog: `[SOCIAL: '${targetProp.name}' is an inanimate physical object. It does not respond to speech, bribes, or threats.]`,
           narrativeResponse: `${player.name} addresses ${targetProp.name}, but stone, iron, and silence offer no response.`,
+          activeBeat: ops.getActiveBeat(),
+          openThreads: [],
+          worldDelta: { propsDestroyed: [], npcsDefeated: [] }
+        },
+        playerRoll,
+        dcOrDefenderRoll: 10,
+        difference: -10,
+        hit: false,
+        injuryPoints: 0,
+        detailedRollOutcome: null,
+        propLooted: false,
+        xpGained: 0,
+        playerComposure,
+        systemLog: "",
+      };
+    }
+
+    if (!targetNPC) {
+      return {
+        earlyReturn: {
+          success: false,
+          intent,
+          rollOutcome: {
+            playerRoll,
+            playerStatVal,
+            dcOrDefenderRoll: 10,
+            difference: -10,
+            injuryPoints: 0,
+            hit: false
+          },
+          systemLog: `[SOCIAL: No matching living NPC in this sector was addressed ('${intent.targetName}'). Speak directly to a named person in the scene.]`,
+          narrativeResponse: `${player.name} calls out (${input.spokenDialogue ? `"${input.spokenDialogue}"` : intent.verb}), but no matching person steps forward to answer.`,
           activeBeat: ops.getActiveBeat(),
           openThreads: [],
           worldDelta: { propsDestroyed: [], npcsDefeated: [] }
@@ -346,15 +380,30 @@ export async function resolveTurnMechanics(params: {
 
       socialOutcomeNote = `${contestRes.composureDamage} Composure trauma dealt. Remaining Composure: ${remainingTargetComposure}/${maxTargetComposure}`;
       systemLog = contestRes.log;
+      detailedRollOutcome = {
+        attackerRoll: contestRes.attackerRoll,
+        attackerStatKey: intent.statUsed,
+        attackerStatVal: contestRes.attackerStatVal,
+        attackerMod: contestRes.attackerMod,
+        attackerTotal: contestRes.attackerTotal,
+        defenderRoll: contestRes.defenderRoll,
+        defenderStatKey: "willpower",
+        defenderStatVal: contestRes.defenderStatVal,
+        defenderMod: contestRes.defenderMod,
+        defenderTotal: contestRes.defenderTotal
+      };
     }
 
     socialDialogueRequest = {
+      speakerName: player.name,
       npcName,
       npcRole,
       npcFaction,
       targetNPC,
       targetFactionRep,
       actionText,
+      spokenDialogue: input.spokenDialogue,
+      recentContext: input.recentContext,
       hit,
       socialOutcomeNote,
       isMoraleBroken,
@@ -369,7 +418,7 @@ export async function resolveTurnMechanics(params: {
     if (hit && targetProp && targetProp.tags.has("locked")) {
       targetProp.tags.delete("locked");
       targetProp.tags.add("unlocked");
-      const foundGold = Math.floor(Math.random() * 30) + 15;
+      const foundGold = Math.floor(rng() * 30) + 15;
       let foundItem = "Smuggled Aetheric Draught";
       if (activeContext?.activeFlow) {
         foundItem = `${activeContext.activeFlow} Resonant Charm`;
@@ -591,13 +640,13 @@ export async function resolveTurnMechanics(params: {
         hit = difference >= 0;
 
         if (hit) {
-          const splashDmg = Math.max(0, Math.floor(Math.random() * 3));
+          const splashDmg = Math.max(0, Math.floor(rng() * 3));
           player.current_hp = Math.max(1, (Number(player.current_hp) || 14) - splashDmg);
           xpGained = 90;
           systemLog = `[NARROW FORD SPRINT | SUCCESS: Rolled ${totalRoll} vs DC ${narrowDC} | Braved the jagged chasm of ${flowInfo.name}! Sprinted across the narrow rock ford safely (took ${splashDmg} aether splash damage).]`;
           customNarrative = `You gauge the pulsating rhythm of ${flowInfo.name}, waiting for the chaotic flood to momentarily recede. With a desperate burst of speed, you sprint across the jagged stepping stones of the narrow ford! Roaring plumes of ${flowInfo.elementalPower} aether hiss around your boots and singe your cloak, but your footing holds true. You collapse onto the far bank, heart hammering in your chest, having successfully braved the primordial chokepoint!`;
         } else {
-          const chaosDmg = Math.floor((Math.random() * 8 + 8) * Math.max(1.0, flowInfo.currentSurge || 1.0));
+          const chaosDmg = Math.floor((rng() * 8 + 8) * Math.max(1.0, flowInfo.currentSurge || 1.0));
           player.current_hp = Math.max(0, (Number(player.current_hp) || 14) - chaosDmg);
           const mutation = await ops.applyPlayerChaosMutation(
             flowInfo.elementalPower,
@@ -631,7 +680,7 @@ export async function resolveTurnMechanics(params: {
       const isContainer = targetProp && (targetProp.tags.has("container") || targetProp.tags.has("cache") || targetProp.tags.has("chest"));
 
       if (hit && isCorpse) {
-        const foundGold = Math.floor(Math.random() * 15) + 5;
+        const foundGold = Math.floor(rng() * 15) + 5;
         player.gold = (player.gold || 0) + foundGold;
         const corpseInv = targetProp.inventory || [];
         player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
@@ -649,7 +698,7 @@ export async function resolveTurnMechanics(params: {
           systemLog = `[${intent.statUsed.toUpperCase()} SEARCH${toolBonusNotice}: ${totalRoll} vs DC ${dynamicDC} | SUCCESS: Searched ${targetProp.name}, found ${foundGold} Gold]`;
         }
       } else if (hit && isContainer) {
-        const foundGold = Math.floor(Math.random() * 25) + 12;
+        const foundGold = Math.floor(rng() * 25) + 12;
         player.gold = (player.gold || 0) + foundGold;
         player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
 
@@ -937,9 +986,9 @@ export async function resolveTurnMechanics(params: {
             targetNPC.alive = false;
             targetNPC.hp = 0;
             if (!targetNPC.tags.includes("#Dead")) targetNPC.tags.push("#Dead");
-            const lootGold = Math.floor(Math.random() * 25) + 15;
+            const lootGold = Math.floor(rng() * 25) + 15;
             player.gold = (player.gold || 0) + lootGold;
-            const droppedItem = Math.random() < 0.5 ? defWeapon.name : defArmor.name;
+            const droppedItem = rng() < 0.5 ? defWeapon.name : defArmor.name;
             player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
             player.inventory.push(droppedItem);
             lootAwarded = { gold: lootGold, item: droppedItem };
@@ -963,7 +1012,7 @@ export async function resolveTurnMechanics(params: {
           if (targetNPC.hp === 0) {
             targetNPC.alive = false;
             if (!targetNPC.tags.includes("#Dead")) targetNPC.tags.push("#Dead");
-            const lootGold = Math.floor(Math.random() * 40) + 30;
+            const lootGold = Math.floor(rng() * 40) + 30;
             player.gold = (player.gold || 0) + lootGold;
             player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
             player.inventory.push(defWeapon.name);

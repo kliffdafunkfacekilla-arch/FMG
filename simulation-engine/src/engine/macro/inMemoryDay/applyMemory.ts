@@ -1,3 +1,4 @@
+import { TOWN_PEOPLE_STATUSES } from "../../entities/ledgerReport.js";
 import type { Delta } from "../../deltas/types.js";
 import { chooseCitizens, citizenJitter, YEARLY_AGING, type Candidate, type RetireRequest } from "../../entities/citizens.js";
 import { planRetrainOps, takeProportional, type CohortKey } from "../../entities/population.js";
@@ -722,6 +723,22 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
       case "citizen.status": {
         const c = m.citizens.get(d.citizenId);
         if (c) {
+          const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
+          const wasInTown = townStatuses.has(c.allegianceStatus);
+          const isInTown = townStatuses.has(d.status);
+          const isNotable = c.unitSize === 1;
+          if (!isNotable && c.settlementId > 0 && wasInTown !== isInTown) {
+            applyCohortOpsInMemory(world, [{
+              burgId: c.settlementId,
+              species: c.species,
+              profession: c.profession,
+              ageBand: c.lifeStage,
+              sparkTier: c.sparkTier,
+              isNull: c.isNull,
+              allegiance: "CIVILIAN",
+              delta: isInTown ? c.unitSize : -c.unitSize,
+            }]);
+          }
           c.allegianceStatus = d.status;
           if (d.cause !== undefined) c.causeOfDeath = d.cause;
           if (d.motivation !== undefined) c.motivation = d.motivation;
@@ -732,6 +749,23 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
       case "citizen.move": {
         const c = m.citizens.get(d.citizenId);
         if (c) {
+          const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
+          const isNotable = c.unitSize === 1;
+          if (!isNotable && townStatuses.has(c.allegianceStatus) && c.settlementId !== d.settlementId) {
+            const base: CohortKey = {
+              burgId: c.settlementId,
+              species: c.species,
+              profession: c.profession,
+              ageBand: c.lifeStage,
+              sparkTier: c.sparkTier,
+              isNull: c.isNull,
+              allegiance: "CIVILIAN",
+            };
+            const ops: Array<CohortKey & { delta: number }> = [];
+            if (c.settlementId > 0) ops.push({ ...base, burgId: c.settlementId, delta: -c.unitSize });
+            if (d.settlementId > 0) ops.push({ ...base, burgId: d.settlementId, delta: c.unitSize });
+            if (ops.length > 0) applyCohortOpsInMemory(world, ops);
+          }
           c.settlementId = d.settlementId;
           c.homeCellId = d.homeCellId;
           counts.population_demographics = (counts.population_demographics || 0) + 1;
@@ -849,18 +883,35 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
         break;
       }
       case "tags.add": {
+        const markerPref = (t: string): string | null => {
+          if (!t.startsWith("@exp:") && !t.startsWith("@cd:")) return null;
+          const idx = t.lastIndexOf(":");
+          return idx > 4 ? t.slice(0, idx + 1) : null;
+        };
         if (d.target.kind === "cell" && (d.target.zLayer ?? 0) === 0) {
           let set = m.cellTags.get(d.target.cellId);
           if (!set) {
             set = new Set<string>();
             m.cellTags.set(d.target.cellId, set);
           }
-          for (const t of d.tags) set.add(t);
+          for (const t of d.tags) {
+            const pref = markerPref(t);
+            if (pref) {
+              for (const existing of Array.from(set)) {
+                if (existing.startsWith(pref)) set.delete(existing);
+              }
+            }
+            set.add(t);
+          }
           counts.sim_cell_tags = (counts.sim_cell_tags || 0) + 1;
         } else if (d.target.kind === "citizen") {
           const cit = m.citizens.get(d.target.citizenId);
           if (cit) {
             for (const t of d.tags) {
+              const pref = markerPref(t);
+              if (pref) {
+                cit.traits = cit.traits.filter((existing) => !existing.startsWith(pref));
+              }
               if (!cit.traits.includes(t)) cit.traits.push(t);
             }
             if (d.target.temper) cit.temper = d.target.temper;
@@ -874,10 +925,28 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
         if (d.target.kind === "cell" && (d.target.zLayer ?? 0) === 0) {
           const set = m.cellTags.get(d.target.cellId);
           if (set) {
-            for (const t of d.tags) set.delete(t);
+            for (const t of d.tags) {
+              set.delete(t);
+              if (t.startsWith("#")) {
+                const expPref = `@exp:${t}:`;
+                for (const existing of Array.from(set)) {
+                  if (existing.startsWith(expPref)) set.delete(existing);
+                }
+              }
+            }
             if (set.size === 0) m.cellTags.delete(d.target.cellId);
           }
           counts.sim_cell_tags = (counts.sim_cell_tags || 0) + 1;
+        } else if (d.target.kind === "citizen") {
+          const cit = m.citizens.get(d.target.citizenId);
+          if (cit) {
+            const rmSet = new Set(d.tags);
+            const expPrefs = d.tags.filter((t) => t.startsWith("#")).map((t) => `@exp:${t}:`);
+            cit.traits = cit.traits.filter(
+              (existing) => !rmSet.has(existing) && !expPrefs.some((pf) => existing.startsWith(pf))
+            );
+            counts.population_demographics = (counts.population_demographics || 0) + 1;
+          }
         }
         break;
       }

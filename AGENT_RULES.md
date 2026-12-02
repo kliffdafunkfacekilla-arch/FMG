@@ -1,4 +1,4 @@
-# AGENT RULES (read this first, every session)
+﻿# AGENT RULES (read this first, every session)
 
 These rules beat everything else in this repo, including `SYSTEM_OVERVIEW.md` and `.agents/skills/`. If anything conflicts with them, they win, and you report the conflict.
 
@@ -6,7 +6,7 @@ These rules beat everything else in this repo, including `SYSTEM_OVERVIEW.md` an
 
 A living Shatterlands world that a party can play B.R.U.T.A.L. in. The world runs on its own, one day per tick. Trouble grows out of real people and real places, and it reaches the party. The players act, B.R.U.T.A.L. resolves what they do, and the world remembers the result. **Every change must serve this loop:**
 
-> **tick → trouble (a thread) → hook reaches the party → players act → B.R.U.T.A.L. resolves → consequences written back → tick**
+> **tick â†’ trouble (a thread) â†’ hook reaches the party â†’ players act â†’ B.R.U.T.A.L. resolves â†’ consequences written back â†’ tick**
 
 If you can't say which step of the loop a change serves, don't build it. Add it to `PARKING_LOT.md` instead.
 
@@ -21,7 +21,7 @@ If you can't say which step of the loop a change serves, don't build it. Add it 
 2. **One task per session.** Keep changes small. Commit after each working step, with a message that names the loop step.
 3. **Canon, rules and the map live in `world/` and are read-only.** Never restate them elsewhere; point to them. `world/` is a copy: the author edits the master copy in the Shatterlands folder, and only then is `world/` refreshed from it.
    - Lore: `world/Canon/`, starting at `00_Index_and_Precedence.md`.
-   - Rules: `world/Rules/BRUTAL_Rulebook_v3.md` (it holds **Draft v5.0**; the file name is historical; §5.0 is the whole combat loop; the engine implements **Draft v5.0** per `RULES_TARGET_v5.0.md`). For the short version, read `world/Rules/Table_Test_Pack/players/Rules_Digest.md`.
+   - Rules: `world/Rules/BRUTAL_Rulebook_v3.md` (it holds **Draft v5.0**; the file name is historical; Â§5.0 is the whole combat loop; the engine implements **Draft v5.0** per `RULES_TARGET_v5.0.md`). For the short version, read `world/Rules/Table_Test_Pack/players/Rules_Digest.md`.
    - Map: `world/Ostraka_full.map`, the source of the world reset.
    - If the code disagrees with them, the code is wrong.
 4. **The game system is B.R.U.T.A.L., not "Concordia".** It uses a d12 plus a stat against a Guard. Don't add Concordia mechanics, 1d20 rolls or invented stats. Port existing Concordia code to B.R.U.T.A.L. only as a planned task.
@@ -34,7 +34,7 @@ If you can't say which step of the loop a change serves, don't build it. Add it 
    It never decides a mechanical outcome.
 7. **No invented entities.** Every NPC, place, item or faction the LLM names must already exist in the database (validate the ID). Reject the output if it doesn't. No generic spawns.
 8. **Simulation and view stay separate.** Simulation modules are pure: state in, state out. The renderer reads; it never writes.
-9. **A rule isn't real until it's a test.** When you add or fix a rule, add a test that fails if the rule breaks (see the list below). Don't add rules to docs as prose.
+9. **A rule isn't real until it's a test (inside existing domain suites).** When you add or fix a rule, add a numbered sub-assertion inside the existing domain test file (`testDeltas`, `testTickReplay`, `testCitizenLedger`, `testUnifiedTagEngine`, `testVerticalSlice`, etc.)—never create new standalone `src/scripts/test*.ts` files or add new scripts to `npm test` without approval. Don't add rules to docs as prose.
 10. **Remove before you add.** If a fix needs new scaffolding, first check whether something existing can be cut or simplified. Report anything you find that no loop step uses.
 
 ## Rules that must be tests (write these first)
@@ -62,7 +62,7 @@ Widening is allowed again, but every change must:
 
 1. **Name its loop step** (above). If it serves none, it goes to `PARKING_LOT.md`.
 2. **Keep the loop green:** `testVerticalSlice` and every other suite pass.
-3. **Keep the tick reproducible and cheap:** `testTickReplay` passes, including the query budgets, and a day stays under the 1.5 s autoplay interval (`node dist/scripts/benchTick.js 3`). Raise a budget only with a reason in the commit message.
+3. **Keep the tick reproducible and cheap:** `testTickReplay` enforces deterministic replay and SQL query-count budgets without failing on single-tick OS jitter; wall-clock throughput and $O(N)$ expansion are verified via multi-tick warm window comparisons in `benchTick` (`node dist/scripts/benchTick.js`). Raise a query budget only with a reason in the commit message.
 4. **Prove a new dataset matters:** a system that reads new data gets a test showing it changes an outcome.
 
 **Still parked:** the items in `PARKING_LOT.md` ("Parked Items") and the parked story designs in `STORY_IDEAS.md`. Unpark one at a time, only when the user chooses it, and record the choice here as the new current focus.

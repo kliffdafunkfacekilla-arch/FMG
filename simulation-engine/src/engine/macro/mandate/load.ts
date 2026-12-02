@@ -1,5 +1,5 @@
 import type { Db } from "../../deltas/types.js";
-import { promoteFromCohort } from "../../lod/promote.js";
+import { promoteBatchFromCohorts } from "../../lod/promote.js";
 import { sqlShuffle } from "../../rng.js";
 import { findNearestCell, getCellCoords, initSpatialCache } from "../../agents/agentMovementHelper.js";
 import type { CellPoint, GroveCoord } from "../shared/agentNav.js";
@@ -52,66 +52,79 @@ export async function resolveMandateRecruits(
   tick: number,
   chosenBurgs: MandateUnrestBurg[]
 ): Promise<MandateRecruitEntry[]> {
-  const out: MandateRecruitEntry[] = [];
-  for (const burg of chosenBurgs) {
-    const recruitRes = await client.query(
-      `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-       FROM population_demographics
-       WHERE settlement_id = $1
-         AND is_null = true
-         AND allegiance_status = 'CIVILIAN'
-       ORDER BY
-         CASE WHEN temper = 'VENGEFUL' THEN 1 WHEN temper = 'BITTER' THEN 2 WHEN temper = 'FANATICAL' THEN 3 ELSE 4 END,
-         ${sqlShuffle("citizen_id")}
-       LIMIT 1`,
-      [burg.burgId]
-    );
+  if (chosenBurgs.length === 0) return [];
+  const chosenIds = chosenBurgs.map((b) => b.burgId);
+  const existingByBurg = new Map<number, MandateRecruitCitizen>();
 
-    let citizen: MandateRecruitCitizen | null = recruitRes.rows[0]
-      ? {
-          dbCitizenId: Number(recruitRes.rows[0].citizen_id),
-          citizenName: String(recruitRes.rows[0].name),
-          profession: String(recruitRes.rows[0].profession),
-          species: String(recruitRes.rows[0].species),
-          sparkTier: String(recruitRes.rows[0].spark_tier || "NULL"),
-          temper: String(recruitRes.rows[0].temper || "VENGEFUL"),
-          instinct: String(recruitRes.rows[0].instinct || "WARY"),
-          motivation: String(recruitRes.rows[0].motivation || ""),
-        }
-      : null;
-
-    if (!citizen) {
-      const promoted = await promoteFromCohort(
-        client as any,
-        burg.burgId,
-        { ageBand: "ADULT", allegiance: "CIVILIAN", isNull: true },
-        `mandate:${tick}:${burg.burgId}`,
-        tick
-      );
-      if (promoted) {
-        const pr = await client.query(
-          `SELECT name, profession, species, spark_tier, temper, instinct, motivation
-           FROM population_demographics WHERE citizen_id = $1`,
-          [promoted.citizenId]
-        );
-        const row = pr.rows[0];
-        citizen = {
-          dbCitizenId: promoted.citizenId,
-          citizenName: String(row?.name || promoted.name),
-          profession: String(row?.profession || promoted.profession),
-          species: String(row?.species || promoted.species),
-          sparkTier: String(row?.spark_tier || promoted.sparkTier),
-          temper: String(row?.temper || "VENGEFUL"),
-          instinct: String(row?.instinct || "WARY"),
-          motivation: String(row?.motivation || `Bitter Null laborer of ${burg.name}`),
-        };
-        await client.query(`DELETE FROM promoted_slots WHERE citizen_id = $1`, [promoted.citizenId]);
-      }
-    }
-
-    out.push({ burg, citizen });
+  const recruitRes = await client.query(
+    `SELECT DISTINCT ON (p.settlement_id)
+            p.settlement_id, p.citizen_id, p.name, p.profession, p.species,
+            p.spark_tier, p.temper, p.instinct, p.motivation
+     FROM population_demographics p
+     WHERE p.settlement_id = ANY($1::int[])
+       AND p.is_null = true
+       AND p.allegiance_status = 'CIVILIAN'
+       AND p.life_stage IN ('ADULT', 'ELDER')
+       AND COALESCE(p.unit_size, 1) = 1
+       AND EXISTS (
+         SELECT 1 FROM entities e
+         WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
+       )
+       AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
+     ORDER BY p.settlement_id,
+       CASE WHEN p.temper = 'VENGEFUL' THEN 1 WHEN p.temper = 'BITTER' THEN 2 WHEN p.temper = 'FANATICAL' THEN 3 ELSE 4 END,
+       ${sqlShuffle("p.citizen_id")}`,
+    [chosenIds]
+  );
+  for (const r of recruitRes.rows) {
+    existingByBurg.set(Number(r.settlement_id), {
+      dbCitizenId: Number(r.citizen_id),
+      citizenName: String(r.name),
+      profession: String(r.profession),
+      species: String(r.species),
+      sparkTier: String(r.spark_tier || "NULL"),
+      temper: String(r.temper || "VENGEFUL"),
+      instinct: String(r.instinct || "WARY"),
+      motivation: String(r.motivation || ""),
+    });
   }
-  return out;
+
+  const missingBurgs = chosenBurgs.filter((b) => !existingByBurg.has(b.burgId));
+  if (missingBurgs.length > 0) {
+    const promotedList = await promoteBatchFromCohorts(
+      client as any,
+      missingBurgs.map((b) => ({
+        burgId: b.burgId,
+        cellId: b.cellId,
+        filter: { ageBand: "ADULT", allegiance: "CIVILIAN", isNull: true },
+        slotKey: `mandate:${tick}:${b.burgId}`,
+        permanent: true,
+        workplaceBurgName: b.name,
+        motivationOverride: `Bitter Null laborer of ${b.name}`,
+      })),
+      tick
+    );
+    for (let i = 0; i < missingBurgs.length; i++) {
+      const promoted = promotedList[i];
+      if (!promoted) continue;
+      const b = missingBurgs[i]!;
+      existingByBurg.set(b.burgId, {
+        dbCitizenId: promoted.citizenId,
+        citizenName: promoted.name,
+        profession: promoted.profession,
+        species: promoted.species,
+        sparkTier: promoted.sparkTier || "NULL",
+        temper: promoted.temper || "VENGEFUL",
+        instinct: promoted.instinct || "WARY",
+        motivation: promoted.motivation || `Bitter Null laborer of ${b.name}`,
+      });
+    }
+  }
+
+  return chosenBurgs.map((burg) => ({
+    burg,
+    citizen: existingByBurg.get(burg.burgId) ?? null,
+  }));
 }
 
 /**

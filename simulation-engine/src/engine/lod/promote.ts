@@ -26,6 +26,9 @@ export interface PromotedPersonResult {
   sparkTier: string;
   isNull: boolean;
   allegiance: string;
+  temper?: string | undefined;
+  instinct?: string | undefined;
+  motivation?: string | undefined;
   alreadyExisted: boolean;
   cohortKey: string;
 }
@@ -248,6 +251,7 @@ export interface PromoteBatchSpec {
   filter: PromoteFilter;
   slotKey: string;
   permanent?: boolean | undefined;
+  cellId?: number | null | undefined;
   birthplace?: string | undefined;
   motivationOverride?: string | undefined;
   workplaceBurgName?: string | undefined;
@@ -270,18 +274,21 @@ export async function promoteBatchFromCohorts(
   const cohortKeys = specs.map((s) => buildCohortFilterKey(s.filter));
   const tupleKeys = specs.map((s, i) => `${s.burgId}\0${cohortKeys[i]}\0${s.slotKey}`);
 
-  const slotCheckRes = await db.query(
-    `SELECT ps.burg_id, ps.cohort_key, ps.slot_key, ps.citizen_id, ps.entity_ref,
-            ps.species, ps.profession, ps.age_band, ps.spark_tier, ps.is_null, ps.allegiance, p.name
-     FROM promoted_slots ps
-     JOIN population_demographics p ON p.citizen_id = ps.citizen_id
-     JOIN (
-       SELECT unnest($1::int[]) AS burg_id,
-              unnest($2::text[]) AS cohort_key,
-              unnest($3::text[]) AS slot_key
-     ) req ON ps.burg_id = req.burg_id AND ps.cohort_key = req.cohort_key AND ps.slot_key = req.slot_key`,
-    [specs.map((s) => s.burgId), cohortKeys, specs.map((s) => s.slotKey)]
-  );
+  const slotCheckRes = specs.every((s) => s.permanent)
+    ? { rows: [] as any[] }
+    : await db.query(
+        `SELECT ps.burg_id, ps.cohort_key, ps.slot_key, ps.citizen_id, ps.entity_ref,
+                ps.species, ps.profession, ps.age_band, ps.spark_tier, ps.is_null, ps.allegiance,
+                p.name, p.temper, p.instinct, p.motivation
+         FROM promoted_slots ps
+         JOIN population_demographics p ON p.citizen_id = ps.citizen_id
+         JOIN (
+           SELECT unnest($1::int[]) AS burg_id,
+                  unnest($2::text[]) AS cohort_key,
+                  unnest($3::text[]) AS slot_key
+         ) req ON ps.burg_id = req.burg_id AND ps.cohort_key = req.cohort_key AND ps.slot_key = req.slot_key`,
+        [specs.map((s) => s.burgId), cohortKeys, specs.map((s) => s.slotKey)]
+      );
 
   const existingByTuple = new Map<string, PromotedPersonResult>();
   for (const s of slotCheckRes.rows) {
@@ -296,6 +303,9 @@ export async function promoteBatchFromCohorts(
       sparkTier: String(s.spark_tier),
       isNull: Boolean(s.is_null),
       allegiance: String(s.allegiance),
+      temper: s.temper ? String(s.temper) : undefined,
+      instinct: s.instinct ? String(s.instinct) : undefined,
+      motivation: s.motivation ? String(s.motivation) : undefined,
       alreadyExisted: true,
       cohortKey: String(s.cohort_key),
     });
@@ -350,16 +360,25 @@ export async function promoteBatchFromCohorts(
     });
   }
 
-  const metaRes = await db.query(
-    `SELECT burg_id, cell_id, name FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`,
-    [missingBurgs]
-  );
   const burgMeta = new Map<number, { cellId: number | null; name: string }>();
-  for (const r of metaRes.rows) {
-    burgMeta.set(Number(r.burg_id), {
-      cellId: r.cell_id !== null && r.cell_id !== undefined ? Number(r.cell_id) : null,
-      name: String(r.name || `Burg #${r.burg_id}`),
-    });
+  for (const i of missingIndices) {
+    const spec = specs[i]!;
+    if (spec.cellId !== undefined && spec.workplaceBurgName !== undefined && !burgMeta.has(spec.burgId)) {
+      burgMeta.set(spec.burgId, { cellId: spec.cellId, name: spec.workplaceBurgName });
+    }
+  }
+  const needMetaBurgs = missingBurgs.filter((bid) => !burgMeta.has(bid));
+  if (needMetaBurgs.length > 0) {
+    const metaRes = await db.query(
+      `SELECT burg_id, cell_id, name FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`,
+      [needMetaBurgs]
+    );
+    for (const r of metaRes.rows) {
+      burgMeta.set(Number(r.burg_id), {
+        cellId: r.cell_id !== null && r.cell_id !== undefined ? Number(r.cell_id) : null,
+        name: String(r.name || `Burg #${r.burg_id}`),
+      });
+    }
   }
 
   interface PendingInsert {
@@ -554,6 +573,9 @@ export async function promoteBatchFromCohorts(
       sparkTier: p.sparkTier,
       isNull: p.isNull,
       allegiance: p.storedAllegiance,
+      temper: p.temper,
+      instinct: p.instinct,
+      motivation: p.motivation,
       alreadyExisted: false,
       cohortKey: p.cohortKey,
     });

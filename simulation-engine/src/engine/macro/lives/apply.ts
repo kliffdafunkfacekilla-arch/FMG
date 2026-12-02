@@ -157,7 +157,7 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
 
   const lifeRows = plan.lifeEvents.map((e) => ({ ...e }));
 
-  // 4. Births (a few a day at most, so one insert each keeps the new ids exact).
+  // 4. Births (batched insert + batched parent social_links updates)
   if (plan.births.length > 0) {
     const fromChildren = plan.births.map((b) => ({
       burgId: b.burgId, species: b.cohort.species, profession: b.cohort.profession, ageBand: "CHILD",
@@ -166,43 +166,109 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
     await adjustCohortsBatch(db, fromChildren);
     // The named child is one of a child record's people.
     await shiftGroupRecords(db, fromChildren);
-    const entities = [];
+
+    const allParentIds = Array.from(new Set(plan.births.flatMap((b) => b.parentIds))).sort((a, b) => a - b);
+    const parentsRes = allParentIds.length > 0
+      ? await db.query(`SELECT citizen_id, name FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [allParentIds])
+      : { rows: [] };
+    const nameOf = new Map<number, string>(parentsRes.rows.map((r: any) => [Number(r.citizen_id), String(r.name)]));
+
+    const bBurgIds: number[] = [];
+    const bHomeCellIds: number[] = [];
+    const bNames: string[] = [];
+    const bProfs: string[] = [];
+    const bSpecies: string[] = [];
+    const bIsNulls: boolean[] = [];
+    const bSparkTiers: string[] = [];
+    const bAttunements: number[] = [];
+    const bChaosIdx: number[] = [];
+    const bTempers: string[] = [];
+    const bInstincts: string[] = [];
+    const bMotivations: string[] = [];
+    const bTraits: string[] = [];
+    const bLinks: string[] = [];
+    const bChildhoods: string[] = [];
+    const bBirthplaces: string[] = [];
+    const bWants: string[] = [];
+    const bFlaws: string[] = [];
+    const bLines: string[] = [];
+
     for (const b of plan.births) {
       const temper = TEMPERS[Math.floor(random() * TEMPERS.length)] || "CURIOUS";
       const instinct = INSTINCTS[Math.floor(random() * INSTINCTS.length)] || "CURIOUS";
       const motives = deriveCitizenMotives({ profession: b.cohort.profession, temper, instinct, allegiance_status: "CIVILIAN" } as any);
       const [pa, pb] = b.parentIds;
-      const parents = await db.query(`SELECT citizen_id, name FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [[pa, pb]]);
-      const nameOf = new Map<number, string>(parents.rows.map((r: any) => [Number(r.citizen_id), String(r.name)]));
-      const ins = await db.query(
-        `INSERT INTO population_demographics (
-           settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, attunement_level, chaos_attraction_index,
-           temper, instinct, motivation, traits, social_links, allegiance_status, unit_size, life_stage, age,
-           childhood_background, is_immigrant, birthplace, want, flaw, line_wont_cross
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, 'CIVILIAN', 1, 'CHILD', 0,
-                   $15, false, $16, $17, $18, $19)
-         RETURNING citizen_id`,
-        [
-          b.burgId, b.homeCellId, b.name, b.cohort.profession, b.species, b.cohort.isNull, b.cohort.sparkTier,
-          b.cohort.isNull ? 0 : 0.3, b.cohort.isNull ? 0 : 1.5, temper, instinct,
-          `Growing up in the household of ${nameOf.get(pa) || "their parents"}.`,
-          JSON.stringify([temper, instinct]),
-          JSON.stringify(b.parentIds.map((pid) => parentLink(pid, nameOf.get(pid) || "", tick))),
-          `Born at tick ${tick} to ${nameOf.get(pa) || "?"} and ${nameOf.get(pb) || "?"}.`,
-          String(b.burgId), motives.want, motives.flaw, motives.lineWontCross,
-        ]
-      );
-      const cid = Number(ins.rows[0].citizen_id);
+      bBurgIds.push(b.burgId);
+      bHomeCellIds.push(b.homeCellId);
+      bNames.push(b.name);
+      bProfs.push(b.cohort.profession);
+      bSpecies.push(b.species);
+      bIsNulls.push(b.cohort.isNull);
+      bSparkTiers.push(b.cohort.sparkTier);
+      bAttunements.push(b.cohort.isNull ? 0 : 0.3);
+      bChaosIdx.push(b.cohort.isNull ? 0 : 1.5);
+      bTempers.push(temper);
+      bInstincts.push(instinct);
+      bMotivations.push(`Growing up in the household of ${nameOf.get(pa) || "their parents"}.`);
+      bTraits.push(JSON.stringify([temper, instinct]));
+      bLinks.push(JSON.stringify(b.parentIds.map((pid) => parentLink(pid, nameOf.get(pid) || "", tick))));
+      bChildhoods.push(`Born at tick ${tick} to ${nameOf.get(pa) || "?"} and ${nameOf.get(pb) || "?"}.`);
+      bBirthplaces.push(String(b.burgId));
+      bWants.push(motives.want);
+      bFlaws.push(motives.flaw);
+      bLines.push(motives.lineWontCross);
+    }
+
+    const insRes = await db.query(
+      `INSERT INTO population_demographics (
+         settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, attunement_level, chaos_attraction_index,
+         temper, instinct, motivation, traits, social_links, allegiance_status, unit_size, life_stage, age,
+         childhood_background, is_immigrant, birthplace, want, flaw, line_wont_cross
+       )
+       SELECT
+         unnest($1::int[]), unnest($2::int[]), unnest($3::text[]), unnest($4::text[]), unnest($5::text[]),
+         unnest($6::boolean[]), unnest($7::text[]), unnest($8::real[]), unnest($9::real[]),
+         unnest($10::text[]), unnest($11::text[]), unnest($12::text[]), unnest($13::jsonb[]), unnest($14::jsonb[]),
+         'CIVILIAN', 1, 'CHILD', 0,
+         unnest($15::text[]), false, unnest($16::text[]), unnest($17::text[]), unnest($18::text[]), unnest($19::text[])
+       RETURNING citizen_id`,
+      [
+        bBurgIds, bHomeCellIds, bNames, bProfs, bSpecies, bIsNulls, bSparkTiers, bAttunements, bChaosIdx,
+        bTempers, bInstincts, bMotivations, bTraits, bLinks, bChildhoods, bBirthplaces, bWants, bFlaws, bLines,
+      ]
+    );
+
+    const entities = [];
+    const linksByParent = new Map<number, LifeLink[]>();
+    for (let i = 0; i < plan.births.length; i++) {
+      const b = plan.births[i]!;
+      const cid = Number(insRes.rows[i]!.citizen_id);
+      const [pa, pb] = b.parentIds;
       entities.push({
         ref: `citizen:${cid}`, kind: "person", name: b.name, alive: true, lod: "macro", cellId: b.homeCellId,
         sourceTable: "population_demographics", sourceId: String(cid), createdTick: tick,
       });
-      const childLink = { targetNpcId: `citizen:${cid}`, citizenId: cid, name: b.name, relation: "child", relationship: "child", trust: 0.9, since: tick };
-      await db.query(
-        `UPDATE population_demographics SET social_links = COALESCE(social_links, '[]'::jsonb) || $2::jsonb WHERE citizen_id = ANY($1::int[])`,
-        [[pa, pb], JSON.stringify([childLink])]
-      );
+      const childLink: LifeLink = {
+        targetNpcId: `citizen:${cid}`, citizenId: cid, name: b.name,
+        relation: "child", relationship: "child", trust: 0.9, since: tick,
+      };
+      for (const pid of [pa, pb]) {
+        let arr = linksByParent.get(pid);
+        if (!arr) { arr = []; linksByParent.set(pid, arr); }
+        arr.push(childLink);
+      }
       lifeRows.push({ citizenId: cid, kind: "born", text: `Born to ${nameOf.get(pa) || "?"} and ${nameOf.get(pb) || "?"}.`, otherCitizenId: pa, burgId: b.burgId });
+    }
+
+    if (linksByParent.size > 0) {
+      const pIds = Array.from(linksByParent.keys()).sort((a, b) => a - b);
+      await db.query(
+        `UPDATE population_demographics p
+         SET social_links = COALESCE(p.social_links, '[]'::jsonb) || v.links
+         FROM (SELECT unnest($1::int[]) AS citizen_id, unnest($2::jsonb[]) AS links) v
+         WHERE p.citizen_id = v.citizen_id`,
+        [pIds, pIds.map((pid) => JSON.stringify(linksByParent.get(pid)!))]
+      );
     }
     await upsertEntitiesBatch(db, entities as any);
   }

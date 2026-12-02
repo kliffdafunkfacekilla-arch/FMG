@@ -6,24 +6,90 @@ import type { TaggedObject } from "../TagMatrixEngine.js";
 import type { InjectedNPC } from "../WhatElseStoryEngine.js";
 import type { ActionCategory, ModelCaller, ParsedIntent, StrictModelCaller } from "./types.js";
 
+const TARGET_STOP_WORDS = new Set([
+  "the", "a", "an", "of", "in", "to", "for", "with", "on", "at", "from", "by", "about",
+  "this", "that", "here", "there", "near", "local", "old", "stone", "wooden", "iron",
+]);
+
+function resolveMatchedTarget(
+  actionText: string,
+  spokenDialogue: string | undefined,
+  activeProps: Map<string, TaggedObject>,
+  activeNPCs: Map<string, InjectedNPC>,
+  llmTargetId?: string
+): { id: string; name: string } | null {
+  const combinedLower = `${actionText || ""} ${spokenDialogue || ""}`.toLowerCase();
+  const textTokens = new Set(combinedLower.split(/[^a-z0-9']+/).filter((w) => w.length >= 3));
+  const allEntities: Array<{ id: string; name: string; role?: string }> = [
+    ...Array.from(activeNPCs.values()).map((n) => ({ id: n.id, name: n.name, role: n.role })),
+    ...Array.from(activeProps.values()).map((p) => ({ id: p.id, name: p.name })),
+  ];
+
+  // 1. Exact full-name substring or >=2 significant-token overlap
+  let bestMatch: { id: string; name: string; score: number } | null = null;
+  for (const ent of allEntities) {
+    const entLower = ent.name.toLowerCase();
+    if (entLower && combinedLower.includes(entLower)) {
+      const score = entLower.length + 100;
+      if (!bestMatch || score > bestMatch.score) bestMatch = { id: ent.id, name: ent.name, score };
+      continue;
+    }
+    const entTokens = entLower
+      .split(/[^a-z0-9']+/)
+      .filter((w) => w.length >= 3 && !TARGET_STOP_WORDS.has(w));
+    const overlap = entTokens.filter((t) => textTokens.has(t)).length;
+    if (overlap >= 2) {
+      const score = overlap * 10 - Math.abs(entTokens.length - overlap);
+      if (!bestMatch || score > bestMatch.score) bestMatch = { id: ent.id, name: ent.name, score };
+    }
+  }
+  if (bestMatch) return { id: bestMatch.id, name: bestMatch.name };
+
+  // 2. Valid LLM-selected target ID from available sector targets (handles pronouns/role references like "the guard")
+  if (llmTargetId) {
+    const npc = activeNPCs.get(llmTargetId);
+    if (npc) return { id: npc.id, name: npc.name };
+    const prop = activeProps.get(llmTargetId);
+    if (prop) return { id: prop.id, name: prop.name };
+  }
+
+  // 3. Single-token unique match on distinctive name/role words (>=4 chars) when unambiguous
+  const uniqueMatches = allEntities.filter((ent) => {
+    const tokens = `${ent.name} ${ent.role || ""}`
+      .toLowerCase()
+      .split(/[^a-z0-9']+/)
+      .filter((tok) => tok.length >= 4 && !TARGET_STOP_WORDS.has(tok));
+    return tokens.some((tok) => textTokens.has(tok));
+  });
+  if (uniqueMatches.length === 1) {
+    return { id: uniqueMatches[0]!.id, name: uniqueMatches[0]!.name };
+  }
+  return null;
+}
+
 export async function parsePlayerIntent(params: {
   actionText: string;
+  spokenDialogue?: string | undefined;
+  recentContext?: string[] | undefined;
   strictLlm: boolean;
   activeProps: Map<string, TaggedObject>;
   activeNPCs: Map<string, InjectedNPC>;
   callModel: ModelCaller;
   callModelStrict: StrictModelCaller;
 }): Promise<ParsedIntent> {
-  const { actionText, strictLlm, activeProps, activeNPCs, callModel, callModelStrict } = params;
+  const { actionText, spokenDialogue, recentContext, strictLlm, activeProps, activeNPCs, callModel, callModelStrict } = params;
   const text = String(actionText || "").trim();
   const availableTargets = [
     ...Array.from(activeProps.values()).map(p => ({ id: p.id, name: p.name, tags: Array.from(p.tags) })),
-    ...Array.from(activeNPCs.values()).map(n => ({ id: n.id, name: n.name, tags: n.tags }))
+    ...Array.from(activeNPCs.values()).map(n => ({ id: n.id, name: n.name, role: n.role, tags: n.tags }))
   ];
 
-  const prompt = `Available Sector Targets: ${JSON.stringify(availableTargets)}
-Player Action: "${text}"
-Parse the action into JSON. Output ONLY valid JSON with keys:
+  const recentNote = recentContext && recentContext.length > 0
+    ? `Recent Conversation/Actions:\n${recentContext.slice(-3).join("\n")}\n`
+    : "";
+  const prompt = `${recentNote}Available Sector Targets: ${JSON.stringify(availableTargets)}
+${spokenDialogue ? `Player Spoken Words: "${spokenDialogue}"\n` : ""}Player Action: "${text}"
+Parse the action into JSON. Pick the exact matching id from Available Sector Targets when acting on or speaking to someone/something there. Output ONLY valid JSON with keys:
 {
   "category": "COMBAT|MAGIC|SOCIAL|SUBTERFUGE|EXPLORATION|SURVIVAL",
   "verb": "SLASH|STAB|SMASH|CAST_FIRE|CAST_LIGHTNING|IGNITE|TALK|PERSUADE|INTIMIDATE|BRIBE|DECEIVE|SNEAK|PICK_LOCK|UNLOCK|INSPECT|SEARCH|REST|FORAGE|HARVEST|GATHER|HUNT|TRACK|FIELD_DRESS|BUTCHER|COOK|BREW|USE_ITEM",
@@ -48,36 +114,19 @@ Parse the action into JSON. Output ONLY valid JSON with keys:
       const isCombat = category === "COMBAT";
       const verb = (parsed.verb || "CUSTOM_CHECK").toUpperCase();
 
-      // Deterministically verify targetId against entities explicitly named in actionText
-      const lowerText = text.toLowerCase();
-      const textTokens = new Set(lowerText.split(/[^a-z0-9']+/).filter(w => w.length >= 3));
-      const allEntities: Array<{ id: string; name: string }> = [
-        ...Array.from(activeNPCs.values()).map(n => ({ id: n.id, name: n.name })),
-        ...Array.from(activeProps.values()).map(p => ({ id: p.id, name: p.name }))
-      ];
-      let bestMatch: { id: string; name: string; score: number } | null = null;
-      for (const ent of allEntities) {
-        const entLower = ent.name.toLowerCase();
-        if (lowerText.includes(entLower)) {
-          const score = entLower.length + 100;
-          if (!bestMatch || score > bestMatch.score) bestMatch = { ...ent, score };
-          continue;
-        }
-        const entTokens = entLower.split(/[^a-z0-9']+/).filter(w => w.length >= 3);
-        const overlap = entTokens.filter(t => textTokens.has(t)).length;
-        if (overlap >= 2) {
-          const score = overlap * 10 - Math.abs(entTokens.length - overlap);
-          if (!bestMatch || score > bestMatch.score) bestMatch = { ...ent, score };
-        }
-      }
+      const resolved = resolveMatchedTarget(
+        text,
+        spokenDialogue,
+        activeProps,
+        activeNPCs,
+        typeof parsed.targetId === "string" ? parsed.targetId : undefined
+      );
 
-      const resolvedTargetId = bestMatch ? bestMatch.id : "";
-      const resolvedTargetName = bestMatch ? bestMatch.name : "Surroundings";
       return {
         category,
         verb,
-        targetId: resolvedTargetId,
-        targetName: resolvedTargetName,
+        targetId: resolved ? resolved.id : "",
+        targetName: resolved ? resolved.name : "Surroundings",
         statUsed: parsed.statUsed || "intuition",
         isCombat
       };
@@ -91,7 +140,7 @@ Parse the action into JSON. Output ONLY valid JSON with keys:
   }
 
   // Heuristic Fallback
-  const lower = text.toLowerCase();
+  const lower = `${text} ${spokenDialogue || ""}`.toLowerCase();
   // The verb comes from what the player does, not who they address: blank out the names of people in the
   // scene first, or "I talk with Volf Grey-Pelt" reads as field-dressing a pelt. (`lower` keeps the names
   // for target matching below.)
@@ -189,17 +238,7 @@ Parse the action into JSON. Output ONLY valid JSON with keys:
     statUsed = hasWord("fly", "airship", "skyship") ? "logic" : (hasWord("leap", "jump", "dash", "sprint") ? "reflex" : "endurance");
   }
 
-  // Pick matching target ONLY if explicitly mentioned in action text (excluding stop-words)
-  const stopWords = new Set(["the", "a", "an", "of", "in", "to", "for", "with", "on", "at", "from", "by", "about"]);
-  let matchedTarget: any = null;
-  for (const t of availableTargets) {
-    const cleanName = t.name.toLowerCase().replace(/^(the|a|an)\s+/i, "").trim();
-    const tokens = cleanName.split(/\s+/).filter((tok: string) => tok.length > 2 && !stopWords.has(tok));
-    if (tokens.some((tok: string) => new RegExp(`\\b${tok}\\b`, "i").test(lower))) {
-      matchedTarget = t;
-      break;
-    }
-  }
+  const matchedTarget = resolveMatchedTarget(text, spokenDialogue, activeProps, activeNPCs);
 
   return {
     category,

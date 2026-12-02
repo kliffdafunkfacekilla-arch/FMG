@@ -315,7 +315,7 @@ export function stepCultists(
       }
 
       const isPriest = subRole === "Cult_Priest";
-      const doesDrain = isPriest ? random() < 0.35 : random() < 0.15;
+      const doesDrain = isPriest ? random() < 0.50 : random() < 0.25;
       const drainAmt = doesDrain ? (isPriest ? (random() < 0.5 ? 2 : 1) * sealDrainBonus : 1) : 0;
 
       if (targetGroveId && drainAmt > 0) {

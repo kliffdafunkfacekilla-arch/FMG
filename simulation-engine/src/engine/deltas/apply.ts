@@ -1,3 +1,5 @@
+import { adjustCohortsBatch, type CohortKey } from "../entities/population.js";
+import { TOWN_PEOPLE_STATUSES } from "../entities/ledgerReport.js";
 import { addCellTagsBatch, removeCellTagsBatch } from "../cellTags.js";
 import { markEntitiesDeadBatch, upsertEntitiesBatch, type UpsertEntityInput } from "../entities/registry.js";
 import { createThread } from "../threads/threadEngine.js";
@@ -160,6 +162,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const cellTagsByLayer = new Map<number, Array<{ cellId: number; tags: string[] }>>();
   const cellTagRemovesByLayer = new Map<number, Array<{ cellId: number; tags: string[] }>>();
   const citizenTags: Array<{ citizenId: number; tags: string[]; temper: string | null; motivation: string | null }> = [];
+  const citizenTagRemoves: Array<{ citizenId: number; tags: string[] }> = [];
   const citizenTagBurgs: Array<Extract<Delta, { kind: "citizen.tagBurg" }>> = [];
   const events: Array<Extract<Delta, { kind: "event.log" }>> = [];
   const threads: Array<Extract<Delta, { kind: "thread.open" }>> = [];
@@ -354,6 +357,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
           let list = cellTagRemovesByLayer.get(z);
           if (!list) { list = []; cellTagRemovesByLayer.set(z, list); }
           list.push({ cellId: d.target.cellId, tags: d.tags });
+        } else {
+          citizenTagRemoves.push({ citizenId: d.target.citizenId, tags: d.tags });
         }
         break;
       case "event.log":
@@ -1059,11 +1064,55 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   }
 
   // 6. population_demographics (statuses, moves, direct tags, burg-sampled tags)
+  const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
+  const statusCohortOps: Array<CohortKey & { delta: number }> = [];
+
   if (citizenStatuses.size > 0) {
     const ids = Array.from(citizenStatuses.keys()).sort((a, b) => a - b);
+    const prevRes = await db.query(
+      `SELECT p.citizen_id, p.settlement_id, COALESCE(p.species, '') AS species,
+              COALESCE(NULLIF(p.profession, ''), 'Commoner') AS profession,
+              COALESCE(NULLIF(p.life_stage, ''), 'ADULT') AS life_stage,
+              COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
+              COALESCE(p.is_null, true) AS is_null,
+              COALESCE(p.unit_size, 1)::int AS unit_size,
+              COALESCE(p.allegiance_status, 'CIVILIAN') AS allegiance_status,
+              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+       FROM population_demographics p
+       WHERE p.citizen_id = ANY($1::int[])`,
+      [ids]
+    );
+    for (const r of prevRes.rows) {
+      const cid = Number(r.citizen_id);
+      const next = citizenStatuses.get(cid);
+      if (!next || Boolean(r.notable) || !r.settlement_id) continue;
+      const oldStatus = String(r.allegiance_status);
+      const lifeStage = String(r.life_stage);
+      const unitSize = Math.max(1, Number(r.unit_size));
+      const willApply =
+        next.status === "DECEASED" ||
+        (lifeStage !== "CHILD" && (townStatuses.has(next.status) || unitSize <= 1));
+      if (!willApply) continue;
+
+      const wasInTown = townStatuses.has(oldStatus);
+      const isInTown = townStatuses.has(next.status);
+      if (wasInTown !== isInTown) {
+        statusCohortOps.push({
+          burgId: Number(r.settlement_id),
+          species: String(r.species),
+          profession: String(r.profession),
+          ageBand: lifeStage,
+          sparkTier: String(r.spark_tier),
+          isNull: Boolean(r.is_null),
+          allegiance: "CIVILIAN",
+          delta: isInTown ? unitSize : -unitSize,
+        });
+      }
+    }
+
     const res = await db.query(
       `UPDATE population_demographics p SET
-         allegiance_status = v.status,
+         allegiance_status = CASE WHEN v.status = 'DECEASED' OR (COALESCE(NULLIF(p.life_stage, ''), 'ADULT') <> 'CHILD' AND (v.status IN ('CIVILIAN', 'ON_CARAVAN', 'ON_VOYAGE', 'ON_EXPEDITION') OR COALESCE(p.unit_size, 1) <= 1)) THEN v.status ELSE p.allegiance_status END,
          cause_of_death = COALESCE(v.cause, p.cause_of_death),
          motivation = COALESCE(v.motivation, p.motivation)
        FROM (
@@ -1087,6 +1136,40 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
 
   if (citizenMoves.size > 0) {
     const ids = Array.from(citizenMoves.keys()).sort((a, b) => a - b);
+    const prevMoveRes = await db.query(
+      `SELECT p.citizen_id, p.settlement_id, COALESCE(p.species, '') AS species,
+              COALESCE(NULLIF(p.profession, ''), 'Commoner') AS profession,
+              COALESCE(NULLIF(p.life_stage, ''), 'ADULT') AS life_stage,
+              COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
+              COALESCE(p.is_null, true) AS is_null,
+              COALESCE(p.unit_size, 1)::int AS unit_size,
+              COALESCE(p.allegiance_status, 'CIVILIAN') AS allegiance_status,
+              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+       FROM population_demographics p
+       WHERE p.citizen_id = ANY($1::int[])`,
+      [ids]
+    );
+    for (const r of prevMoveRes.rows) {
+      const cid = Number(r.citizen_id);
+      const mv = citizenMoves.get(cid);
+      if (!mv || Boolean(r.notable)) continue;
+      const oldBurg = r.settlement_id !== null && r.settlement_id !== undefined ? Number(r.settlement_id) : 0;
+      const newBurg = mv.settlementId || 0;
+      if (oldBurg === newBurg || !townStatuses.has(String(r.allegiance_status))) continue;
+      const base: CohortKey = {
+        burgId: oldBurg,
+        species: String(r.species),
+        profession: String(r.profession),
+        ageBand: String(r.life_stage),
+        sparkTier: String(r.spark_tier),
+        isNull: Boolean(r.is_null),
+        allegiance: "CIVILIAN",
+      };
+      const unitSize = Math.max(1, Number(r.unit_size));
+      if (oldBurg > 0) statusCohortOps.push({ ...base, burgId: oldBurg, delta: -unitSize });
+      if (newBurg > 0) statusCohortOps.push({ ...base, burgId: newBurg, delta: unitSize });
+    }
+
     const res = await db.query(
       `UPDATE population_demographics p SET
          settlement_id = v.settlement_id,
@@ -1104,15 +1187,64 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     counts.population_demographics = (counts.population_demographics || 0) + (res.rowCount || 0);
   }
 
+  if (statusCohortOps.length > 0) {
+    await adjustCohortsBatch(db, statusCohortOps);
+  }
+
+  if (citizenTagRemoves.length > 0) {
+    const byCitRm = new Map<number, Set<string>>();
+    for (const rm of citizenTagRemoves) {
+      let s = byCitRm.get(rm.citizenId);
+      if (!s) {
+        s = new Set<string>();
+        byCitRm.set(rm.citizenId, s);
+      }
+      for (const t of rm.tags) s.add(t);
+    }
+    const rmIds = Array.from(byCitRm.keys()).sort((a, b) => a - b);
+    const rmTagJsons = rmIds.map((id) => JSON.stringify(Array.from(byCitRm.get(id)!)));
+    const rmPrefJsons = rmIds.map((id) =>
+      JSON.stringify(
+        Array.from(byCitRm.get(id)!)
+          .filter((t) => t.startsWith("#"))
+          .map((t) => `@exp:${t}:`)
+      )
+    );
+    const resRm = await db.query(
+      `UPDATE population_demographics p SET
+         traits = COALESCE((
+           SELECT jsonb_agg(e ORDER BY ord)
+           FROM jsonb_array_elements_text(COALESCE(p.traits, '[]'::jsonb)) WITH ORDINALITY AS x(e, ord)
+           WHERE NOT (v.rm_tags ? e)
+             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(v.rm_prefs) AS pf WHERE starts_with(e, pf))
+         ), '[]'::jsonb)
+       FROM (
+         SELECT unnest($1::int[]) AS citizen_id, unnest($2::jsonb[]) AS rm_tags, unnest($3::jsonb[]) AS rm_prefs
+       ) v
+       WHERE p.citizen_id = v.citizen_id`,
+      [rmIds, rmTagJsons, rmPrefJsons]
+    );
+    counts.population_demographics = (counts.population_demographics || 0) + (resRm.rowCount || 0);
+  }
+
   if (citizenTags.length > 0) {
-    const byCit = new Map<number, { tags: Set<string>; temper: string | null; motivation: string | null }>();
+    const markerPrefix = (tag: string): string | null => {
+      if (!tag.startsWith("@exp:") && !tag.startsWith("@cd:")) return null;
+      const idx = tag.lastIndexOf(":");
+      return idx > 4 ? tag.slice(0, idx + 1) : null;
+    };
+    const byCit = new Map<number, { plain: Set<string>; markers: Map<string, string>; temper: string | null; motivation: string | null }>();
     for (const ct of citizenTags) {
       let cur = byCit.get(ct.citizenId);
       if (!cur) {
-        cur = { tags: new Set<string>(), temper: ct.temper, motivation: ct.motivation };
+        cur = { plain: new Set<string>(), markers: new Map<string, string>(), temper: ct.temper, motivation: ct.motivation };
         byCit.set(ct.citizenId, cur);
       }
-      for (const t of ct.tags) cur.tags.add(t);
+      for (const t of ct.tags) {
+        const pref = markerPrefix(t);
+        if (pref) cur.markers.set(pref, t);
+        else cur.plain.add(t);
+      }
       if (ct.temper) cur.temper = ct.temper;
       if (ct.motivation) cur.motivation = ct.motivation;
     }
@@ -1122,7 +1254,8 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
          traits = (
            SELECT COALESCE(jsonb_agg(DISTINCT elem ORDER BY elem), '[]'::jsonb)
            FROM (
-             SELECT jsonb_array_elements_text(COALESCE(p.traits, '[]'::jsonb)) AS elem
+             SELECT elem FROM jsonb_array_elements_text(COALESCE(p.traits, '[]'::jsonb)) AS elem
+             WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(v.prefs) AS pf WHERE starts_with(elem, pf))
              UNION
              SELECT jsonb_array_elements_text(v.tags) AS elem
            ) t
@@ -1131,14 +1264,19 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
          motivation = COALESCE(v.motivation, p.motivation)
        FROM (
          SELECT unnest($1::int[]) AS citizen_id, unnest($2::jsonb[]) AS tags,
-                unnest($3::text[]) AS temper, unnest($4::text[]) AS motivation
+                unnest($3::text[]) AS temper, unnest($4::text[]) AS motivation,
+                unnest($5::jsonb[]) AS prefs
        ) v
        WHERE p.citizen_id = v.citizen_id`,
       [
         ids,
-        ids.map((id) => JSON.stringify(Array.from(byCit.get(id)!.tags))),
+        ids.map((id) => {
+          const c = byCit.get(id)!;
+          return JSON.stringify([...c.plain, ...c.markers.values()]);
+        }),
         ids.map((id) => byCit.get(id)!.temper),
         ids.map((id) => byCit.get(id)!.motivation),
+        ids.map((id) => JSON.stringify(Array.from(byCit.get(id)!.markers.keys()))),
       ]
     );
     counts.population_demographics = (counts.population_demographics || 0) + (res.rowCount || 0);

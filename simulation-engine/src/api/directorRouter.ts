@@ -14,6 +14,7 @@ import {
     commitDirectorMutations,
     generateStoryArc
 } from '../engine/rpg/directorBridge';
+import { resolveActivePlayerId } from '../engine/rpg/playerLookup';
 
 const directorRouter = Router();
 
@@ -116,7 +117,7 @@ directorRouter.post('/generate_arc', async (req: Request, res: Response): Promis
         const rx = targetSector?.rx !== undefined ? targetSector.rx : 50;
         const ry = targetSector?.ry !== undefined ? targetSector.ry : 50;
         const z = targetSector?.z !== undefined ? targetSector.z : 0;
-        const pId = playerId || 1;
+        const pId = await resolveActivePlayerId(pool, playerId);
 
         // 1. Synthesize input payload from living simulation state
         const inputPayload = await buildDirectorInputPayload(cellId, rx, ry, z, pId);

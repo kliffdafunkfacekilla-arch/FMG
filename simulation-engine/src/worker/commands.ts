@@ -90,8 +90,8 @@ export async function processPendingCommands(
     try {
       switch (kind) {
         case "start": {
-          const clock = await setClockRunning(db, true);
-          result = { ok: true, running: clock.running };
+          const clock = await setClockRunning(db, true, "live");
+          result = { ok: true, running: clock.running, mode: clock.mode };
           break;
         }
         case "stop": {

@@ -286,6 +286,7 @@ export function stepWardens(
     const picked = list[Math.floor(random() * list.length)];
     return picked ?? CONVERGENCE_SPIRE_CELL;
   };
+  const repairedGrovesThisTick = new Set<number>();
 
   for (const w of snap.wardens) {
     const age = yearEnded ? (w.ageTicks || 0) + 1 : w.ageTicks || 0;
@@ -515,9 +516,11 @@ export function stepWardens(
         if (moveResult.arrived || locCellId === targetCellId) {
           const cultsHere = cultistsByCell.get(locCellId) || [];
           const cultsBeforeCount = cultsHere.length;
+          let slainHere = 0;
 
           if (cultsBeforeCount > 0) {
-            const slayCount = Math.min(cultsBeforeCount, isEyelessElder ? 3 : 2);
+            const slayCount = Math.min(cultsBeforeCount, isEyelessElder ? 2 : 1);
+            slainHere = slayCount;
             const slainIds = cultsHere.slice(0, slayCount).map((c) => c.id);
             killCultists(slainIds, "warden_defends_seal");
             const weaponDesc = isEyelessElder ? "carved curved-blade sweeps" : "aether-sigil charges";
@@ -532,18 +535,24 @@ export function stepWardens(
             });
           }
 
-          const repairAmount = isEyelessElder ? 2 : 1;
+          const remainingCultists = Math.max(0, cultsBeforeCount - slainHere);
           let postSealStrength = 0;
           if (targetGroveId && groveById.has(targetGroveId)) {
             const curStr = groveStrengths.get(targetGroveId) ?? groveById.get(targetGroveId)!.sealStrength;
-            postSealStrength = Math.min(100, curStr + repairAmount);
-            groveStrengths.set(targetGroveId, postSealStrength);
-            groveDeltas.set(targetGroveId, (groveDeltas.get(targetGroveId) || 0) + repairAmount);
+            if (remainingCultists === 0 && !repairedGrovesThisTick.has(targetGroveId)) {
+              repairedGrovesThisTick.add(targetGroveId);
+              const repairAmount = isEyelessElder ? 2 : 1;
+              postSealStrength = Math.min(100, curStr + repairAmount);
+              groveStrengths.set(targetGroveId, postSealStrength);
+              groveDeltas.set(targetGroveId, (groveDeltas.get(targetGroveId) || 0) + repairAmount);
+            } else {
+              postSealStrength = curStr;
+            }
           }
 
           deltas.push({ kind: "cell.adjust", cellId: locCellId, ecoBlight: -1.5 });
 
-          if (postSealStrength >= 92 && cultsBeforeCount <= 1) {
+          if (postSealStrength >= 92 && remainingCultists === 0) {
             state = "PATROLLING_FLOW";
             targetCellId = null;
           }

@@ -6,6 +6,7 @@ import { facts, factTags } from '../facts/facts.js';
 import { mapNpcIdToEntityRef } from '../entities/refs.js';
 import { getEntityByRef } from '../entities/registry.js';
 import { buildStoryContext, renderStoryContext, type StoryContext } from '../story/context.js';
+import { resolveActivePlayerId } from './playerLookup.js';
 import { DEFAULT_SPECIES } from "../canon/species.js";
 import { STAT_WEAPON_GROUPS, STAT_ARMOR_GROUPS } from "./EquipmentRegistry.js";
 
@@ -239,9 +240,10 @@ export async function buildDirectorInputPayload(
     rx: number = 50,
     ry: number = 50,
     z: number = 0,
-    playerId: number = 1
+    playerId?: number
 ): Promise<DirectorInputPayload> {
-    const storyContext = await buildStoryContext(pool, { cellId, rx, ry, z }, { playerId });
+    const resolvedPlayerId = await resolveActivePlayerId(pool, playerId);
+    const storyContext = await buildStoryContext(pool, { cellId, rx, ry, z }, { playerId: resolvedPlayerId });
     const burgRes = await pool.query(
         `SELECT b.*, f.name AS faction_name
          FROM sim_burg_economy b

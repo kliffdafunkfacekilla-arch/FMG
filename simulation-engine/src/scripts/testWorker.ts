@@ -100,6 +100,15 @@ async function testWorkerInIsolation() {
     await processPendingCommands(pool, () => runTrackedWorkerTick(pool));
     assert.equal((await readWorldClock(pool)).mode, "session");
 
+    // Autoplay start recovers from an orphaned session mode back to live
+    await enqueueCommand(pool, "start");
+    await processPendingCommands(pool, () => runTrackedWorkerTick(pool));
+    let recovered = await readWorldClock(pool);
+    assert.equal(recovered.running, true);
+    assert.equal(recovered.mode, "live", "start command should reset session mode back to live");
+    await enqueueCommand(pool, "session_open");
+    await processPendingCommands(pool, () => runTrackedWorkerTick(pool));
+
     await enqueueCommand(pool, "advance_time", { minutes: 480 });
     await processPendingCommands(pool, () => runTrackedWorkerTick(pool));
     let cSession = await readWorldClock(pool);

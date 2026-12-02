@@ -31,34 +31,60 @@ export async function ensureCellTagsTable(db: Db): Promise<void> {
 
 export const CELL_TAGS_TABLE_SQL = TABLE_SQL;
 
-/** Adds tags to a cell (deduplicated). */
+function inlineMarkerPrefix(tag: string): string | null {
+  if (!tag.startsWith("@exp:") && !tag.startsWith("@cd:")) return null;
+  const idx = tag.lastIndexOf(":");
+  return idx > 4 ? tag.slice(0, idx + 1) : null;
+}
+
+/** Adds tags to a cell (deduplicated, with inline @exp:/@cd: marker refresh). */
 export async function addCellTags(db: Db, cellId: number, tags: string[], zLayer = 0): Promise<void> {
   if (!tags.length) return;
   await ensureCellTagsTable(db);
-  const tagsJson = JSON.stringify(tags);
+  const prefixes = Array.from(new Set(tags.map(inlineMarkerPrefix).filter((p): p is string => Boolean(p))));
+  const deduped = filterSupersededMarkers(tags);
+  const tagsJson = JSON.stringify(deduped);
+  const prefixesJson = JSON.stringify(prefixes);
   await db.query(
     `INSERT INTO sim_cell_tags (cell_id, z_layer, tags) VALUES ($1, $2, $3::jsonb)
      ON CONFLICT (cell_id, z_layer) DO UPDATE SET tags = (
-       SELECT COALESCE(jsonb_agg(DISTINCT e), '[]'::jsonb) FROM (
-         SELECT jsonb_array_elements_text(sim_cell_tags.tags) AS e
+       SELECT COALESCE(jsonb_agg(DISTINCT e ORDER BY e), '[]'::jsonb) FROM (
+         SELECT e FROM jsonb_array_elements_text(sim_cell_tags.tags) AS e
+         WHERE NOT EXISTS (
+           SELECT 1 FROM jsonb_array_elements_text($4::jsonb) AS p WHERE starts_with(e, p)
+         )
          UNION SELECT jsonb_array_elements_text(EXCLUDED.tags)
        ) t
      )`,
-    [cellId, zLayer, tagsJson]
+    [cellId, zLayer, tagsJson, prefixesJson]
   );
   await db.query(
     `UPDATE sim_sector_layers SET features = jsonb_set(
        COALESCE(features, '{}'::jsonb), '{environmental_tags}',
-       (SELECT COALESCE(jsonb_agg(DISTINCT e), '[]'::jsonb) FROM (
-          SELECT jsonb_array_elements_text(COALESCE(features->'environmental_tags', '[]'::jsonb)) AS e
+       (SELECT COALESCE(jsonb_agg(DISTINCT e ORDER BY e), '[]'::jsonb) FROM (
+          SELECT e FROM jsonb_array_elements_text(COALESCE(features->'environmental_tags', '[]'::jsonb)) AS e
+          WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text($4::jsonb) AS p WHERE starts_with(e, p)
+          )
           UNION SELECT jsonb_array_elements_text($1::jsonb)
        ) t))
      WHERE cell_id = $2 AND z_layer = $3`,
-    [tagsJson, cellId, zLayer]
+    [tagsJson, cellId, zLayer, prefixesJson]
   );
 }
 
-/** Adds tags to many cells in two bulk queries (deduplicated per cell). */
+function filterSupersededMarkers(tags: Iterable<string>): string[] {
+  const byPrefix = new Map<string, string>();
+  const plain = new Set<string>();
+  for (const t of tags) {
+    const p = inlineMarkerPrefix(t);
+    if (p) byPrefix.set(p, t);
+    else plain.add(t);
+  }
+  return [...plain, ...byPrefix.values()];
+}
+
+/** Adds tags to many cells in two bulk queries (deduplicated per cell, refreshing @exp:/@cd: markers). */
 export async function addCellTagsBatch(
   db: Db,
   entries: Array<{ cellId: number; tags: string[] }>,
@@ -66,41 +92,54 @@ export async function addCellTagsBatch(
 ): Promise<void> {
   if (!entries.length) return;
   await ensureCellTagsTable(db);
-  const byCell = new Map<number, Set<string>>();
+  const byCell = new Map<number, string[]>();
   for (const e of entries) {
     if (!e.tags.length) continue;
-    let set = byCell.get(e.cellId);
-    if (!set) {
-      set = new Set<string>();
-      byCell.set(e.cellId, set);
+    let list = byCell.get(e.cellId);
+    if (!list) {
+      list = [];
+      byCell.set(e.cellId, list);
     }
-    for (const t of e.tags) set.add(t);
+    list.push(...e.tags);
   }
   if (byCell.size === 0) return;
   const cellIds = Array.from(byCell.keys()).sort((a, b) => a - b);
-  const tagJsons = cellIds.map((cid) => JSON.stringify(Array.from(byCell.get(cid)!)));
+  const tagJsons = cellIds.map((cid) => JSON.stringify(filterSupersededMarkers(byCell.get(cid)!)));
+  const prefixJsons = cellIds.map((cid) => {
+    const prefixes = Array.from(new Set(byCell.get(cid)!.map(inlineMarkerPrefix).filter((p): p is string => Boolean(p))));
+    return JSON.stringify(prefixes);
+  });
   await db.query(
     `INSERT INTO sim_cell_tags (cell_id, z_layer, tags)
      SELECT v.cell_id, $2::int, v.tags
      FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS tags) v
      ON CONFLICT (cell_id, z_layer) DO UPDATE SET tags = (
        SELECT COALESCE(jsonb_agg(DISTINCT e ORDER BY e), '[]'::jsonb) FROM (
-         SELECT jsonb_array_elements_text(sim_cell_tags.tags) AS e
+         SELECT e FROM jsonb_array_elements_text(sim_cell_tags.tags) AS e
+         WHERE NOT EXISTS (
+           SELECT 1 FROM (
+             SELECT unnest($1::int[]) AS cid, unnest($4::jsonb[]) AS prefs
+           ) px, jsonb_array_elements_text(px.prefs) AS p
+           WHERE px.cid = sim_cell_tags.cell_id AND starts_with(e, p)
+         )
          UNION SELECT jsonb_array_elements_text(EXCLUDED.tags)
        ) t
      )`,
-    [cellIds, zLayer, tagJsons]
+    [cellIds, zLayer, tagJsons, prefixJsons]
   );
   await db.query(
     `UPDATE sim_sector_layers AS s SET features = jsonb_set(
        COALESCE(s.features, '{}'::jsonb), '{environmental_tags}',
        (SELECT COALESCE(jsonb_agg(DISTINCT e ORDER BY e), '[]'::jsonb) FROM (
-          SELECT jsonb_array_elements_text(COALESCE(s.features->'environmental_tags', '[]'::jsonb)) AS e
+          SELECT e FROM jsonb_array_elements_text(COALESCE(s.features->'environmental_tags', '[]'::jsonb)) AS e
+          WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(v.prefs) AS p WHERE starts_with(e, p)
+          )
           UNION SELECT jsonb_array_elements_text(v.tags)
        ) t))
-     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS tags) v
+     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS tags, unnest($4::jsonb[]) AS prefs) v
      WHERE s.cell_id = v.cell_id AND s.z_layer = $2::int`,
-    [cellIds, zLayer, tagJsons]
+    [cellIds, zLayer, tagJsons, prefixJsons]
   );
 }
 
@@ -125,18 +164,25 @@ export async function removeCellTagsBatch(
   if (byCell.size === 0) return;
   const cellIds = Array.from(byCell.keys()).sort((a, b) => a - b);
   const tagJsons = cellIds.map((cid) => JSON.stringify(Array.from(byCell.get(cid)!)));
+  const expPrefixes = cellIds.map((cid) =>
+    JSON.stringify(
+      Array.from(byCell.get(cid)!)
+        .filter((t) => t.startsWith("#"))
+        .map((t) => `@exp:${t}:`)
+    )
+  );
   await db.query(
     `UPDATE sim_cell_tags AS t
      SET tags = COALESCE((
        SELECT jsonb_agg(e ORDER BY ord)
        FROM jsonb_array_elements_text(t.tags) WITH ORDINALITY AS x(e, ord)
        WHERE NOT (v.rm_tags ? e)
+         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(v.rm_prefs) AS p WHERE starts_with(e, p))
      ), '[]'::jsonb)
-     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS rm_tags) v
+     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS rm_tags, unnest($4::jsonb[]) AS rm_prefs) v
      WHERE t.cell_id = v.cell_id
-       AND t.z_layer = $2::int
-       AND t.tags ?| ARRAY(SELECT jsonb_array_elements_text(v.rm_tags))`,
-    [cellIds, zLayer, tagJsons]
+       AND t.z_layer = $2::int`,
+    [cellIds, zLayer, tagJsons, expPrefixes]
   );
   await db.query(
     `UPDATE sim_sector_layers AS s
@@ -146,13 +192,13 @@ export async function removeCellTagsBatch(
          SELECT jsonb_agg(e ORDER BY ord)
          FROM jsonb_array_elements_text(COALESCE(s.features->'environmental_tags', '[]'::jsonb)) WITH ORDINALITY AS x(e, ord)
          WHERE NOT (v.rm_tags ? e)
+           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(v.rm_prefs) AS p WHERE starts_with(e, p))
        ), '[]'::jsonb)
      )
-     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS rm_tags) v
+     FROM (SELECT unnest($1::int[]) AS cell_id, unnest($3::jsonb[]) AS rm_tags, unnest($4::jsonb[]) AS rm_prefs) v
      WHERE s.cell_id = v.cell_id
-       AND s.z_layer = $2::int
-       AND COALESCE(s.features->'environmental_tags', '[]'::jsonb) ?| ARRAY(SELECT jsonb_array_elements_text(v.rm_tags))`,
-    [cellIds, zLayer, tagJsons]
+       AND s.z_layer = $2::int`,
+    [cellIds, zLayer, tagJsons, expPrefixes]
   );
 }
 

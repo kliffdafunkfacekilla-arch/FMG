@@ -61,10 +61,10 @@ const HOST = process.env.HOST || '127.0.0.1';
 let httpServer: ReturnType<typeof app.listen> | null = null;
 
 async function startServer() {
-  // Ensure schema and tables are ready before serving requests.
-  await ensureCellTagsTable(pool).catch((e) => console.error(`[db] Could not ensure sim_cell_tags: ${e.message}`));
-  await ensureArcTable(pool).catch((e) => console.error(`[db] Could not ensure sim_story_arcs: ${e.message}`));
-  await migrate(pool).catch((e) => console.error(`[db] Could not run database migrations: ${e.message}`));
+  // Ensure schema and tables are ready before serving requests; fail fast on broken DB state.
+  await ensureCellTagsTable(pool);
+  await ensureArcTable(pool);
+  await migrate(pool);
   httpServer = app.listen(PORT, HOST, () => {
     console.log(`Simulation Engine Server running on http://${HOST}:${PORT}`);
   });

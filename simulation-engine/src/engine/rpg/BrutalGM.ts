@@ -13,6 +13,7 @@ import { SHADOWFALL_MONTH, isChaosPeak } from "../canon/calendar.js";
  */
 
 import { ollamaGenerate, ollamaGenerateStrict, llmDisabled } from "../llm.js";
+import { hashSeed, mulberry32 } from "../rng.js";
 import { promoteFromCohort } from "../lod/promote.js";
 import { attachLivesToNpcs } from "../entities/lifeStory.js";
 import { Pool } from "pg";
@@ -48,7 +49,7 @@ import { generateChaosSurge } from "./chaosSurgeEngine.js";
 import { getOpenThreads } from "../threads/threadEngine.js";
 import { parsePlayerIntent } from "./gm/intent.js";
 import { resolveTurnMechanics } from "./gm/resolve.js";
-import { generateTacticalVisualSight, synthesizeNpcDialogue, synthesizeTurnNarration } from "./gm/narrate.js";
+import { generateTacticalVisualSight, synthesizeNpcDialogue, synthesizeOpeningScene, synthesizeTurnNarration } from "./gm/narrate.js";
 import { applyTurnConsequences, recordTurnMemory } from "./gm/consequences.js";
 import type { ActionCategory, ActionInput, GMResolutionOutput, ParsedIntent } from "./gm/types.js";
 import { DEFAULT_SPECIES } from "../canon/species.js";
@@ -75,6 +76,10 @@ export class BrutalGameMaster {
 
   public getStoryEngine(): WhatElseStoryEngine {
     return this.storyEngine;
+  }
+
+  public getActiveContext(): SectorContext | null {
+    return this.activeContext;
   }
 
   /**
@@ -195,6 +200,50 @@ export class BrutalGameMaster {
         infrastructureMask: 0,
       };
     }
+  }
+
+  /**
+   * Hydrates `activeContext` with real DB telemetry (burg economy, calendar/flow phase)
+   * for tactical party sessions without clearing preloaded `activeProps` or `activeNPCs`.
+   */
+  public async hydrateTileContext(cellId: number, rx: number, ry: number, z: number = 0): Promise<void> {
+    this.setTileContext(cellId, rx, ry, z);
+    const ctx = this.activeContext!;
+    try {
+      const calRes = await this.pool.query(
+        "SELECT tick, month, moon_phase, active_flow, dragon_domain, is_shadow_week FROM sim_calendar ORDER BY tick DESC LIMIT 1"
+      );
+      if (calRes.rows.length > 0) {
+        const cal = calRes.rows[0];
+        ctx.activeFlow = cal.active_flow;
+        ctx.dragonDomain = cal.dragon_domain;
+        ctx.moonPhase = cal.moon_phase;
+        (ctx as any).tick = Number(cal.tick || 1);
+        if (cal.month === SHADOWFALL_MONTH || cal.is_shadow_week || isChaosPeak(cal.moon_phase)) {
+          ctx.chaosRadiation = Math.max(ctx.chaosRadiation || 0, 0.85);
+          (ctx as any).isEclipse = true;
+        }
+      }
+    } catch {}
+    try {
+      const burgRes = await this.pool.query(
+        `SELECT b.burg_id, b.cell_id, b.name, b.food, b.wealth, b.unrest, b.crime_rate
+         FROM sim_burg_economy b
+         ORDER BY cell_dist2(b.cell_id, $1) ASC LIMIT 1`,
+        [cellId]
+      );
+      const nearest = burgRes.rows[0];
+      if (nearest) {
+        const isLocalBurg = Number(nearest.cell_id) === cellId;
+        (ctx as any).nearestBurg = nearest.name;
+        if (isLocalBurg) {
+          (ctx as any).burgName = nearest.name;
+          (ctx as any).burg = nearest;
+        }
+        ctx.crimeRate = Number(nearest.crime_rate) || 0;
+        ctx.isFamine = Number(nearest.food) < 60 || Number(nearest.unrest) > 40;
+      }
+    } catch {}
   }
 
   public clearPlayerInjuryStates(): void {
@@ -354,7 +403,8 @@ export class BrutalGameMaster {
         this.activeProps.set(anomalyProp.id, anomalyProp);
 
         // Real Citizen Persona Encounter: Cultists, Wardens, or Mandate of the Chain
-        if (Math.random() < 0.55 && !persistedNPCs.some(n => n.role.includes("Cultist") || n.role.includes("Warden") || n.role.includes("Mandate"))) {
+        const encounterRng = mulberry32(hashSeed(`sector_enc:${cellId}:${rx}:${ry}:${context.z ?? 0}:${tick || 1}`));
+        if (encounterRng() < 0.55 && !persistedNPCs.some(n => n.role.includes("Cultist") || n.role.includes("Warden") || n.role.includes("Mandate"))) {
           // Check if an actual tracked sim_agent is at this cell
           const liveAgentRes = await this.pool.query(
             `SELECT id, name, citizen_name, profession, species, spark_tier,
@@ -786,9 +836,15 @@ Return ONLY valid JSON matching this schema:
    * COMPONENT 1: INTENT & TARGET PARSER
    * Translates natural language into structured category, verb, target, and 12-stat key.
    */
-  public async parseIntent(actionText: string, strictLlm = false): Promise<ParsedIntent> {
+  public async parseIntent(
+    actionText: string,
+    strictLlm = false,
+    opts?: { spokenDialogue?: string | undefined; recentContext?: string[] | undefined }
+  ): Promise<ParsedIntent> {
     return parsePlayerIntent({
       actionText,
+      spokenDialogue: opts?.spokenDialogue,
+      recentContext: opts?.recentContext,
       strictLlm,
       activeProps: this.activeProps,
       activeNPCs: this.activeNPCs,
@@ -810,6 +866,37 @@ Return ONLY valid JSON matching this schema:
   }
 
   /**
+   * Generates a grounded GM Opening Scene (Round 0 Arrival) strictly between the lines
+   * of real sector props/NPCs and read-only Story Director points.
+   */
+  public async generateOpeningScene(params: {
+    partyPos: [number, number];
+    grid?: number[] | Uint8Array | undefined;
+    zLayer?: number | undefined;
+    storyPoints?: {
+      hook?: string | undefined;
+      incitingIncident?: string | undefined;
+      objective?: string | undefined;
+      spotlightedNpcs?: string[] | undefined;
+      spotlightedProps?: string[] | undefined;
+    } | undefined;
+    strictLlm?: boolean | undefined;
+  }): Promise<{ openingScene: string; openingSceneContext: string }> {
+    return synthesizeOpeningScene({
+      activeContext: this.activeContext,
+      activeProps: this.activeProps,
+      activeNPCs: this.activeNPCs,
+      partyPos: params.partyPos,
+      grid: params.grid,
+      zLayer: params.zLayer,
+      storyPoints: params.storyPoints,
+      strictLlm: params.strictLlm,
+      callModel: this.callModel.bind(this),
+      callModelStrict: this.callModelStrict.bind(this),
+    });
+  }
+
+  /**
    * Executes one full player turn along the Rule-6 pipeline:
    * 1) intent -> 2) pure rules resolve -> 3) consequences -> 4) narrate.
    */
@@ -818,7 +905,10 @@ Return ONLY valid JSON matching this schema:
     const strictLlm = Boolean(input.strictLlm);
 
     // 1. Parse Intent & Action Mode
-    const intent = await this.parseIntent(actionText, strictLlm);
+    const intent = await this.parseIntent(actionText, strictLlm, {
+      spokenDialogue: input.spokenDialogue,
+      recentContext: input.recentContext,
+    });
 
     // 2. Fetch Player Character from PostgreSQL
     const playerRes = await this.pool.query("SELECT * FROM sim_player_character WHERE id = $1", [playerId]);
@@ -887,6 +977,10 @@ Return ONLY valid JSON matching this schema:
     } : null);
 
     // 4. Deterministic B.R.U.T.A.L. v5.0 Rules Resolution
+    const turnTick = Number((this.activeContext as any)?.tick || 1);
+    const turnRng = mulberry32(
+      hashSeed(`gm_turn:${turnTick}:${playerId}:${player.xp || 0}:${player.gold || 0}:${actionText}`)
+    );
     const mech = await resolveTurnMechanics({
       input,
       intent,
@@ -901,6 +995,7 @@ Return ONLY valid JSON matching this schema:
       targetObj,
       activeProps: this.activeProps,
       activeContext: this.activeContext,
+      rng: turnRng,
       ops: {
         resolveContestedAttack: this.resolveContestedAttack.bind(this),
         applyHitToFoe: this.applyHitToFoe.bind(this),
@@ -957,12 +1052,14 @@ Return ONLY valid JSON matching this schema:
       xpGained: mech.xpGained,
       initialSystemLog: mech.systemLog,
       playerInjuryState: this.playerInjuryStates.get(playerId),
+      rng: turnRng,
       onUpdateInjuryState: (next) => { this.playerInjuryStates.set(playerId, next); },
     });
     playerComposure = consequences.playerComposure;
     const systemLog = consequences.systemLog;
 
     // 6. Grounded Sensory Narrative Synthesis via StoryContext Pack
+    let gmContextSummary = "";
     const narrativeResponse = await synthesizeTurnNarration({
       pool: this.pool,
       activeContext: this.activeContext,
@@ -986,6 +1083,7 @@ Return ONLY valid JSON matching this schema:
       strictLlm,
       callModel: this.callModel.bind(this),
       callModelStrict: this.callModelStrict.bind(this),
+      onContextReady: (summary) => { gmContextSummary = summary; },
     });
 
     // 7. Record Associative Memory Trace
@@ -995,6 +1093,7 @@ Return ONLY valid JSON matching this schema:
       playerId,
       intent,
       hit: mech.hit,
+      tick: turnTick,
     });
 
     const openThreads = this.activeContext?.cellId
@@ -1017,6 +1116,8 @@ Return ONLY valid JSON matching this schema:
       systemLog,
       narrativeResponse,
       dialogue: inCharacterDialogue,
+      npcTargetName: mech.socialDialogueRequest?.npcName,
+      gmContextSummary: gmContextSummary || undefined,
       lootAwarded: mech.lootAwarded,
       playerInjuryState: this.playerInjuryStates.get(playerId),
       foeStackState: targetNPC?.foeStack,

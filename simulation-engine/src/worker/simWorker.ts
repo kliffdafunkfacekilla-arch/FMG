@@ -4,6 +4,7 @@ import {
   ensureWorldClock,
   readWorldClock,
   recordClockTickHealth,
+  setClockMode,
   setClockTickInProgress,
 } from "../engine/clock/clock.js";
 import type { Db } from "../engine/deltas/types.js";
@@ -125,7 +126,12 @@ if (require.main === module) {
        SET done_at = now(), result = '{"ok":false,"error":"Aborted by worker restart"}'::jsonb
        WHERE done_at IS NULL`
     ).catch(() => {});
-    const initial = await readWorldClock(pool);
+    let initial = await readWorldClock(pool);
+    if (initial.mode === "session") {
+      // In-memory party sessions do not survive worker/server restarts, so clear orphaned session lock.
+      initial = await setClockMode(pool, "live");
+      console.log("[worker] Reset orphaned world_clock.mode='session' back to 'live' on boot.");
+    }
     console.log(`[worker] Ostraka simulation worker active (tick=${initial.tick}, mode=${initial.mode}, running=${initial.running}).`);
 
     let shuttingDown = false;

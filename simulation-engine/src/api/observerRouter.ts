@@ -327,7 +327,7 @@ observerRouter.post("/autoplay", async (req, res) => {
         try {
             const kind = enabled ? "start" : "stop";
             await enqueueCommand(pool, kind, {});
-            const clock = await setClockRunning(pool, enabled);
+            const clock = await setClockRunning(pool, enabled, enabled ? "live" : undefined);
             return res.json({ autoplay: clock.running, mode: clock.mode, speed_ms: clock.speed_ms });
         } catch (e: any) {
             return res.status(500).json({ error: e.message });

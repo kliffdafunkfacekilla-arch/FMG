@@ -79,7 +79,7 @@ export async function loadEcology(
   const moonPhase = calCtx?.cruorbusPhase || "The Halo";
   const isPeakChaos = isChaosPeak(moonPhase);
 
-  if (tick % DAYS_PER_WEEK !== 0 && !isPeakChaos) {
+  if (tick % DAYS_PER_WEEK !== 0) {
     return {
       active: false,
       tick,

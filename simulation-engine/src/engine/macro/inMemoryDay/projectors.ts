@@ -35,6 +35,13 @@ import type { MarketBurgStock, MarketSnapshot } from "../market/load.js";
 import type { ActiveTradeRouteSnapshot, DeceasedNpcSnapshot, LivingNpcRoutineSnapshot, NpcRoutinesSnapshot } from "../npcRoutines/step.js";
 import type { ParagonBurgSnap, ParagonRowSnap, ParagonsSnapshot } from "../paragons/step.js";
 import type { ReaperGhostBurg, ReaperGhostShipment, ReaperSnapshot } from "../reaper/step.js";
+import { EPHEMERAL_STATE_SET } from "../../tags/tagInteractionEngine.js";
+import type {
+  TagCollisionBurg,
+  TagCollisionCitizen,
+  TagCollisionFactionPair,
+  TagCollisionsSnapshot,
+} from "../tagCollisions/types.js";
 import type {
   TradeBurgSnap,
   TradeDiplomacySnap,
@@ -325,7 +332,7 @@ export function projectEcologySnapshot(
   calCtx: { activeDragon: string; activeDomain: string; cruorbusPhase: string }
 ): EcologySnapshot {
   const isPeakChaos = isChaosPeak(calCtx.cruorbusPhase);
-  if (tick % DAYS_PER_WEEK !== 0 && !isPeakChaos) {
+  if (tick % DAYS_PER_WEEK !== 0) {
     return {
       active: false,
       tick,
@@ -2295,4 +2302,140 @@ export function projectReaperSnapshot(world: WorldSnapshot, tick: number): Reape
     .map((p) => p.id)
     .sort((a, b) => a - b);
   return { tick, ghostBurgs, ghostShipments, caravanCitizenIds, paragonIds };
+}
+
+export function projectTagCollisionsSnapshot(
+  world: WorldSnapshot,
+  tick: number,
+  loreDate: string
+): TagCollisionsSnapshot {
+  const m = world.mutable;
+  const cal = m.calendar;
+
+  const sortedRawBurgs = Array.from(m.burgs.values())
+    .filter((b) => (b.popNull || 0) + (b.popAttuned || 0) > 0)
+    .sort((a, b) => a.burgId - b.burgId);
+
+  const burgs: TagCollisionBurg[] = [];
+  const firstBurgByFaction = new Map<number, { burgId: number; name: string; cellId: number }>();
+  for (const b of sortedRawBurgs) {
+    burgs.push({
+      burgId: b.burgId,
+      cellId: b.cellId,
+      name: b.name,
+      food: b.food,
+      wealth: b.wealth,
+      unrest: b.unrest,
+      crimeRate: b.crimeRate,
+      popNull: b.popNull,
+      popAttuned: b.popAttuned,
+    });
+    const fid = cellFactionNullable(world, b.cellId);
+    if (fid && fid > 0 && !firstBurgByFaction.has(fid)) {
+      firstBurgByFaction.set(fid, { burgId: b.burgId, name: b.name, cellId: b.cellId });
+    }
+  }
+
+  const activeBurgSet = new Set<number>(
+    burgs.filter((b) => (b.burgId + tick) % 3 === 0).map((b) => b.burgId)
+  );
+
+  const paragonNamesByBurg = new Map<number, Set<string>>();
+  for (const p of m.paragons.values()) {
+    if (p.burgId !== null && activeBurgSet.has(p.burgId)) {
+      let s = paragonNamesByBurg.get(p.burgId);
+      if (!s) {
+        s = new Set<string>();
+        paragonNamesByBurg.set(p.burgId, s);
+      }
+      s.add(p.name);
+    }
+  }
+
+  const populatedBurgSet = new Set<number>(burgs.map((b) => b.burgId));
+  const allCitsSorted = Array.from(m.citizens.values()).sort((a, b) => a.citizenId - b.citizenId);
+  const citizensByBurg = new Map<number, TagCollisionCitizen[]>();
+  const citizensNeedingDecay: Array<{ citizenId: number; rawTraits: string[] }> = [];
+  const countPerBurg = new Map<number, number>();
+
+  for (const c of allCitsSorted) {
+    if (
+      !populatedBurgSet.has(c.settlementId) ||
+      (c.lifeStage || "ADULT") !== "ADULT" ||
+      c.allegianceStatus !== "CIVILIAN"
+    ) {
+      continue;
+    }
+    const seen = countPerBurg.get(c.settlementId) || 0;
+    if (seen >= 6) continue;
+    countPerBurg.set(c.settlementId, seen + 1);
+
+    if (
+      c.traits.length > 0 &&
+      c.traits.some((e) => e.startsWith("@exp:") || e.startsWith("@cd:") || EPHEMERAL_STATE_SET.has(e))
+    ) {
+      citizensNeedingDecay.push({ citizenId: c.citizenId, rawTraits: [...c.traits] });
+    }
+
+    if (activeBurgSet.has(c.settlementId)) {
+      let list = citizensByBurg.get(c.settlementId);
+      if (!list) {
+        list = [];
+        citizensByBurg.set(c.settlementId, list);
+      }
+      list.push({
+        citizenId: c.citizenId,
+        burgId: c.settlementId,
+        homeCellId: c.homeCellId,
+        name: c.name,
+        profession: c.profession || "Laborer",
+        temper: c.temper || "STOIC",
+        unitSize: c.unitSize || 12,
+        rawTraits: [...c.traits],
+        isNotable: (c.unitSize || 12) === 1,
+        isParagon: paragonNamesByBurg.get(c.settlementId)?.has(c.name) ?? false,
+      });
+    }
+  }
+
+  const cellTagsByCell = new Map<number, string[]>();
+  for (const [cid, set] of Array.from(m.cellTags.entries()).sort((a, b) => a[0] - b[0])) {
+    if (set.size > 0) cellTagsByCell.set(cid, Array.from(set).sort());
+  }
+
+  const factionPairs: TagCollisionFactionPair[] = [];
+  if (tick % 3 === 0) {
+    const sortedDip = Array.from(m.diplomacy.values()).sort(
+      (a, b) => a.factionAId - b.factionAId || a.factionBId - b.factionBId
+    );
+    for (const d of sortedDip) {
+      const fa = m.factions.get(d.factionAId);
+      const fbFac = m.factions.get(d.factionBId);
+      const fb = firstBurgByFaction.get(d.factionBId);
+      if (!fa || !fbFac || !fb) continue;
+      factionPairs.push({
+        factionAId: fa.id,
+        factionAName: fa.name,
+        factionBId: fbFac.id,
+        factionBName: fbFac.name,
+        status: d.status || "NEUTRAL",
+        tension: d.tension || 0,
+        frontierBurgId: fb.burgId,
+        frontierBurgName: fb.name,
+        frontierCellId: fb.cellId,
+      });
+    }
+  }
+
+  return {
+    tick,
+    loreDate,
+    isChaosPeak: isChaosPeak(cal.moonPhase),
+    isShadowWeek: Boolean(cal.isShadowWeek),
+    burgs,
+    citizensByBurg,
+    citizensNeedingDecay,
+    cellTagsByCell,
+    factionPairs,
+  };
 }

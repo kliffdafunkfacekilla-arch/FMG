@@ -32,6 +32,7 @@ export async function applyTurnConsequences(params: {
   xpGained: number;
   initialSystemLog: string;
   playerInjuryState?: EntityInjuryState | undefined;
+  rng?: (() => number) | undefined;
   onUpdateInjuryState?: ((next: EntityInjuryState) => void) | undefined;
 }): Promise<{
   propsDestroyed: string[];
@@ -60,6 +61,7 @@ export async function applyTurnConsequences(params: {
     xpGained,
     initialSystemLog,
     playerInjuryState,
+    rng = Math.random,
     onUpdateInjuryState,
   } = params;
 
@@ -188,7 +190,27 @@ export async function applyTurnConsequences(params: {
     }
   }
 
-  if (activeContext?.chaosRadiation && activeContext.chaosRadiation > 0.35 && playerComposure > 0) {
+  const chaosRad = Number(activeContext?.chaosRadiation || 0);
+  const targetTagsLower = new Set([
+    ...(targetNPC?.tags || []).map((t) => String(t).toLowerCase().replace(/^#/, "")),
+    ...Array.from(targetProp?.tags || []).map((t) => String(t).toLowerCase().replace(/^#/, "")),
+  ]);
+  const anomalousTarget =
+    targetTagsLower.has("chaos") ||
+    targetTagsLower.has("cult") ||
+    targetTagsLower.has("cultist") ||
+    targetTagsLower.has("anomaly") ||
+    targetTagsLower.has("dragon") ||
+    targetTagsLower.has("bleed") ||
+    targetTagsLower.has("monster");
+  const highStrainChaosEvent =
+    intent.isCombat ||
+    intent.category === "COMBAT" ||
+    intent.category === "MAGIC" ||
+    anomalousTarget ||
+    chaosRad >= 1.2;
+
+  if (chaosRad > 0.35 && highStrainChaosEvent && playerComposure > 0) {
     const baseState: EntityInjuryState = playerInjuryState ?? {
       name: player.name || "Hero",
       health: Number(player.current_hp) || 12,
@@ -377,7 +399,7 @@ export async function applyTurnConsequences(params: {
       const preyItem = targetNPC ? `Fresh ${targetNPC.name} Haunch` : "Fresh Wild Game Haunch";
       const hideItem = targetNPC ? `${targetNPC.name} Pelt` : "Cured Game Hide";
       player.inventory.push(preyItem);
-      if (Math.random() < 0.6) player.inventory.push(hideItem);
+      if (rng() < 0.6) player.inventory.push(hideItem);
       simDeltaNotice += ` | 🦌 ECOLOGY: Local Prey -1.0 | Harvested [${preyItem}] into traveler satchel`;
     } catch (err) {
       console.error("Backfeed eco prey error:", err);
@@ -395,7 +417,7 @@ export async function applyTurnConsequences(params: {
       );
       player.inventory = Array.isArray(player.inventory) ? player.inventory : [];
       const herbNames = ["Wild Mountain Ginseng", "Silverleaf Stems", "Marsh Reed Fibre", "Earth-Root Tubers", "Bitter-Bark Lichen"];
-      const foundHerb = herbNames[Math.floor(Math.random() * herbNames.length)];
+      const foundHerb = herbNames[Math.floor(rng() * herbNames.length)];
       player.inventory.push(foundHerb);
       simDeltaNotice += ` | 🌿 ECOLOGY: Local Flora -1.0 | Harvested [${foundHerb}] into satchel`;
     } catch (err) {
@@ -626,11 +648,12 @@ export async function recordTurnMemory(params: {
   playerId: number;
   intent: ParsedIntent;
   hit: boolean;
+  tick?: number | undefined;
 }): Promise<void> {
-  const { pool, memoryStream, playerId, intent, hit } = params;
+  const { pool, memoryStream, playerId, intent, hit, tick } = params;
   const memSummary = `${intent.verb} on ${intent.targetName}: ${hit ? "Success" : "Failed"}`;
   const memTags = [intent.verb, intent.targetName, hit ? "success" : "failed"];
-  const memNow = Date.now();
+  const memNow = tick !== undefined && Number.isFinite(tick) ? tick : 0;
   memoryStream.push({
     timestamp: memNow,
     summary: memSummary,

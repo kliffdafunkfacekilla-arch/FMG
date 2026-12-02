@@ -21,6 +21,26 @@ import { stepMarket } from "../market/step.js";
 import { stepNpcRoutines } from "../npcRoutines/step.js";
 import { stepParagons } from "../paragons/step.js";
 import { stepReaper } from "../reaper/step.js";
+import { stepTagCollisions } from "../tagCollisions/step.js";
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashSeed(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
 import { materializeTradeDispatchDeltas, stepTrade } from "../trade/step.js";
 import type { TradeRouter } from "../trade/types.js";
 import { planWardenAwakening, stepWardenAwakening, stepWardens } from "../warden/step.js";
@@ -59,6 +79,7 @@ import {
   projectNpcRoutinesSnapshot,
   projectParagonsSnapshot,
   projectReaperSnapshot,
+  projectTagCollisionsSnapshot,
   projectTradeSnapshot,
   projectWardenAwakeningSnapshot,
   projectWardensSnapshot,
@@ -323,6 +344,10 @@ export function runInMemoryDay(
   runStep("npcRoutines", () => stepNpcRoutines(projectNpcRoutinesSnapshot(world, tick, loreDate, rnd), { random: rnd }));
   runStep("backgroundDirector", () => stepBackgroundDirector(projectBackgroundDirectorSnapshot(world, tick, loreDate)).deltas);
   runStep("autonomousDrama", () => stepAutonomousDrama(projectAutonomousDramaSnapshot(world, tick, loreDate)).deltas);
+  runStep("tagCollisions", () => {
+    const tagRng = mulberry32(hashSeed(`tagCollisions:${tick}`));
+    return stepTagCollisions(projectTagCollisionsSnapshot(world, tick, loreDate), { random: tagRng }).deltas;
+  });
   runStep("chronicler", () => stepChronicler(projectChroniclerSnapshot(world, tick, loreDate)));
 
     let ruinedBurgIdsPost: number[] = [];

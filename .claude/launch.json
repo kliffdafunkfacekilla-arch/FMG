@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ostraka-server",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "simulation-engine/dist/server.js"
+      ],
+      "port": 3000
+    }
+  ]
+}

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../engine/facts/facts.js";
-import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag } from "../engine/facts/tagRegistry.js";
+import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag, visibleTags } from "../engine/facts/tagRegistry.js";
+import { TAG_MEETING_RULES, validateTagMeetingRules } from "../engine/tags/tagInteractionEngine.js";
 
 function walkTsFiles(dir: string, out: string[]): void {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -80,6 +81,12 @@ function main() {
       while ((tm = tagRe.exec(lit)) !== null) {
         const tag = tm[0];
         if (/^#[0-9A-F]{3}([0-9A-F]{3})?([0-9A-F]{2})?$/.test(tag)) continue;
+        // Whitelist inline `@exp:#Tag:123` TTL marker tokens
+        const before = lit.slice(Math.max(0, tm.index - 5), tm.index);
+        if (before === "@exp:") {
+          const baseTag = tag.replace(/:[0-9]+$/, "");
+          if (isRegisteredTag(baseTag)) continue;
+        }
         if (!isRegisteredTag(tag)) {
           const line = cleaned.slice(0, m.index).split("\n").length;
           missing.push({ file: path.relative(srcRoot, file).replace(/\\/g, "/"), line, tag });
@@ -99,7 +106,11 @@ function main() {
   assert.equal(getTagGroup("#SealedCrimeScene"), "history");
   assert.equal(getTagGroup("#Want_HoardWealth"), "motive");
   assert.equal(getTagGroup("#Flammable"), "reaction");
-  console.log(`3. Audited ${files.length} source files against ${ALL_REGISTERED_TAGS.size} registered tags (0 unregistered)... PASSED`);
+  assert.equal(getTagGroup("#Courting"), "state");
+  assert.equal(getTagGroup("#Brawling"), "ephemeral");
+  validateTagMeetingRules(TAG_MEETING_RULES);
+  assert.deepEqual(visibleTags(["#Brawling", "@exp:#Brawling:123", "@cd:R:1:5", "#Courting"]), ["#Brawling", "#Courting"]);
+  console.log(`3. Audited ${files.length} source files against ${ALL_REGISTERED_TAGS.size} registered tags + ${TAG_MEETING_RULES.length} meeting rules (0 unregistered)... PASSED`);
 
   console.log("\nALL TAG REGISTRY & FACTS TESTS PASSED");
 }

@@ -361,6 +361,40 @@ async function main() {
   await pool.query("ROLLBACK TO SAVEPOINT delta_reaper_ext");
   console.log("8. Reaper / persona delta extensions & Rule 7 rejection... PASSED");
 
+  // 9. citizen.status must refuse flipping CHILD or multi-person (unit_size > 1) rows into single-agent faction roles
+  await pool.query("SAVEPOINT delta_citizen_guard");
+  const gChild = Number((await pool.query(
+    `INSERT INTO population_demographics (settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, allegiance_status, unit_size, life_stage, age, want, flaw, line_wont_cross)
+     VALUES ($1, $2, 'Guard Test Child', 'Apprentice', 'Wolf-Kin', true, 'NONE', 'CIVILIAN', 1, 'CHILD', 10, 'w', 'f', 'l') RETURNING citizen_id`,
+    [b1, c1]
+  )).rows[0].citizen_id);
+  const gMulti = Number((await pool.query(
+    `INSERT INTO population_demographics (settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, allegiance_status, unit_size, life_stage, age, want, flaw, line_wont_cross)
+     VALUES ($1, $2, 'Guard Test Group', 'Laborer', 'Wolf-Kin', true, 'NONE', 'CIVILIAN', 12, 'ADULT', 28, 'w', 'f', 'l') RETURNING citizen_id`,
+    [b1, c1]
+  )).rows[0].citizen_id);
+  const gAdult = Number((await pool.query(
+    `INSERT INTO population_demographics (settlement_id, home_cell_id, name, profession, species, is_null, spark_tier, allegiance_status, unit_size, life_stage, age, want, flaw, line_wont_cross)
+     VALUES ($1, $2, 'Guard Test Single', 'Laborer', 'Wolf-Kin', true, 'NONE', 'CIVILIAN', 1, 'ADULT', 28, 'w', 'f', 'l') RETURNING citizen_id`,
+    [b1, c1]
+  )).rows[0].citizen_id);
+  const guardDeltas = await validateDeltas(
+    [
+      { kind: "citizen.status", citizenId: gChild, status: "CULTIST_INFILTRATOR" },
+      { kind: "citizen.status", citizenId: gMulti, status: "WARDEN_PILGRIM" },
+      { kind: "citizen.status", citizenId: gAdult, status: "MANDATE_ZEALOT" },
+    ],
+    pool
+  );
+  await applyDeltas(guardDeltas.ok, pool);
+  const gCheck = await pool.query(`SELECT citizen_id, allegiance_status FROM population_demographics WHERE citizen_id = ANY($1::int[]) ORDER BY citizen_id`, [[gChild, gMulti, gAdult]]);
+  const byCid = new Map(gCheck.rows.map((r: any) => [Number(r.citizen_id), String(r.allegiance_status)]));
+  assert.equal(byCid.get(gChild), "CIVILIAN", "CHILD row must not be flipped to CULTIST_INFILTRATOR");
+  assert.equal(byCid.get(gMulti), "CIVILIAN", "unit_size > 1 row must not be flipped to WARDEN_PILGRIM");
+  assert.equal(byCid.get(gAdult), "MANDATE_ZEALOT", "Individual adult row may be flipped");
+  await pool.query("ROLLBACK TO SAVEPOINT delta_citizen_guard");
+  console.log("9. citizen.status child/group protection verified... PASSED");
+
   console.log("\nALL DELTA TESTS PASSED");
 }
 

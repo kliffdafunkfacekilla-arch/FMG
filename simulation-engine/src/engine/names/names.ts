@@ -86,24 +86,34 @@ export async function loadTownNameBooks(
   const books = new Map<number, NameBook>();
   const ids = Array.from(new Set(burgIds.filter((b) => Number.isFinite(b)))).sort((a, b) => a - b);
   if (ids.length === 0) return books;
-  const ctx = new Map<number, NameContext>();
   try {
-    const towns = await db.query(
-      `SELECT b.burg_id, b.name, c.name AS culture
-         FROM sim_burg_economy b LEFT JOIN sim_cultures c ON c.id = b.culture_id
+    const res = await db.query(
+      `SELECT b.burg_id, b.name AS town_name, c.name AS culture, p.name AS citizen_name
+         FROM sim_burg_economy b
+         LEFT JOIN sim_cultures c ON c.id = b.culture_id
+         LEFT JOIN population_demographics p ON p.settlement_id = b.burg_id
         WHERE b.burg_id = ANY($1::int[])`,
       [ids]
     );
-    for (const t of towns.rows) ctx.set(Number(t.burg_id), { town: t.name || undefined, culture: t.culture || undefined });
+    for (const r of res.rows) {
+      const id = Number(r.burg_id);
+      let book = books.get(id);
+      if (!book) {
+        book = new NameBook([], { town: r.town_name || undefined, culture: r.culture || undefined });
+        books.set(id, book);
+      }
+      if (r.citizen_name) book.add(String(r.citizen_name));
+    }
+    for (const id of ids) if (!books.has(id)) books.set(id, new NameBook([], {}));
   } catch {
     // An older world without town cultures: names still work, just without the home and culture hints.
+    for (const id of ids) books.set(id, new NameBook([], {}));
+    const res = await db.query(
+      `SELECT settlement_id, name FROM population_demographics WHERE settlement_id = ANY($1::int[])`,
+      [ids]
+    );
+    for (const r of res.rows) books.get(Number(r.settlement_id))?.add(String(r.name || ""));
   }
-  for (const id of ids) books.set(id, new NameBook([], ctx.get(id) || {}));
-  const res = await db.query(
-    `SELECT settlement_id, name FROM population_demographics WHERE settlement_id = ANY($1::int[])`,
-    [ids]
-  );
-  for (const r of res.rows) books.get(Number(r.settlement_id))?.add(String(r.name || ""));
   return books;
 }
 

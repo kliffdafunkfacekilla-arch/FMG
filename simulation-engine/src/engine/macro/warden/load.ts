@@ -1,6 +1,6 @@
 import type { Db } from "../../deltas/types.js";
 import { VERGE_COORD } from "../../canon/dragonPrisons.js";
-import { promoteFromCohort } from "../../lod/promote.js";
+import { promoteBatchFromCohorts } from "../../lod/promote.js";
 import { sqlShuffle } from "../../rng.js";
 import { findNearestCell, getCellCoords, initSpatialCache } from "../../agents/agentMovementHelper.js";
 import type { CellPoint, GroveCoord } from "../shared/agentNav.js";
@@ -63,17 +63,24 @@ export async function loadWardenAwakening(
 
   let candidateRes = await client.query(
     `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-     FROM population_demographics
-     WHERE spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
-       AND allegiance_status = 'CIVILIAN'
-       AND settlement_id IN (
+     FROM population_demographics p
+     WHERE p.spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
+       AND p.allegiance_status = 'CIVILIAN'
+       AND p.life_stage IN ('ADULT', 'ELDER')
+       AND COALESCE(p.unit_size, 1) = 1
+       AND EXISTS (
+         SELECT 1 FROM entities e
+         WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
+       )
+       AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
+       AND p.settlement_id IN (
          SELECT burg_id FROM sim_burg_economy
          ORDER BY cell_dist2(cell_id, $1) ASC
          LIMIT 10
        )
      ORDER BY
-       CASE WHEN spark_tier = 'ADEPT' THEN 1 WHEN spark_tier = 'CHANNELER' THEN 2 ELSE 3 END,
-       ${sqlShuffle("citizen_id")}
+       CASE WHEN p.spark_tier = 'ADEPT' THEN 1 WHEN p.spark_tier = 'CHANNELER' THEN 2 ELSE 3 END,
+       ${sqlShuffle("p.citizen_id")}
      LIMIT 1`,
     [ward.cellId]
   );
@@ -81,15 +88,22 @@ export async function loadWardenAwakening(
   if (candidateRes.rows.length === 0) {
     candidateRes = await client.query(
       `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-       FROM population_demographics
-       WHERE spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
-         AND allegiance_status = 'CIVILIAN'
-         AND settlement_id IN (
+       FROM population_demographics p
+       WHERE p.spark_tier IN ('CHANNELER', 'ADEPT', 'SENSITIVE', 'DORMANT_SPARK')
+         AND p.allegiance_status = 'CIVILIAN'
+         AND p.life_stage IN ('ADULT', 'ELDER')
+         AND COALESCE(p.unit_size, 1) = 1
+         AND EXISTS (
+           SELECT 1 FROM entities e
+           WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
+         )
+         AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
+         AND p.settlement_id IN (
            SELECT burg_id FROM sim_burg_economy
            ORDER BY cell_dist2(cell_id, $1) ASC
            LIMIT 30
          )
-       ORDER BY ${sqlShuffle("citizen_id")}
+       ORDER BY ${sqlShuffle("p.citizen_id")}
        LIMIT 1`,
       [ward.cellId]
     );
@@ -106,20 +120,33 @@ export async function loadWardenAwakening(
       [ward.cellId]
     );
     if (cohPick.rows.length > 0) {
-      const prom = await promoteFromCohort(
+      const [prom] = await promoteBatchFromCohorts(
         client as any,
-        Number(cohPick.rows[0].burg_id),
-        { ageBand: "ADULT", allegiance: "CIVILIAN", isNull: false },
-        `warden:${tick}:${ward.id}`,
+        [{
+          burgId: Number(cohPick.rows[0].burg_id),
+          filter: { ageBand: "ADULT", allegiance: "CIVILIAN", isNull: false },
+          slotKey: `warden:${tick}:${ward.id}`,
+          permanent: true,
+        }],
         tick
       );
       if (prom) {
-        candidateRes = await client.query(
-          `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
-           FROM population_demographics WHERE citizen_id = $1`,
-          [prom.citizenId]
-        );
-        await client.query(`DELETE FROM promoted_slots WHERE citizen_id = $1`, [prom.citizenId]);
+        return {
+          tick,
+          loreDate,
+          shouldRecharge,
+          ward,
+          dbCitizen: {
+            id: prom.citizenId,
+            name: prom.name,
+            profession: prom.profession,
+            species: prom.species,
+            sparkTier: prom.sparkTier || "SENSITIVE",
+            temper: prom.temper || "STOIC",
+            instinct: prom.instinct || "WARY",
+            motivation: prom.motivation || "Seeking purpose",
+          },
+        };
       }
     }
   }

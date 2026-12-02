@@ -7,6 +7,12 @@ import { DAYS_PER_WEEK } from "../canon/calendar.js";
 import { hashSeed, mulberry32 } from "../rng.js";
 import type { Delta } from "../deltas/types.js";
 import type { StoryProposalSpec } from "../story/sources/types.js";
+import {
+  resolveTagMeetings,
+  type TagEnvironment,
+  type TagMeetingCandidate,
+  type TagParticipant,
+} from "../tags/tagInteractionEngine.js";
 
 export type MesoAgentKind =
   | "convoy"
@@ -64,6 +70,7 @@ export interface MesoSnapshot {
   cells: MesoCellState[];
   burgs: MesoBurgState[];
   agents: MesoAgent[];
+  cellTagsByCell?: ReadonlyMap<number, readonly string[]> | undefined;
 }
 
 export interface MesoHourResult {
@@ -375,6 +382,125 @@ export function stepMesoDay(
     ambushes += hr.ambushes;
     arrests += hr.arrests;
     farmWorkUnits += hr.farmWorkUnits;
+  }
+
+  // Regional LOD unified tag meetings across co-located overland agents (deterministic isolated RNG)
+  const tagRng = mulberry32(hashSeed(`${opts.seed}:mesoTags:${tick}`));
+  const burgByCell = new Map<number, MesoBurgState>(working.burgs.map((b) => [b.cellId, b]));
+  const agentsByCell = new Map<number, MesoAgent[]>();
+  for (const ag of [...working.agents].sort((a, b) => a.entityRef.localeCompare(b.entityRef))) {
+    if (!ag.alive || ag.state === "ARRESTED" || ag.state === "AMBUSHED") continue;
+    let list = agentsByCell.get(ag.cellId);
+    if (!list) {
+      list = [];
+      agentsByCell.set(ag.cellId, list);
+    }
+    list.push(ag);
+  }
+
+  const deriveMesoAgentTags = (ag: MesoAgent): string[] => {
+    const out: string[] = [];
+    const hay = `${ag.kind} ${ag.role} ${ag.name}`.toLowerCase();
+    if (ag.kind === "convoy" || /caravan|convoy/.test(hay)) out.push("#Caravan");
+    if (ag.kind === "wildlife_predator") out.push("#Predator");
+    if (ag.kind === "wildlife_prey") out.push("#Prey");
+    if (/bandit|raider|outlaw/.test(hay)) out.push("#Bandit");
+    if (/smuggler/.test(hay)) out.push("#Smuggler");
+    if (/warden/.test(hay)) out.push("#Warden");
+    if (/patrol|guard|watch/.test(hay)) out.push("#Watchman");
+    if (/cultist/.test(hay)) out.push("#Cultist");
+    if (/pilgrim|priest|monk|friar/.test(hay)) out.push("#Pilgrim");
+    if (/scout|ranger|explorer|hunter/.test(hay)) out.push("#Scout");
+    if (/farm|herder|miller/.test(hay)) out.push("#Farmer");
+    if (/merchant|trader/.test(hay)) out.push("#Merchant");
+    return out;
+  };
+
+  for (const cid of Array.from(agentsByCell.keys()).sort((a, b) => a - b)) {
+    const cellAgents = agentsByCell.get(cid)!;
+    const burg = burgByCell.get(cid);
+    const participants: TagParticipant[] = cellAgents.map((ag) => ({
+      id: ag.entityRef,
+      kind: "agent" as const,
+      numericId: ag.agentId ?? ag.citizenId ?? undefined,
+      name: ag.name,
+      role: ag.role,
+      rawTags: deriveMesoAgentTags(ag),
+      isNotable: true,
+      tieCount: 2,
+    }));
+
+    const roadVenue: TagParticipant = {
+      id: `cell:${cid}`,
+      kind: "cell",
+      numericId: cid,
+      name: `Crossroads of Cell #${cid}`,
+      role: "Overland Route",
+      rawTags: ["#RoadVenue", ...(burg ? ["#MarketVenue"] : [])],
+    };
+
+    const meetings: TagMeetingCandidate[] = [];
+    for (let i = 0; i < Math.min(participants.length, 4); i++) {
+      const pA = participants[i]!;
+      const pB = participants[i + 1] ?? roadVenue;
+      meetings.push({ actorA: pA, actorB: pB, scale: "regional" });
+    }
+
+    const env: TagEnvironment = {
+      tick,
+      loreDate: working.loreDate,
+      cellId: cid,
+      burgId: burg?.burgId ?? null,
+      burgName: burg?.name,
+      rawCellTags: [...(snapshot.cellTagsByCell?.get(cid) || [])],
+    };
+
+    const regRes = resolveTagMeetings(meetings, env, tagRng);
+    for (const out of regRes.outcomes) {
+      if (out.removeCellTags.length > 0) {
+        deltas.push({ kind: "tags.remove", target: { kind: "cell", cellId: cid }, tags: out.removeCellTags });
+      }
+      if (out.addCellTags.length > 0) {
+        deltas.push({ kind: "tags.add", target: { kind: "cell", cellId: cid }, tags: out.addCellTags });
+      }
+      if (out.burgAdjust && burg) {
+        deltas.push({ kind: "burg.adjust", burgId: burg.burgId, ...out.burgAdjust });
+      }
+      if (out.event.tier !== "BACKGROUND") {
+        deltas.push({
+          kind: "event.log",
+          tick,
+          type: out.event.type,
+          message: out.event.message,
+          tier: out.event.tier,
+          loreDate: working.loreDate,
+          burgId: burg?.burgId ?? undefined,
+          cellId: cid,
+        });
+      }
+    }
+    for (const sp of regRes.proposals) {
+      if (sp.actorRefs.length === 0) continue;
+      proposals.push({
+        scale: "thread",
+        scope_cells: working.cells.map((c) => c.cellId),
+        cell_id: cid,
+        rx: 50,
+        ry: 50,
+        z: 0,
+        question: sp.question,
+        stakes: sp.stakes,
+        actor_ids: sp.actorRefs,
+        clock_max: 6,
+        source: "reaction",
+        origin: "reaction",
+        rule_id: `${sp.ruleId}_${cid}_${tick}`,
+        why: sp.why,
+        facts: sp.actorRefs.map((ref) => ({ kind: "entity", id: ref, summary: ref })),
+        hook: { rumor: sp.stakes },
+        rank_score: 76,
+      });
+    }
   }
 
   for (const c of working.cells.sort((a, b) => a.cellId - b.cellId)) {
