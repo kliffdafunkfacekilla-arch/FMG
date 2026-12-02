@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist-test"
+  },
+  "include": ["src/**/*", "tests/**/*"],
+  "exclude": ["vite.config.ts", "dist", "dist-test", "dist-client"]
+}

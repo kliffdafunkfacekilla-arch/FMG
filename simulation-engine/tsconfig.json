@@ -21,6 +21,8 @@
   "exclude": [
     "vite.config.ts",
     "dist",
-    "dist-client"
+    "dist-test",
+    "dist-client",
+    "tests"
   ]
 }

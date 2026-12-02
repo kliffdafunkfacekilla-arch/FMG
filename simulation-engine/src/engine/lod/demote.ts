@@ -1,5 +1,5 @@
 import type { Db } from "../deltas/types.js";
-import { adjustCohortCount } from "../entities/population.js";
+import { rebuildCohortsFromDemographics } from "../entities/population.js";
 import { shiftGroupRecords } from "../entities/citizens.js";
 
 export interface UnfocusAreaOptions {
@@ -30,9 +30,6 @@ export async function isPromotedCitizenProtected(
   );
   if (citRes.rows.length === 0) return false;
   if (String(citRes.rows[0].allegiance_status || "").toUpperCase() !== "CIVILIAN") return true;
-
-  const entRes = await db.query(`SELECT alive FROM entities WHERE ref = $1 LIMIT 1`, [entityRef]);
-  if (entRes.rows.length > 0 && entRes.rows[0].alive === false) return true;
 
   const threadRes = await db.query(
     `SELECT 1 FROM sim_threads WHERE $1 = ANY(actor_ids) LIMIT 1`,
@@ -151,12 +148,12 @@ export async function unfocusArea(db: Db, opts: UnfocusAreaOptions): Promise<Unf
       isNull: Boolean(s.is_null),
       allegiance: String(s.allegiance),
     };
-    await adjustCohortCount(db, backKey, unitSize);
     // Back into a worker of the group they came from.
     await shiftGroupRecords(db, [{ ...backKey, delta: unitSize }]);
     await db.query(`DELETE FROM promoted_slots WHERE citizen_id = $1`, [citizenId]);
     await db.query(`DELETE FROM entities WHERE ref = $1`, [entityRef]);
     await db.query(`DELETE FROM population_demographics WHERE citizen_id = $1`, [citizenId]);
+    await rebuildCohortsFromDemographics(db, [backKey.burgId]);
     demotedCount++;
   }
 

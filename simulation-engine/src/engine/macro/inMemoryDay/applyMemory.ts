@@ -1,4 +1,4 @@
-import { TOWN_PEOPLE_STATUSES } from "../../entities/ledgerReport.js";
+import { deriveCohortsFromCitizens, getBurgHeadcountsFromCitizens, RESIDENT_STATUSES } from "../../entities/populationView.js";
 import type { Delta } from "../../deltas/types.js";
 import { chooseCitizens, citizenJitter, YEARLY_AGING, type Candidate, type RetireRequest } from "../../entities/citizens.js";
 import { planRetrainOps, takeProportional, type CohortKey } from "../../entities/population.js";
@@ -142,7 +142,7 @@ export function ageCohortsYearlyInMemory(
         if (b) { if (c.isNull) b.popNull = Math.max(0, b.popNull - u); else b.popAttuned = Math.max(0, b.popAttuned - u); }
       }
     }
-    applyCohortOpsInMemory(world, ops);
+    if (ops.length > 0) rebuildCohortsInMemory(world, ops.map((o) => o.burgId));
     return;
   }
 
@@ -151,45 +151,7 @@ export function ageCohortsYearlyInMemory(
       c.age += 1;
     }
   }
-
-  const eligible: InMemoryCohort[] = [];
-  for (const coh of world.mutable.cohorts.values()) {
-    if (coh.allegiance !== "CIVILIAN") continue;
-    if (
-      (coh.ageBand === "CHILD" && coh.count >= 16) ||
-      (coh.ageBand === "ADULT" && coh.count >= 40) ||
-      (coh.ageBand === "ELDER" && coh.count >= 20)
-    ) {
-      eligible.push({ ...coh });
-    }
-  }
-  eligible.sort((a, b) => a.burgId - b.burgId || a.profession.localeCompare(b.profession));
-
-  const ops: Array<CohortKey & { delta: number }> = [];
-  for (const base of eligible) {
-    if (base.ageBand === "CHILD") {
-      const grad = Math.floor(base.count / 16);
-      if (grad > 0) {
-        ops.push({ ...base, delta: -grad });
-        ops.push({
-          ...base,
-          ageBand: "ADULT",
-          profession: adultTradeMap[base.profession] || "Laborer",
-          delta: grad,
-        });
-      }
-    } else if (base.ageBand === "ADULT") {
-      const aged = Math.floor(base.count / 40);
-      if (aged > 0) {
-        ops.push({ ...base, delta: -aged });
-        ops.push({ ...base, ageBand: "ELDER", delta: aged });
-      }
-    } else if (base.ageBand === "ELDER") {
-      const died = Math.floor(base.count / 20);
-      if (died > 0) ops.push({ ...base, delta: -died });
-    }
-  }
-  applyCohortOpsInMemory(world, ops);
+  rebuildCohortsInMemory(world);
 }
 
 /** In-memory Stage 2 birth mirroring `birthCitizensBatch`. */
@@ -225,31 +187,72 @@ export function birthCitizensInMemory(
       });
     }
   }
-  applyCohortOpsInMemory(world, ops);
+  if (ops.length > 0) rebuildCohortsInMemory(world, ops.map((o) => o.burgId));
 }
 
-export function applyCohortOpsInMemory(
+/**
+ * Rebuilds `world.mutable.cohorts` (and `cohortCrewByBurg`) directly from `world.mutable.citizens`
+ * when citizen records are present, matching `rebuildCohortsFromDemographics` in PostgreSQL.
+ */
+export function rebuildCohortsInMemory(
   world: WorldSnapshot,
-  ops: Array<CohortKey & { delta: number }>
+  burgIds?: Iterable<number> | undefined
 ): void {
-  for (const op of ops) {
-    const d = Math.round(op.delta);
-    if (!Number.isFinite(d) || d === 0) continue;
-    const key = cohortKeyStr(op);
-    const cur = world.mutable.cohorts.get(key);
-    if (cur) {
-      const nextCount = Math.max(0, cur.count + d);
-      const diff = nextCount - cur.count;
-      cur.count = nextCount;
-      if (diff !== 0 && op.ageBand === "ADULT" && op.allegiance === "CIVILIAN" && LOGISTICS_PROFS.has(op.profession)) {
-        bumpCohortCrewCount(world, op.burgId, op.profession, diff);
-      }
-    } else if (d > 0) {
-      world.mutable.cohorts.set(key, { ...op, count: d });
-      if (op.ageBand === "ADULT" && op.allegiance === "CIVILIAN" && LOGISTICS_PROFS.has(op.profession)) {
-        bumpCohortCrewCount(world, op.burgId, op.profession, d);
-      }
+  if (world.mutable.citizens.size === 0) return;
+  const burgFilter = burgIds ? new Set<number>(burgIds) : undefined;
+  if (burgFilter && burgFilter.size === 0) return;
+
+  for (const [key, coh] of world.mutable.cohorts.entries()) {
+    if (!burgFilter || burgFilter.has(coh.burgId)) {
+      world.mutable.cohorts.delete(key);
     }
+  }
+  if (burgFilter) {
+    world.mutable.cohortCrewCounts = world.mutable.cohortCrewCounts.filter((c) => !burgFilter.has(c.burgId));
+  } else {
+    world.mutable.cohortCrewCounts = [];
+  }
+
+  const projected = deriveCohortsFromCitizens(
+    Array.from(world.mutable.citizens.values()).map((c) => ({
+      citizenId: c.citizenId,
+      burgId: c.settlementId,
+      species: c.species,
+      profession: c.profession,
+      lifeStage: c.lifeStage,
+      sparkTier: c.sparkTier,
+      isNull: c.isNull,
+      allegianceStatus: c.allegianceStatus,
+      unitSize: c.unitSize,
+      isNotable: c.unitSize === 1,
+    })),
+    undefined,
+    burgFilter
+  );
+
+  for (const c of projected) {
+    world.mutable.cohorts.set(cohortKeyStr(c), { ...c });
+    if (c.ageBand === "ADULT" && c.allegiance === "CIVILIAN" && LOGISTICS_PROFS.has(c.profession)) {
+      bumpCohortCrewCount(world, c.burgId, c.profession, c.count);
+    }
+  }
+}
+
+/**
+ * Syncs `popNull` and `popAttuned` on in-memory burgs directly from working-age `world.mutable.citizens`,
+ * adjusted by `popDeparturePool`, matching `syncBurgHeadcountsFromDemographics`.
+ */
+export function syncBurgHeadcountsInMemory(world: WorldSnapshot): void {
+  if (world.mutable.citizens.size === 0) return;
+  const counts = getBurgHeadcountsFromCitizens(world.mutable.citizens.values());
+  for (const b of world.mutable.burgs.values()) {
+    const rec = counts.get(b.burgId) || { popNull: 0, popAttuned: 0 };
+    const totalRec = rec.popNull + rec.popAttuned;
+    const pool = Math.round(Math.max(0, b.popDeparturePool || 0));
+    const target = Math.max(0, totalRec - pool);
+    const nextNull = Math.max(0, Math.round(rec.popNull - pool * (rec.popNull / Math.max(1, totalRec))));
+    b.popNull = Math.min(target, nextNull);
+    b.popAttuned = Math.max(0, target - b.popNull);
   }
 }
 
@@ -363,7 +366,7 @@ export function retireCohortsInMemory(
       if (taken[i]! > 0) ops.push({ ...rows[i]!, delta: -taken[i]! });
     }
   }
-  applyCohortOpsInMemory(world, ops);
+  if (ops.length > 0) rebuildCohortsInMemory(world, ops.map((o) => o.burgId));
 }
 
 /** Retrains workers between trades in memory, mirroring `retrainCitizensBatch` when citizen records exist. */
@@ -434,7 +437,7 @@ export function retrainCohortsInMemory(
     ops.push(...planRetrainOps(rows, fallbackReqs));
   }
 
-  if (ops.length > 0) applyCohortOpsInMemory(world, ops);
+  if (ops.length > 0) rebuildCohortsInMemory(world, ops.map((o) => o.burgId));
 }
 
 export function zeroBurgsCohortsInMemory(
@@ -490,7 +493,21 @@ export function promoteFromCohortInMemory(
   });
 
   const chosen = candidates[0]!;
-  applyCohortOpsInMemory(world, [{ ...chosen, delta: -1 }]);
+  if (world.mutable.citizens.size > 0) {
+    const donor = Array.from(world.mutable.citizens.values())
+      .filter(
+        (c) =>
+          c.settlementId === spec.burgId &&
+          c.allegianceStatus === "CIVILIAN" &&
+          c.unitSize > 1 &&
+          c.species === chosen.species &&
+          c.profession === chosen.profession
+      )
+      .sort((a, b) => b.unitSize - a.unitSize || a.citizenId - b.citizenId)[0];
+    if (donor) donor.unitSize -= 1;
+  } else {
+    chosen.count = Math.max(0, chosen.count - 1);
+  }
 
   const citizenId = world.mutable.nextCitizenId++;
   const burg = world.mutable.burgs.get(spec.burgId);
@@ -514,6 +531,7 @@ export function promoteFromCohortInMemory(
     causeOfDeath: null,
   };
   world.mutable.citizens.set(citizenId, newCit);
+  rebuildCohortsInMemory(world, [spec.burgId]);
   if (world.mutable.pendingPromotions) {
     world.mutable.pendingPromotions.push({ syntheticCitizenId: citizenId, spec });
   }
@@ -723,25 +741,15 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
       case "citizen.status": {
         const c = m.citizens.get(d.citizenId);
         if (c) {
-          const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
+          const townStatuses = new Set<string>(RESIDENT_STATUSES);
           const wasInTown = townStatuses.has(c.allegianceStatus);
           const isInTown = townStatuses.has(d.status);
-          const isNotable = c.unitSize === 1;
-          if (!isNotable && c.settlementId > 0 && wasInTown !== isInTown) {
-            applyCohortOpsInMemory(world, [{
-              burgId: c.settlementId,
-              species: c.species,
-              profession: c.profession,
-              ageBand: c.lifeStage,
-              sparkTier: c.sparkTier,
-              isNull: c.isNull,
-              allegiance: "CIVILIAN",
-              delta: isInTown ? c.unitSize : -c.unitSize,
-            }]);
-          }
           c.allegianceStatus = d.status;
           if (d.cause !== undefined) c.causeOfDeath = d.cause;
           if (d.motivation !== undefined) c.motivation = d.motivation;
+          if (c.unitSize > 1 && c.settlementId > 0 && wasInTown !== isInTown) {
+            rebuildCohortsInMemory(world, [c.settlementId]);
+          }
           counts.population_demographics = (counts.population_demographics || 0) + 1;
         }
         break;
@@ -749,25 +757,14 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
       case "citizen.move": {
         const c = m.citizens.get(d.citizenId);
         if (c) {
-          const townStatuses = new Set<string>(TOWN_PEOPLE_STATUSES);
-          const isNotable = c.unitSize === 1;
-          if (!isNotable && townStatuses.has(c.allegianceStatus) && c.settlementId !== d.settlementId) {
-            const base: CohortKey = {
-              burgId: c.settlementId,
-              species: c.species,
-              profession: c.profession,
-              ageBand: c.lifeStage,
-              sparkTier: c.sparkTier,
-              isNull: c.isNull,
-              allegiance: "CIVILIAN",
-            };
-            const ops: Array<CohortKey & { delta: number }> = [];
-            if (c.settlementId > 0) ops.push({ ...base, burgId: c.settlementId, delta: -c.unitSize });
-            if (d.settlementId > 0) ops.push({ ...base, burgId: d.settlementId, delta: c.unitSize });
-            if (ops.length > 0) applyCohortOpsInMemory(world, ops);
-          }
+          const townStatuses = new Set<string>(RESIDENT_STATUSES);
+          const oldBurg = c.settlementId;
+          const movedAcross = c.unitSize > 1 && townStatuses.has(c.allegianceStatus) && oldBurg !== d.settlementId;
           c.settlementId = d.settlementId;
           c.homeCellId = d.homeCellId;
+          if (movedAcross) {
+            rebuildCohortsInMemory(world, [oldBurg, d.settlementId].filter((id) => id > 0));
+          }
           counts.population_demographics = (counts.population_demographics || 0) + 1;
         }
         break;

@@ -15,6 +15,7 @@
  */
 import type { Db } from "../deltas/types.js";
 import { WORKER_SIZE } from "../macro/burgOperations/housing.js";
+import { RESIDENT_STATUSES } from "./populationView.js";
 
 export interface TownLedger {
   burgId: number;
@@ -51,7 +52,7 @@ export const LEDGER_TOLERANCE = WORKER_SIZE;
  * among the townsfolk as a cult's infiltrator or a Mandate zealot. Soldiers, wardens, the dead and the departed are
  * not the town's people.
  */
-export const TOWN_PEOPLE_STATUSES = ["CIVILIAN", "ON_CARAVAN", "ON_VOYAGE", "ON_EXPEDITION", "CULTIST_INFILTRATOR", "MANDATE_ZEALOT"] as const;
+export const TOWN_PEOPLE_STATUSES = RESIDENT_STATUSES;
 
 export function headcountGap(t: TownLedger): number {
   return t.headcount - (t.recordsWorking + t.pools);
@@ -104,7 +105,7 @@ export async function reconcileTownLedgers(db: Db, burgIds?: number[]): Promise<
     `SELECT p.settlement_id AS burg_id, (p.life_stage = 'CHILD') AS child,
             COUNT(*)::int AS n, COALESCE(SUM(COALESCE(p.unit_size, 1)), 0)::bigint AS people,
             COALESCE(SUM(COALESCE(p.unit_size, 1)) FILTER (
-              WHERE COALESCE(p.unit_size, 1) = 1 AND EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text)
+              WHERE p.allegiance_status <> 'CIVILIAN' OR p.sim_lod = 'ACTIVE'
             ), 0)::bigint AS notable_people
      FROM population_demographics p
      WHERE p.allegiance_status = ANY(${filter ? "$2" : "$1"}::text[]) AND p.settlement_id IS NOT NULL ${filter ? "AND p.settlement_id = ANY($1::int[])" : ""}

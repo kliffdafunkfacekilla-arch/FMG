@@ -276,8 +276,12 @@ export async function checkStoryEscalations(
        -- Only recently ended threads: this used to rescan every thread ever expired, on every tick.
        AND COALESCE(s.resolved_tick, s.created_tick) >= $1::int - 30
        AND array_length(s.actor_ids, 1) > 0
-       AND EXISTS (
-         SELECT 1 FROM entities e WHERE e.ref = ANY(s.actor_ids) AND e.alive = true
+       AND (
+         EXISTS (SELECT 1 FROM entities e WHERE e.ref = ANY(s.actor_ids) AND e.alive = true)
+         OR EXISTS (
+           SELECT 1 FROM population_demographics p
+           WHERE ('citizen:' || p.citizen_id) = ANY(s.actor_ids) AND p.allegiance_status <> 'DECEASED'
+         )
        )
      ORDER BY s.id ASC
      LIMIT 10`,

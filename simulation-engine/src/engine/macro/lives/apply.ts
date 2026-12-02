@@ -1,5 +1,5 @@
 import type { Db } from "../../deltas/types.js";
-import { adjustCohortsBatch, type CohortKey } from "../../entities/population.js";
+import { rebuildCohortsFromDemographics, type CohortKey } from "../../entities/population.js";
 import { markEntitiesDeadBatch, upsertEntitiesBatch } from "../../entities/registry.js";
 import { INSTINCTS, TEMPERS } from "../../lod/promote.js";
 import { deriveCitizenMotives } from "../../rpg/paragonMotives.js";
@@ -21,8 +21,8 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
     const ids = plan.deaths.map((d) => d.notable.citizenId);
     // Ordinary citizens are in the trade groups; notables (with an entity) live beside them.
     const notable = new Set<number>((await db.query(
-      `SELECT source_id::int AS id FROM entities WHERE source_table = 'population_demographics' AND source_id = ANY($1::text[])`,
-      [ids.map(String)]
+      `SELECT citizen_id AS id FROM population_demographics WHERE sim_lod = 'ACTIVE' AND citizen_id = ANY($1::int[])`,
+      [ids]
     )).rows.map((r: any) => Number(r.id)));
     await db.query(
       `UPDATE population_demographics p SET allegiance_status = 'DECEASED', cause_of_death = v.cause
@@ -75,7 +75,7 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
         [bids, bids.map((b) => -counters.get(b)!.nulls), bids.map((b) => -counters.get(b)!.attuned)]
       );
     }
-    if (returns.length > 0) await adjustCohortsBatch(db, returns);
+    if (returns.length > 0) await rebuildCohortsFromDemographics(db, returns.map((r) => r.burgId));
   }
 
   // 2. Coming of age (move CHILD -> ADULT in records, trade groups, and working-age headcounts)
@@ -84,7 +84,7 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
       `SELECT p.citizen_id, p.settlement_id, COALESCE(p.species, 'Avian') AS species, COALESCE(p.profession, 'Laborer') AS profession,
               COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier, COALESCE(p.is_null, true) AS is_null,
               COALESCE(p.unit_size, 1)::int AS unit_size, b.name AS burg_name,
-              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+              (p.sim_lod = 'ACTIVE') AS notable
        FROM population_demographics p
        LEFT JOIN sim_burg_economy b ON b.burg_id = p.settlement_id
        WHERE p.citizen_id = ANY($1::int[]) AND p.life_stage = 'CHILD'`,
@@ -134,7 +134,7 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
          WHERE p.citizen_id = v.citizen_id`,
         [updIds, updProfs, updWpTypes, updWpNames]
       );
-      if (coaOps.length > 0) await adjustCohortsBatch(db, coaOps);
+      if (coaOps.length > 0) await rebuildCohortsFromDemographics(db, coaOps.map((c) => c.burgId));
       await adjustHeadcounts(db, coaHeads);
     }
   }
@@ -163,9 +163,9 @@ export async function applyLives(db: Db, plan: LivesPlan, tick: number, loreDate
       burgId: b.burgId, species: b.cohort.species, profession: b.cohort.profession, ageBand: "CHILD",
       sparkTier: b.cohort.sparkTier, isNull: b.cohort.isNull, allegiance: "CIVILIAN", delta: -1,
     }));
-    await adjustCohortsBatch(db, fromChildren);
     // The named child is one of a child record's people.
     await shiftGroupRecords(db, fromChildren);
+    await rebuildCohortsFromDemographics(db, fromChildren.map((c) => c.burgId));
 
     const allParentIds = Array.from(new Set(plan.births.flatMap((b) => b.parentIds))).sort((a, b) => a - b);
     const parentsRes = allParentIds.length > 0

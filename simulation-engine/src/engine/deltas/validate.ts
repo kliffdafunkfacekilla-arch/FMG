@@ -1,3 +1,4 @@
+import { isValidNamespaceTag } from "../canon/types.js";
 import type { Db, Delta, RejectedDelta, ValidateResult } from "./types.js";
 
 const KNOWN_KINDS = new Set<string>([
@@ -314,6 +315,8 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
       case "tags.remove": {
         if (!Array.isArray(d.tags) || d.tags.length === 0) {
           structuralErrors.set(i, `Empty tags in ${d.kind}`);
+        } else if (d.tags.some((t) => !isValidNamespaceTag(t))) {
+          structuralErrors.set(i, `Invalid namespace tag in ${d.kind}`);
         } else if (d.target.kind === "cell") {
           if (!Number.isFinite(d.target.cellId)) structuralErrors.set(i, "Non-finite cellId");
           else cellIds.add(d.target.cellId);
@@ -1079,10 +1082,21 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
 
   const validStandingEntities = new Set<string>();
   if (standingEntityRefs.size > 0) {
-    const entCheck = await db.query(`SELECT to_regclass('entities') IS NOT NULL AS ready`);
-    if (entCheck.rows[0]?.ready) {
-      const res = await db.query(`SELECT ref FROM entities WHERE ref = ANY($1::text[])`, [Array.from(standingEntityRefs)]);
-      for (const r of res.rows) validStandingEntities.add(String(r.ref));
+    const allRefs = Array.from(standingEntityRefs);
+    const citIds = allRefs
+      .filter((r) => /^citizen:\d+$/.test(r))
+      .map((r) => Number(r.slice("citizen:".length)));
+    const otherRefs = allRefs.filter((r) => !/^citizen:\d+$/.test(r));
+    if (citIds.length > 0) {
+      const cRes = await db.query(`SELECT citizen_id FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [citIds]);
+      for (const r of cRes.rows) validStandingEntities.add(`citizen:${r.citizen_id}`);
+    }
+    if (otherRefs.length > 0) {
+      const entCheck = await db.query(`SELECT to_regclass('entities') IS NOT NULL AS ready`);
+      if (entCheck.rows[0]?.ready) {
+        const res = await db.query(`SELECT ref FROM entities WHERE ref = ANY($1::text[])`, [otherRefs]);
+        for (const r of res.rows) validStandingEntities.add(String(r.ref));
+      }
     }
   }
 

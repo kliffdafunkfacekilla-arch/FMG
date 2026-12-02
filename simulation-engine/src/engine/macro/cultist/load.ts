@@ -58,10 +58,7 @@ export async function loadCultistRecruitCandidates(
          AND p.allegiance_status = 'CIVILIAN'
          AND p.life_stage IN ('ADULT', 'ELDER')
          AND COALESCE(p.unit_size, 1) = 1
-         AND EXISTS (
-           SELECT 1 FROM entities e
-           WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
-         )
+         AND p.sim_lod = 'ACTIVE'
          AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
        ORDER BY
          CASE WHEN p.temper = 'FANATICAL' THEN 1 WHEN p.temper = 'DESPERATE' THEN 2 WHEN p.temper = 'GREEDY' THEN 3 ELSE 4 END,

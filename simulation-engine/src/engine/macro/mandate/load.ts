@@ -66,10 +66,7 @@ export async function resolveMandateRecruits(
        AND p.allegiance_status = 'CIVILIAN'
        AND p.life_stage IN ('ADULT', 'ELDER')
        AND COALESCE(p.unit_size, 1) = 1
-       AND EXISTS (
-         SELECT 1 FROM entities e
-         WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
-       )
+       AND p.sim_lod = 'ACTIVE'
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
      ORDER BY p.settlement_id,
        CASE WHEN p.temper = 'VENGEFUL' THEN 1 WHEN p.temper = 'BITTER' THEN 2 WHEN p.temper = 'FANATICAL' THEN 3 ELSE 4 END,

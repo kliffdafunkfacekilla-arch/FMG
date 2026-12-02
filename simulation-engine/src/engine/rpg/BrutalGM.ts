@@ -1,4 +1,7 @@
 import { SHADOWFALL_MONTH, isChaosPeak } from "../canon/calendar.js";
+import { flushDirtyState, loadSpatialSlice } from "../core/dbSync.js";
+import { createDirtyTracker, reduce, type WorldState } from "../core/reduce.js";
+import type { Delta } from "../deltas/types.js";
 /**
  * B.R.U.T.A.L. v5.0 GAME MASTER (ENTITY-COMPONENT GM)
  * ==========================================================
@@ -1128,6 +1131,30 @@ Return ONLY valid JSON matching this schema:
         npcsDefeated: consequences.npcsDefeated
       }
     };
+  }
+
+  /**
+   * Phase 5 Unified BrutalGM Kernel Turn:
+   * `loadSpatialSlice(cellId) -> executeTurn() -> reduce(slice, deltas, dirty) -> flushDirtyState()`.
+   */
+  public async executeGroundedSliceTurn(
+    input: ActionInput,
+    cellId: number,
+    extraDeltas: Delta[] = []
+  ): Promise<{
+    result: GMResolutionOutput;
+    slice: WorldState;
+    confirmedDeltas: Delta[];
+  }> {
+    const slice = await loadSpatialSlice(this.pool, cellId);
+    const dirty = createDirtyTracker(slice);
+    const result = await this.executeTurn(input);
+    const confirmedDeltas: Delta[] = [...extraDeltas];
+    if (confirmedDeltas.length > 0) {
+      reduce(slice, confirmedDeltas, dirty);
+      await flushDirtyState(this.pool, slice, dirty, "brutal_gm", slice.mutable.calendar.tick);
+    }
+    return { result, slice, confirmedDeltas };
   }
 }
 

@@ -1,5 +1,8 @@
+import type { AgentTag, BurgTag, CanonPower, CanonSpecies, CellTag } from "../../canon/types.js";
 import type { Delta } from "../../deltas/types.js";
 import type { RelationKind, SalientStoryProposal } from "../../tags/tagInteractionEngine.js";
+
+export type { AgentTag, BurgTag, CanonPower, CanonSpecies, CellTag };
 
 export interface TagCollisionCitizen {
   citizenId: number;

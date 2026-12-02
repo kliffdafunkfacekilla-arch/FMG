@@ -18,7 +18,7 @@
  * Citizens a focused region has promoted (promoted_slots) belong to the micro layer while there and are never chosen.
  */
 import type { Db } from "../deltas/types.js";
-import { adjustCohortsBatch, type CohortKey } from "./population.js";
+import { rebuildCohortsFromDemographics, type CohortKey } from "./population.js";
 import { DEFAULT_SPECIES } from "../canon/species.js";
 import { WORKER_SIZE } from "../macro/burgOperations/housing.js";
 import { getWorkplaceForProfession } from "../economy/goodCatalog.js";
@@ -148,7 +148,7 @@ export async function loadCandidates(db: Db, burgIds: number[], stages: string[]
             COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier, COALESCE(p.is_null, true) AS is_null,
             COALESCE(p.unit_size, 12)::int AS unit_size, COALESCE(p.age, 30)::int AS age,
             COALESCE(p.temper, 'STOIC') AS temper, COALESCE(p.instinct, 'WARY') AS instinct,
-            EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+            (p.sim_lod = 'ACTIVE') AS notable
      FROM population_demographics p
      WHERE p.settlement_id = ANY($1::int[]) AND p.allegiance_status = 'CIVILIAN' AND p.life_stage = ANY($2::text[])
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
@@ -238,8 +238,9 @@ export async function retireCitizensBatch(db: Db, requests: RetireRequest[], tic
     );
     if (status === "DECEASED") {
       await db.query(
-        `UPDATE entities SET alive = false, died_tick = COALESCE(died_tick, $2) WHERE source_table = 'population_demographics' AND source_id = ANY($1::text[]) AND alive`,
-        [g.ids.map(String), tick]
+        `UPDATE population_demographics SET entity_meta = COALESCE(entity_meta, '{}'::jsonb) || jsonb_build_object('diedTick', COALESCE((entity_meta->>'diedTick')::int, $2))
+         WHERE citizen_id = ANY($1::int[]) AND sim_lod = 'ACTIVE'`,
+        [g.ids, tick]
       );
     }
   }
@@ -258,12 +259,6 @@ export async function retireCitizensBatch(db: Db, requests: RetireRequest[], tic
         moves.map((m) => getWorkplaceForProfession(m.trade, town.get(m.to)?.name || "").name),
       ]
     );
-    await db.query(
-      `UPDATE entities e SET cell_id = COALESCE(v.cell, e.cell_id)
-       FROM (SELECT unnest($1::text[]) AS sid, unnest($2::int[]) AS cell) v
-       WHERE e.source_table = 'population_demographics' AND e.source_id = v.sid`,
-      [moves.map((m) => String(m.c.citizenId)), moves.map((m) => town.get(m.to)?.cell ?? null)]
-    );
     // The recruits join their new town's headcount today.
     const arrivals = new Map<number, { n: number; a: number }>();
     for (const m of moves) {
@@ -273,7 +268,7 @@ export async function retireCitizensBatch(db: Db, requests: RetireRequest[], tic
     }
     await adjustHeadcounts(db, arrivals);
   }
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, ops.map((o) => o.burgId));
   await addToDeparturePools(db, pools);
   return total;
 }
@@ -304,7 +299,7 @@ export async function shiftGroupRecords(db: Db, rawOps: Array<CohortKey & { delt
            SELECT p.citizen_id, COALESCE(p.unit_size, 12) AS unit FROM population_demographics p
            WHERE p.settlement_id = $1 AND p.species = $2 AND p.profession = $3 AND p.life_stage = $4 AND COALESCE(p.spark_tier, 'NONE') = $5
              AND COALESCE(p.is_null, true) = $6 AND p.allegiance_status = 'CIVILIAN' AND ($7 OR COALESCE(p.unit_size, 12) > 1)
-             AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text)
+             AND p.sim_lod <> 'ACTIVE'
              AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
            ORDER BY CASE WHEN $7 THEN COALESCE(p.unit_size, 12) ELSE -COALESCE(p.unit_size, 12) END, p.citizen_id
            LIMIT 1
@@ -327,7 +322,7 @@ export async function shiftGroupRecords(db: Db, rawOps: Array<CohortKey & { delt
            SELECT p.citizen_id FROM population_demographics p
            WHERE p.settlement_id = $1 AND p.life_stage = $2 AND COALESCE(p.is_null, true) = $3
              AND p.allegiance_status = 'CIVILIAN'
-             AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text)
+             AND p.sim_lod <> 'ACTIVE'
              AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
            ORDER BY COALESCE(p.unit_size, 12) ASC, p.citizen_id ASC
            LIMIT 1
@@ -456,7 +451,7 @@ export async function birthCitizensBatch(
       col("wpType"), col("wpName"), col("want"), col("flaw"), col("line"),
     ]
   );
-  await adjustCohortsBatch(db, ops);
+  await rebuildCohortsFromDemographics(db, ops.map((o) => o.burgId));
   return rows.length;
 }
 
@@ -500,7 +495,7 @@ export async function retrainCitizensBatch(
      WHERE p.citizen_id = v.citizen_id`,
     [changes.map((x) => x.c.citizenId), changes.map((x) => x.to), wps.map((w) => w.type), wps.map((w) => w.name)]
   );
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, ops.map((o) => o.burgId));
   return changes.reduce((s, x) => s + x.c.unitSize, 0);
 }
 
@@ -559,13 +554,7 @@ export async function transferCitizensBetweenBurgs(
      WHERE p.citizen_id = v.citizen_id`,
     [moved.map((c) => c.citizenId), satelliteBurgId, sat?.cell_id ?? null, trades, wps.map((w) => w.type), wps.map((w) => w.name)]
   );
-  if (sat?.cell_id != null) {
-    await db.query(
-      `UPDATE entities SET cell_id = $2 WHERE source_table = 'population_demographics' AND source_id = ANY($1::text[])`,
-      [moved.map((c) => String(c.citizenId)), sat.cell_id]
-    );
-  }
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, ops.map((o) => o.burgId));
   return { movedPeople: working + young, movedWorking: working, citizenIds: moved.map((c) => c.citizenId) };
 }
 
@@ -592,7 +581,7 @@ export async function ageCitizensYearly(db: Db, adultTradeMap: Record<string, st
     `SELECT p.citizen_id, p.settlement_id, COALESCE(NULLIF(p.species, ''), $1) AS species,
             COALESCE(NULLIF(p.profession, ''), 'Commoner') AS profession, p.life_stage, COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
             COALESCE(p.is_null, true) AS is_null, COALESCE(p.unit_size, 12)::int AS unit_size, COALESCE(p.age, 30)::int AS age,
-            EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+            (p.sim_lod = 'ACTIVE') AS notable
      FROM population_demographics p
      WHERE p.settlement_id IS NOT NULL AND p.allegiance_status = 'CIVILIAN' AND p.life_stage IN ('CHILD', 'ADULT', 'ELDER')
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
@@ -669,15 +658,13 @@ export async function ageCitizensYearly(db: Db, adultTradeMap: Record<string, st
   if (aged.length > 0) await db.query(`UPDATE population_demographics SET life_stage = 'ELDER' WHERE citizen_id = ANY($1::int[])`, [aged.map((c) => c.citizenId)]);
   if (dead.length > 0) {
     await db.query(
-      `UPDATE population_demographics SET allegiance_status = 'DECEASED', cause_of_death = 'Died of old age.' WHERE citizen_id = ANY($1::int[])`,
-      [dead.map((c) => c.citizenId)]
-    );
-    await db.query(
-      `UPDATE entities SET alive = false, died_tick = COALESCE(died_tick, $2) WHERE source_table = 'population_demographics' AND source_id = ANY($1::text[]) AND alive`,
-      [dead.map((c) => String(c.citizenId)), tick]
+      `UPDATE population_demographics SET allegiance_status = 'DECEASED', cause_of_death = 'Died of old age.',
+         entity_meta = CASE WHEN sim_lod = 'ACTIVE' THEN COALESCE(entity_meta, '{}'::jsonb) || jsonb_build_object('diedTick', COALESCE((entity_meta->>'diedTick')::int, $2)) ELSE entity_meta END
+       WHERE citizen_id = ANY($1::int[])`,
+      [dead.map((c) => c.citizenId), tick]
     );
   }
   await adjustHeadcounts(db, heads);
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, ops.map((o) => o.burgId));
   return { cameOfAge: graduates.length, grewOld: aged.length, died: dead.length };
 }

@@ -1,6 +1,6 @@
 import pool from "../db/pool";
 import { loadCalendar } from "./macro/calendar/load.js";
-import { zeroBurgsCohorts } from "./entities/population.js";
+import { rebuildCohortsFromDemographics, syncBurgHeadcountsFromDemographics, zeroBurgsCohorts } from "./entities/population.js";
 import { stepCalendar } from "./macro/calendar/step.js";
 import { fireDueScheduledEvents } from "./clock/scheduler.js";
 import { loadWeather } from "./macro/weather/load.js";
@@ -351,6 +351,12 @@ async function runTick(): Promise<TickResult> {
                 if (out.ruinedBurgIds.length > 0) {
                     await zeroBurgsCohorts(client, out.ruinedBurgIds, "DEPARTED", "Abandoned a ruined settlement.");
                 }
+            });
+
+            // 11b. Single-source-of-truth projection: rebuild cohorts and sync burg headcounts from population_demographics
+            await step('syncPopulation', async () => {
+                await rebuildCohortsFromDemographics(client);
+                await syncBurgHeadcountsFromDemographics(client);
             });
 
             // 12. Once a month keep a rolling buffer of ~25,000 MINOR and ~25,000 MAJOR events; CRITICAL lore stays forever,

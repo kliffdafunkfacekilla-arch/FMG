@@ -1,4 +1,4 @@
-import { adjustCohortsBatch, type CohortKey } from "../entities/population.js";
+import { rebuildCohortsFromDemographics, type CohortKey } from "../entities/population.js";
 import { TOWN_PEOPLE_STATUSES } from "../entities/ledgerReport.js";
 import { addCellTagsBatch, removeCellTagsBatch } from "../cellTags.js";
 import { markEntitiesDeadBatch, upsertEntitiesBatch, type UpsertEntityInput } from "../entities/registry.js";
@@ -1077,7 +1077,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
               COALESCE(p.is_null, true) AS is_null,
               COALESCE(p.unit_size, 1)::int AS unit_size,
               COALESCE(p.allegiance_status, 'CIVILIAN') AS allegiance_status,
-              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+              (p.sim_lod = 'ACTIVE') AS notable
        FROM population_demographics p
        WHERE p.citizen_id = ANY($1::int[])`,
       [ids]
@@ -1144,7 +1144,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
               COALESCE(p.is_null, true) AS is_null,
               COALESCE(p.unit_size, 1)::int AS unit_size,
               COALESCE(p.allegiance_status, 'CIVILIAN') AS allegiance_status,
-              EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text) AS notable
+              (p.sim_lod = 'ACTIVE') AS notable
        FROM population_demographics p
        WHERE p.citizen_id = ANY($1::int[])`,
       [ids]
@@ -1188,7 +1188,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   }
 
   if (statusCohortOps.length > 0) {
-    await adjustCohortsBatch(db, statusCohortOps);
+    await rebuildCohortsFromDemographics(db, statusCohortOps.map((o) => o.burgId));
   }
 
   if (citizenTagRemoves.length > 0) {

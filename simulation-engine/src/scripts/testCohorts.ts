@@ -34,8 +34,7 @@ async function main() {
        UNION ALL
        SELECT COALESCE(p.profession, '') AS prof, SUM(COALESCE(p.unit_size, 1))::int AS people
        FROM population_demographics p
-       JOIN entities e ON e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text AND e.alive = true
-       WHERE p.settlement_id = 1 AND p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN'
+       WHERE p.settlement_id = 1 AND p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN' AND p.sim_lod = 'ACTIVE'
        GROUP BY 1
      ) sub
      GROUP BY 1

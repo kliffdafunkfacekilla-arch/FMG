@@ -66,6 +66,37 @@ function mapEntityRow(r: any): EntityRow {
 }
 
 export async function getEntityByRef(db: Db, ref: string): Promise<EntityRow | null> {
+  if (ref.startsWith("citizen:")) {
+    const cid = Number(ref.slice("citizen:".length));
+    if (Number.isInteger(cid) && cid > 0) {
+      const r = await db.query(
+        `SELECT citizen_id, name, profession, home_cell_id, allegiance_status, entity_meta
+         FROM population_demographics WHERE citizen_id = $1 LIMIT 1`,
+        [cid]
+      );
+      const row = r.rows[0];
+      if (!row) return null;
+      const meta = (row.entity_meta && typeof row.entity_meta === "object" ? row.entity_meta : {}) as Record<string, any>;
+      return {
+        id: Number(row.citizen_id),
+        ref: `citizen:${row.citizen_id}`,
+        kind: "person",
+        name: row.profession ? `${row.name} (${row.profession})` : String(row.name),
+        alive: String(row.allegiance_status || "").toUpperCase() !== "DECEASED",
+        lod: (meta.lod as EntityLod) || "macro",
+        cell_id: row.home_cell_id !== null && row.home_cell_id !== undefined ? Number(row.home_cell_id) : null,
+        rx: meta.rx !== undefined && meta.rx !== null ? Number(meta.rx) : null,
+        ry: meta.ry !== undefined && meta.ry !== null ? Number(meta.ry) : null,
+        z: meta.z !== undefined && meta.z !== null ? Number(meta.z) : null,
+        x: meta.x !== undefined && meta.x !== null ? Number(meta.x) : null,
+        y: meta.y !== undefined && meta.y !== null ? Number(meta.y) : null,
+        source_table: "population_demographics",
+        source_id: String(row.citizen_id),
+        created_tick: Number(meta.createdTick || 0),
+        died_tick: meta.diedTick !== undefined && meta.diedTick !== null ? Number(meta.diedTick) : null,
+      };
+    }
+  }
   const res = await db.query(`SELECT * FROM entities WHERE ref = $1 LIMIT 1`, [ref]);
   return res.rows[0] ? mapEntityRow(res.rows[0]) : null;
 }
@@ -76,7 +107,51 @@ export async function upsertEntitiesBatch(db: Db, entries: UpsertEntityInput[]):
   for (const e of entries) {
     dedup.set(e.ref, e);
   }
-  const list = Array.from(dedup.values()).sort((a, b) => a.ref.localeCompare(b.ref));
+  const all = Array.from(dedup.values()).sort((a, b) => a.ref.localeCompare(b.ref));
+  const citizenEntries = all.filter((e) => e.sourceTable === "population_demographics" && /^\d+$/.test(e.sourceId));
+  const list = all.filter((e) => !(e.sourceTable === "population_demographics" && /^\d+$/.test(e.sourceId)));
+
+  let updated = 0;
+  if (citizenEntries.length > 0) {
+    const cRes = await db.query(
+      `UPDATE population_demographics p
+       SET sim_lod = 'ACTIVE',
+           home_cell_id = COALESCE(v.cell_id, p.home_cell_id),
+           entity_meta = COALESCE(p.entity_meta, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
+             'lod', CASE
+               WHEN v.lod = 'micro' THEN 'micro'
+               WHEN v.lod = 'meso' AND COALESCE(p.entity_meta->>'lod', 'macro') = 'macro' THEN 'meso'
+               ELSE COALESCE(p.entity_meta->>'lod', v.lod)
+             END,
+             'rx', v.rx,
+             'ry', v.ry,
+             'z', v.z,
+             'x', v.x,
+             'y', v.y,
+             'createdTick', COALESCE((p.entity_meta->>'createdTick')::int, v.created_tick),
+             'diedTick', COALESCE((p.entity_meta->>'diedTick')::int, v.died_tick)
+           ))
+       FROM unnest(
+         $1::int[], $2::text[], $3::int[], $4::int[], $5::int[], $6::int[], $7::int[], $8::int[], $9::int[], $10::int[]
+       ) AS v(citizen_id, lod, cell_id, rx, ry, z, x, y, created_tick, died_tick)
+       WHERE p.citizen_id = v.citizen_id`,
+      [
+        citizenEntries.map((e) => Number(e.sourceId)),
+        citizenEntries.map((e) => e.lod ?? "macro"),
+        citizenEntries.map((e) => e.cellId ?? null),
+        citizenEntries.map((e) => e.rx ?? null),
+        citizenEntries.map((e) => e.ry ?? null),
+        citizenEntries.map((e) => e.z ?? null),
+        citizenEntries.map((e) => e.x ?? null),
+        citizenEntries.map((e) => e.y ?? null),
+        citizenEntries.map((e) => e.createdTick ?? 0),
+        citizenEntries.map((e) => e.diedTick ?? null),
+      ]
+    );
+    updated += cRes.rowCount || citizenEntries.length;
+  }
+
+  if (list.length === 0) return updated;
   const res = await db.query(
     `INSERT INTO entities (
        ref, kind, name, alive, lod, cell_id, rx, ry, z, x, y, source_table, source_id, created_tick, died_tick
@@ -128,7 +203,7 @@ export async function upsertEntitiesBatch(db: Db, entries: UpsertEntityInput[]):
       list.map((e) => e.diedTick ?? null),
     ]
   );
-  return res.rowCount || list.length;
+  return updated + (res.rowCount || list.length);
 }
 
 export async function upsertEntity(db: Db, input: UpsertEntityInput): Promise<void> {
@@ -138,12 +213,29 @@ export async function upsertEntity(db: Db, input: UpsertEntityInput): Promise<vo
 export async function markEntitiesDeadBatch(db: Db, refs: string[], diedTick: number): Promise<number> {
   if (refs.length === 0) return 0;
   const uniq = Array.from(new Set(refs)).sort();
-  const res = await db.query(
-    `UPDATE entities SET alive = false, died_tick = COALESCE(died_tick, $2)
-     WHERE ref = ANY($1::text[]) AND (alive = true OR died_tick IS NULL)`,
-    [uniq, diedTick]
-  );
-  return res.rowCount || 0;
+  const citizenIds = uniq
+    .filter((r) => r.startsWith("citizen:") && /^\d+$/.test(r.slice("citizen:".length)))
+    .map((r) => Number(r.slice("citizen:".length)));
+  const otherRefs = uniq.filter((r) => !(r.startsWith("citizen:") && /^\d+$/.test(r.slice("citizen:".length))));
+  let count = 0;
+  if (citizenIds.length > 0) {
+    const cRes = await db.query(
+      `UPDATE population_demographics
+       SET entity_meta = COALESCE(entity_meta, '{}'::jsonb) || jsonb_build_object('diedTick', COALESCE((entity_meta->>'diedTick')::int, $2::int))
+       WHERE citizen_id = ANY($1::int[])`,
+      [citizenIds, diedTick]
+    );
+    count += cRes.rowCount || 0;
+  }
+  if (otherRefs.length > 0) {
+    const res = await db.query(
+      `UPDATE entities SET alive = false, died_tick = COALESCE(died_tick, $2)
+       WHERE ref = ANY($1::text[]) AND (alive = true OR died_tick IS NULL)`,
+      [otherRefs, diedTick]
+    );
+    count += res.rowCount || 0;
+  }
+  return count;
 }
 
 export async function markEntityDead(db: Db, ref: string, diedTick: number): Promise<number> {
@@ -472,15 +564,16 @@ export async function backfillEntities(db: Db, tick: number = 0): Promise<{ tota
        FROM population_demographics
        WHERE allegiance_status <> 'CIVILIAN'
      )
-     INSERT INTO entities (ref, kind, name, alive, lod, cell_id, source_table, source_id, created_tick, died_tick)
-     SELECT 'citizen:' || p.citizen_id, 'person',
-            CASE WHEN p.profession IS NOT NULL AND p.profession <> '' THEN p.name || ' (' || p.profession || ')' ELSE p.name END,
-            (p.allegiance_status <> 'DECEASED'),
-            'macro', p.home_cell_id, 'population_demographics', p.citizen_id::text, $1::int,
-            CASE WHEN p.allegiance_status = 'DECEASED' THEN $1::int ELSE NULL END
-     FROM population_demographics p
-     JOIN notable_ids n ON n.cid = p.citizen_id
-     ON CONFLICT (ref) DO NOTHING`,
+     UPDATE population_demographics p
+     SET sim_lod = 'ACTIVE',
+         entity_meta = COALESCE(p.entity_meta, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
+           'lod', COALESCE(p.entity_meta->>'lod', 'macro'),
+           'createdTick', COALESCE((p.entity_meta->>'createdTick')::int, $1::int),
+           'diedTick', CASE WHEN p.allegiance_status = 'DECEASED' THEN COALESCE((p.entity_meta->>'diedTick')::int, $1::int) ELSE NULL END
+         ))
+     FROM notable_ids n
+     WHERE n.cid = p.citizen_id
+       AND (p.sim_lod <> 'ACTIVE' OR p.allegiance_status = 'DECEASED')`,
     [tick]
   );
 

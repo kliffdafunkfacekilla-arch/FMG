@@ -26,7 +26,9 @@ interface GoldenDayRecord {
   fingerprint: Record<string, string>;
 }
 
-const GOLDEN_PATH = path.resolve(__dirname, "../../src/scripts/goldenDay.json");
+const GOLDEN_PATH = fs.existsSync(path.resolve(__dirname, "../../tests/fixtures/goldenDay.json"))
+  ? path.resolve(__dirname, "../../tests/fixtures/goldenDay.json")
+  : path.resolve(__dirname, "../../../tests/fixtures/goldenDay.json");
 
 async function main() {
   const recordMode = process.argv.includes("--record");

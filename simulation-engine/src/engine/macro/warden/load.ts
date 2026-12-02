@@ -68,10 +68,7 @@ export async function loadWardenAwakening(
        AND p.allegiance_status = 'CIVILIAN'
        AND p.life_stage IN ('ADULT', 'ELDER')
        AND COALESCE(p.unit_size, 1) = 1
-       AND EXISTS (
-         SELECT 1 FROM entities e
-         WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
-       )
+       AND p.sim_lod = 'ACTIVE'
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
        AND p.settlement_id IN (
          SELECT burg_id FROM sim_burg_economy
@@ -93,10 +90,7 @@ export async function loadWardenAwakening(
          AND p.allegiance_status = 'CIVILIAN'
          AND p.life_stage IN ('ADULT', 'ELDER')
          AND COALESCE(p.unit_size, 1) = 1
-         AND EXISTS (
-           SELECT 1 FROM entities e
-           WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
-         )
+         AND p.sim_lod = 'ACTIVE'
          AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
          AND p.settlement_id IN (
            SELECT burg_id FROM sim_burg_economy

@@ -1,6 +1,7 @@
 import type { Db } from "../deltas/types.js";
 import { upsertEntitiesBatch, type UpsertEntityInput } from "./registry.js";
 import { DEFAULT_SPECIES } from "../canon/species.js";
+import { RESIDENT_STATUSES } from "./populationView.js";
 
 export interface CohortKey {
   burgId: number;
@@ -54,7 +55,7 @@ export async function findNotableCitizenIds(db: Db): Promise<Set<number>> {
   const notable = new Set<number>();
 
   const refQueries = [
-    `SELECT source_id::int AS cid FROM entities WHERE source_table = 'population_demographics' AND source_id ~ '^\\d+$'`,
+    `SELECT citizen_id AS cid FROM population_demographics WHERE sim_lod = 'ACTIVE'`,
     `SELECT DISTINCT (substring(aid FROM '^citizen:(\\d+)$'))::int AS cid FROM sim_threads, unnest(actor_ids) AS aid WHERE aid ~ '^citizen:\\d+$'`,
     `SELECT DISTINCT (substring(actor_id FROM '^citizen:(\\d+)$'))::int AS cid FROM sim_story_arcs WHERE actor_id ~ '^citizen:\\d+$'`,
     `SELECT DISTINCT (substring((elem->>'id') FROM '^npc_(?:citizen|ward|demographic)_(\\d+)$'))::int AS cid FROM sim_sector_layers, jsonb_array_elements(COALESCE(npcs, '[]'::jsonb)) AS elem WHERE (elem->>'id') ~ '^npc_(?:citizen|ward|demographic)_\\d+$'`,
@@ -257,29 +258,7 @@ export async function backfillPopulationCohorts(
     };
   }
 
-  await db.query(`DELETE FROM population_cohorts`);
-
-  await db.query(
-    `INSERT INTO population_cohorts (
-       burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count
-     )
-     SELECT
-       COALESCE(settlement_id, 0) AS burg_id,
-       COALESCE(NULLIF(species, ''), '${DEFAULT_SPECIES}') AS species,
-       COALESCE(NULLIF(profession, ''), 'Commoner') AS profession,
-       COALESCE(NULLIF(life_stage, ''), 'ADULT') AS age_band,
-       COALESCE(NULLIF(spark_tier, ''), 'NONE') AS spark_tier,
-       COALESCE(is_null, true) AS is_null,
-       COALESCE(NULLIF(allegiance_status, ''), 'CIVILIAN') AS allegiance,
-       COALESCE(SUM(COALESCE(unit_size, 1)), 0)::int AS count
-     FROM population_demographics
-     WHERE allegiance_status NOT IN ('DECEASED', 'DEPARTED')
-       AND settlement_id IS NOT NULL
-       AND NOT (citizen_id = ANY($1::int[]))
-     GROUP BY 1, 2, 3, 4, 5, 6, 7
-     HAVING COALESCE(SUM(COALESCE(unit_size, 1)), 0) > 0`,
-    [notableIds.length > 0 ? notableIds : [-1]]
-  );
+  await rebuildCohortsFromDemographics(db);
 
   const [cohStats, notStats] = [
     await db.query(`SELECT COUNT(*)::int AS cohorts, COALESCE(SUM(count), 0)::int AS people FROM population_cohorts`),
@@ -306,128 +285,141 @@ function cohortBucketKey(k: CohortKey): string {
 }
 
 /**
- * Adjusts a single cohort bucket cleanly (clamped at >= 0).
+ * Rebuilds `population_cohorts` directly as a GROUP BY projection from `population_demographics`
+ * (excluding living/dead notables registered in `entities` with `source_table = 'population_demographics'`).
+ * Eliminates incremental cohort drift permanently.
  */
-export async function adjustCohortCount(db: Db, key: CohortKey, delta: number): Promise<number> {
-  if (delta === 0) return 0;
-  if (delta < 0) {
-    const res = await db.query(
-      `UPDATE population_cohorts
-       SET count = GREATEST(0, count + $8)
-       WHERE burg_id = $1 AND species = $2 AND profession = $3 AND age_band = $4
-         AND spark_tier = $5 AND is_null = $6 AND allegiance = $7
-       RETURNING count`,
-      [key.burgId, key.species, key.profession, key.ageBand, key.sparkTier, key.isNull, key.allegiance, Math.round(delta)]
+export async function rebuildCohortsFromDemographics(
+  db: Db,
+  burgIds?: number[] | undefined
+): Promise<number> {
+  const scoped = Array.isArray(burgIds) && burgIds.length > 0;
+  const uniq = scoped ? Array.from(new Set(burgIds.filter((id) => Number.isFinite(id) && id > 0))) : [];
+  if (scoped && uniq.length === 0) return 0;
+
+  if (scoped) {
+    await db.query(`DELETE FROM population_cohorts WHERE burg_id = ANY($1::int[])`, [uniq]);
+    const ins = await db.query(
+      `INSERT INTO population_cohorts (
+         burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count
+       )
+       SELECT
+         p.settlement_id AS burg_id,
+         COALESCE(NULLIF(p.species, ''), $2) AS species,
+         COALESCE(NULLIF(p.profession, ''), 'Laborer') AS profession,
+         CASE
+           WHEN COALESCE(p.life_stage, 'ADULT') = 'CHILD' THEN 'CHILD'
+           WHEN COALESCE(p.life_stage, 'ADULT') = 'ELDER' THEN 'ELDER'
+           ELSE 'ADULT'
+         END AS age_band,
+         COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
+         COALESCE(p.is_null, true) AS is_null,
+         'CIVILIAN' AS allegiance,
+         SUM(GREATEST(1, COALESCE(p.unit_size, 1)))::int AS count
+       FROM population_demographics p
+       WHERE p.settlement_id = ANY($1::int[])
+         AND p.allegiance_status = 'CIVILIAN'
+         AND p.sim_lod <> 'ACTIVE'
+       GROUP BY 1, 2, 3, 4, 5, 6, 7
+       HAVING SUM(GREATEST(1, COALESCE(p.unit_size, 1))) > 0`,
+      [uniq, DEFAULT_SPECIES]
     );
-    return Number(res.rows[0]?.count || 0);
+    return ins.rowCount || 0;
   }
-  const res = await db.query(
-    `INSERT INTO population_cohorts (burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     ON CONFLICT (burg_id, species, profession, age_band, spark_tier, is_null, allegiance)
-     DO UPDATE SET count = population_cohorts.count + $8
-     RETURNING count`,
-    [
-      key.burgId,
-      key.species,
-      key.profession,
-      key.ageBand,
-      key.sparkTier,
-      key.isNull,
-      key.allegiance,
-      Math.round(delta),
-    ]
+
+  await db.query(`DELETE FROM population_cohorts`);
+  const ins = await db.query(
+    `INSERT INTO population_cohorts (
+       burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count
+     )
+     SELECT
+       p.settlement_id AS burg_id,
+       COALESCE(NULLIF(p.species, ''), $1) AS species,
+       COALESCE(NULLIF(p.profession, ''), 'Laborer') AS profession,
+       CASE
+         WHEN COALESCE(p.life_stage, 'ADULT') = 'CHILD' THEN 'CHILD'
+         WHEN COALESCE(p.life_stage, 'ADULT') = 'ELDER' THEN 'ELDER'
+         ELSE 'ADULT'
+       END AS age_band,
+       COALESCE(NULLIF(p.spark_tier, ''), 'NONE') AS spark_tier,
+       COALESCE(p.is_null, true) AS is_null,
+       'CIVILIAN' AS allegiance,
+       SUM(GREATEST(1, COALESCE(p.unit_size, 1)))::int AS count
+     FROM population_demographics p
+     WHERE p.settlement_id IS NOT NULL
+       AND p.allegiance_status = 'CIVILIAN'
+       AND p.sim_lod <> 'ACTIVE'
+     GROUP BY 1, 2, 3, 4, 5, 6, 7
+     HAVING SUM(GREATEST(1, COALESCE(p.unit_size, 1))) > 0`,
+    [DEFAULT_SPECIES]
   );
-  return Number(res.rows[0]?.count || 0);
+  return ins.rowCount || 0;
 }
 
 /**
- * Applies many cohort adjustments in at most 2 batched SQL statements (1 UPDATE for decrements,
- * 1 UPSERT for increments), merging identical bucket keys first.
+ * Overwrites `sim_burg_economy.pop_null` and `pop_attuned` directly from working-age
+ * `population_demographics` records (less any sub-unit `pop_departure_pool` waiting to retire),
+ * keeping fractional pools (`pop_growth_pool`, `pop_departure_pool`) intact and eliminating headcount drift.
  */
-export async function adjustCohortsBatch(
+export async function syncBurgHeadcountsFromDemographics(
   db: Db,
-  ops: Array<CohortKey & { delta: number }>
+  burgIds?: number[] | undefined
 ): Promise<number> {
-  if (ops.length === 0) return 0;
-  const merged = new Map<string, CohortKey & { delta: number }>();
-  for (const op of ops) {
-    const d = Math.round(op.delta);
-    if (!Number.isFinite(d) || d === 0) continue;
-    const k = cohortBucketKey(op);
-    const prev = merged.get(k);
-    if (prev) prev.delta += d;
-    else merged.set(k, { ...op, delta: d });
-  }
+  const scoped = Array.isArray(burgIds) && burgIds.length > 0;
+  const uniq = scoped ? Array.from(new Set(burgIds.filter((id) => Number.isFinite(id) && id > 0))) : [];
+  if (scoped && uniq.length === 0) return 0;
 
-  const keys = Array.from(merged.keys()).sort();
-  const positives: Array<CohortKey & { delta: number }> = [];
-  const negatives: Array<CohortKey & { delta: number }> = [];
-  for (const k of keys) {
-    const item = merged.get(k)!;
-    if (item.delta > 0) positives.push(item);
-    else if (item.delta < 0) negatives.push(item);
-  }
-
-  let affected = 0;
-  if (negatives.length > 0) {
-    const res = await db.query(
-      `UPDATE population_cohorts AS pc
-       SET count = GREATEST(0, pc.count + v.delta)
-       FROM (
-         SELECT unnest($1::int[]) AS burg_id,
-                unnest($2::text[]) AS species,
-                unnest($3::text[]) AS profession,
-                unnest($4::text[]) AS age_band,
-                unnest($5::text[]) AS spark_tier,
-                unnest($6::boolean[]) AS is_null,
-                unnest($7::text[]) AS allegiance,
-                unnest($8::int[]) AS delta
-       ) AS v
-       WHERE pc.burg_id = v.burg_id
-         AND pc.species = v.species
-         AND pc.profession = v.profession
-         AND pc.age_band = v.age_band
-         AND pc.spark_tier = v.spark_tier
-         AND pc.is_null = v.is_null
-         AND pc.allegiance = v.allegiance`,
-      [
-        negatives.map((x) => x.burgId),
-        negatives.map((x) => x.species),
-        negatives.map((x) => x.profession),
-        negatives.map((x) => x.ageBand),
-        negatives.map((x) => x.sparkTier),
-        negatives.map((x) => x.isNull),
-        negatives.map((x) => x.allegiance),
-        negatives.map((x) => x.delta),
-      ]
-    );
-    affected += res.rowCount || negatives.length;
-  }
-
-  if (positives.length > 0) {
-    const res = await db.query(
-      `INSERT INTO population_cohorts (burg_id, species, profession, age_band, spark_tier, is_null, allegiance, count)
-       SELECT unnest($1::int[]), unnest($2::text[]), unnest($3::text[]),
-              unnest($4::text[]), unnest($5::text[]), unnest($6::boolean[]),
-              unnest($7::text[]), unnest($8::int[])
-       ON CONFLICT (burg_id, species, profession, age_band, spark_tier, is_null, allegiance)
-       DO UPDATE SET count = population_cohorts.count + EXCLUDED.count`,
-      [
-        positives.map((x) => x.burgId),
-        positives.map((x) => x.species),
-        positives.map((x) => x.profession),
-        positives.map((x) => x.ageBand),
-        positives.map((x) => x.sparkTier),
-        positives.map((x) => x.isNull),
-        positives.map((x) => x.allegiance),
-        positives.map((x) => x.delta),
-      ]
-    );
-    affected += res.rowCount || positives.length;
-  }
-
-  return affected;
+  const statuses = [...RESIDENT_STATUSES];
+  const res = scoped
+    ? await db.query(
+        `WITH rec AS (
+           SELECT
+             settlement_id AS burg_id,
+             COALESCE(SUM(GREATEST(1, COALESCE(unit_size, 1))) FILTER (WHERE COALESCE(is_null, true)), 0)::int AS rec_null,
+             COALESCE(SUM(GREATEST(1, COALESCE(unit_size, 1))) FILTER (WHERE NOT COALESCE(is_null, true)), 0)::int AS rec_att
+           FROM population_demographics
+           WHERE settlement_id = ANY($1::int[])
+             AND allegiance_status = ANY($2::text[])
+             AND COALESCE(life_stage, 'ADULT') <> 'CHILD'
+           GROUP BY 1
+         )
+         UPDATE sim_burg_economy b
+         SET
+           pop_null = GREATEST(0, COALESCE(rec.rec_null, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0)) * (COALESCE(rec.rec_null, 0)::float8 / GREATEST(1, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0)))))::int,
+           pop_attuned = GREATEST(0,
+             GREATEST(0, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0))))
+             - GREATEST(0, COALESCE(rec.rec_null, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0)) * (COALESCE(rec.rec_null, 0)::float8 / GREATEST(1, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0)))))
+           )::int
+         FROM sim_burg_economy b2
+         LEFT JOIN rec ON rec.burg_id = b2.burg_id
+         WHERE b.burg_id = b2.burg_id AND b.burg_id = ANY($1::int[])`,
+        [uniq, statuses]
+      )
+    : await db.query(
+        `WITH rec AS (
+           SELECT
+             settlement_id AS burg_id,
+             COALESCE(SUM(GREATEST(1, COALESCE(unit_size, 1))) FILTER (WHERE COALESCE(is_null, true)), 0)::int AS rec_null,
+             COALESCE(SUM(GREATEST(1, COALESCE(unit_size, 1))) FILTER (WHERE NOT COALESCE(is_null, true)), 0)::int AS rec_att
+           FROM population_demographics
+           WHERE settlement_id IS NOT NULL
+             AND allegiance_status = ANY($1::text[])
+             AND COALESCE(life_stage, 'ADULT') <> 'CHILD'
+           GROUP BY 1
+         )
+         UPDATE sim_burg_economy b
+         SET
+           pop_null = GREATEST(0, COALESCE(rec.rec_null, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0)) * (COALESCE(rec.rec_null, 0)::float8 / GREATEST(1, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0)))))::int,
+           pop_attuned = GREATEST(0,
+             GREATEST(0, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0))))
+             - GREATEST(0, COALESCE(rec.rec_null, 0) - ROUND(GREATEST(0, COALESCE(b.pop_departure_pool, 0)) * (COALESCE(rec.rec_null, 0)::float8 / GREATEST(1, COALESCE(rec.rec_null, 0) + COALESCE(rec.rec_att, 0)))))
+           )::int
+         FROM sim_burg_economy b2
+         LEFT JOIN rec ON rec.burg_id = b2.burg_id
+         WHERE b.burg_id = b2.burg_id`,
+        [statuses]
+      );
+  return res.rowCount || 0;
 }
 
 /**
@@ -469,7 +461,7 @@ export async function getBurgLivingTotals(
            AND p.allegiance_status NOT IN ('DECEASED', 'DEPARTED')
            AND (
              p.allegiance_status <> 'CIVILIAN'
-             OR EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text AND e.alive = true)
+             OR p.sim_lod = 'ACTIVE'
            )
          GROUP BY p.settlement_id ORDER BY p.settlement_id`,
         [burgIds]
@@ -481,7 +473,7 @@ export async function getBurgLivingTotals(
            AND p.allegiance_status NOT IN ('DECEASED', 'DEPARTED')
            AND (
              p.allegiance_status <> 'CIVILIAN'
-             OR EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text AND e.alive = true)
+             OR p.sim_lod = 'ACTIVE'
            )
          GROUP BY p.settlement_id ORDER BY p.settlement_id`
       );
@@ -583,7 +575,7 @@ export async function retrainCohortsBatch(
     sparkTier: String(r.spark_tier), isNull: Boolean(r.is_null), allegiance: String(r.allegiance), count: Number(r.count),
   }));
   const ops = planRetrainOps(rows, reqs);
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, burgIds);
   return ops.filter((o) => o.delta > 0).reduce((s, o) => s + o.delta, 0);
 }
 
@@ -657,7 +649,7 @@ export async function retireFromCohortsBatch(
     }
   }
 
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, burgIds);
   return totalRetired;
 }
 
@@ -712,7 +704,7 @@ export async function ageCohortsYearly(
       if (died > 0) ops.push({ ...base, delta: -died });
     }
   }
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db);
 }
 
 /**
@@ -831,7 +823,7 @@ export async function transferCohortsBetweenBurgs(
   }
   void childTaken;
 
-  if (ops.length > 0) await adjustCohortsBatch(db, ops);
+  if (ops.length > 0) await rebuildCohortsFromDemographics(db, [parentBurgId, satelliteBurgId]);
   return { movedPeople: moved };
 }
 
@@ -921,8 +913,7 @@ export async function getBurgCohortWorkforce(
         `SELECT p.settlement_id, COALESCE(p.profession, '') AS profession,
                 COUNT(*)::int AS rec_cnt, COALESCE(SUM(COALESCE(p.unit_size, 1)), 0)::int AS people
          FROM population_demographics p
-         JOIN entities e ON e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text AND e.alive = true
-         WHERE p.settlement_id = ANY($1::int[]) AND p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN'
+         WHERE p.settlement_id = ANY($1::int[]) AND p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN' AND p.sim_lod = 'ACTIVE'
          GROUP BY p.settlement_id, COALESCE(p.profession, '')
          ORDER BY p.settlement_id, profession`,
         [burgIds]
@@ -931,8 +922,7 @@ export async function getBurgCohortWorkforce(
         `SELECT p.settlement_id, COALESCE(p.profession, '') AS profession,
                 COUNT(*)::int AS rec_cnt, COALESCE(SUM(COALESCE(p.unit_size, 1)), 0)::int AS people
          FROM population_demographics p
-         JOIN entities e ON e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text AND e.alive = true
-         WHERE p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN'
+         WHERE p.life_stage = 'ADULT' AND p.allegiance_status = 'CIVILIAN' AND p.sim_lod = 'ACTIVE'
          GROUP BY p.settlement_id, COALESCE(p.profession, '')
          ORDER BY p.settlement_id, profession`
       );
@@ -966,7 +956,7 @@ export async function checkCohortConservation(
       SELECT 1 FROM population_demographics p
       WHERE p.allegiance_status = 'CIVILIAN'
         AND p.settlement_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text)
+        AND p.sim_lod <> 'ACTIVE'
         AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
     ) AS has_unpruned
   `);
@@ -985,10 +975,7 @@ export async function checkCohortConservation(
         AND p.settlement_id IS NOT NULL
         AND (
           p.allegiance_status <> 'CIVILIAN'
-          OR EXISTS (
-            SELECT 1 FROM entities e
-            WHERE e.source_table = 'population_demographics' AND e.source_id = p.citizen_id::text
-          )
+          OR p.sim_lod = 'ACTIVE'
         )
       GROUP BY p.settlement_id
     ),

@@ -98,7 +98,7 @@ async function main() {
   assert.ok(snap.notables.length > 50, `expected the test world's notables, got ${snap.notables.length}`);
   // Notables: citizens with their own entity, outside the trade groups (every worker has a record now).
   const registered = new Set<number>((await pool.query(
-    `SELECT source_id::int AS id FROM entities WHERE source_table = 'population_demographics' AND alive AND source_id ~ '^\\d+$'`
+    `SELECT citizen_id AS id FROM population_demographics WHERE sim_lod = 'ACTIVE' AND allegiance_status <> 'DECEASED'`
   )).rows.map((r: any) => Number(r.id)));
   const byBurg = new Map<number, LifeNotable[]>();
   for (const n of snap.notables) if (n.lifeStage === "ADULT" && registered.has(n.citizenId)) (byBurg.get(n.burgId) || byBurg.set(n.burgId, []).get(n.burgId)!).push(n);

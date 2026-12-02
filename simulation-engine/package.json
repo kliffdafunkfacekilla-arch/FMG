@@ -10,14 +10,15 @@
     "build:observer": "vite build",
     "start": "node dist/server.js",
     "worker": "node dist/worker/simWorker.js",
-    "test": "node run-tests.cjs",
+    "test": "npm run build:server && npx tsc -p tsconfig.test.json && node --test dist-test/tests/unit/*.test.js dist-test/tests/property/*.test.js dist-test/tests/integration/*.test.js",
+    "test:unit": "npx tsc -p tsconfig.test.json && node --test dist-test/tests/unit/*.test.js dist-test/tests/property/*.test.js",
     "db:backup": "node scripts/backup.cjs",
     "db:save": "node scripts/saveWorld.cjs",
     "db:branch": "node scripts/branchWorld.cjs",
     "db:migrate": "node dist/db/migrate.js",
     "db:prune-population": "node dist/scripts/prunePopulationDemographics.js",
     "test:world": "tsc -p . && node dist/scripts/buildTestWorld.js",
-    "test:golden": "node run-tests.cjs --record-golden"
+    "test:golden": "npm run build:server && npx tsc -p tsconfig.test.json && node dist-test/tests/integration/recordGolden.js"
   },
   "keywords": [],
   "author": "",

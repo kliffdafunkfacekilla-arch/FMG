@@ -49,8 +49,10 @@ import {
   applyDeltasInMemory,
   birthCitizensInMemory,
   promoteFromCohortInMemory,
+  rebuildCohortsInMemory,
   retireCohortsInMemory,
   retrainCohortsInMemory,
+  syncBurgHeadcountsInMemory,
   zeroBurgsCohortsInMemory,
 } from "./applyMemory.js";
 import { cloneWorldSnapshot } from "./cloneWorld.js";
@@ -365,6 +367,8 @@ export function runInMemoryDay(
         motivation: "Abandoned a ruined settlement.",
       });
     }
+    rebuildCohortsInMemory(world);
+    syncBurgHeadcountsInMemory(world);
   } finally {
     world.mutable.pendingPromotions = undefined;
   }

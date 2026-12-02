@@ -646,11 +646,23 @@ export async function resolveStorylineFromActions(
   }));
 
   const actorIds: string[] = Array.isArray(st.actor_ids) ? st.actor_ids.map(String) : [];
-  const entityAliveMap = new Map<string, boolean>();
-  if (actorIds.length > 0) {
-    const entRes = await db.query(`SELECT ref, alive FROM entities WHERE ref = ANY($1::text[])`, [actorIds]);
-    for (const r of entRes.rows) entityAliveMap.set(String(r.ref), Boolean(r.alive));
-  }
+  const resolveRefsAlive = async (refs: string[]): Promise<Map<string, boolean>> => {
+    const out = new Map<string, boolean>();
+    if (refs.length === 0) return out;
+    const uniq = Array.from(new Set(refs));
+    const citIds = uniq.filter((r) => /^citizen:\d+$/.test(r)).map((r) => Number(r.slice("citizen:".length)));
+    const otherRefs = uniq.filter((r) => !/^citizen:\d+$/.test(r));
+    if (citIds.length > 0) {
+      const cRes = await db.query(`SELECT citizen_id, allegiance_status FROM population_demographics WHERE citizen_id = ANY($1::int[])`, [citIds]);
+      for (const r of cRes.rows) out.set(`citizen:${r.citizen_id}`, String(r.allegiance_status || "").toUpperCase() !== "DECEASED");
+    }
+    if (otherRefs.length > 0) {
+      const entRes = await db.query(`SELECT ref, alive FROM entities WHERE ref = ANY($1::text[])`, [otherRefs]);
+      for (const r of entRes.rows) out.set(String(r.ref), Boolean(r.alive));
+    }
+    return out;
+  };
+  const entityAliveMap = await resolveRefsAlive(actorIds);
 
   const evalRes = evaluateStorylineAnswerConditions({ id: Number(st.id), actor_ids: actorIds }, actions, entityAliveMap);
   if (!evalRes.satisfied || !evalRes.mode) {
@@ -678,16 +690,15 @@ export async function resolveStorylineFromActions(
   const validWitnesses: string[] = [];
   const citizenWitnessIds: number[] = [];
   if (rawWitnesses.length > 0) {
-    const wEnt = await db.query(`SELECT ref FROM entities WHERE ref = ANY($1::text[])`, [rawWitnesses]);
-    for (const r of wEnt.rows) {
-      const ref = String(r.ref);
+    const wAlive = await resolveRefsAlive(rawWitnesses);
+    for (const ref of wAlive.keys()) {
       validWitnesses.push(ref);
       const m = /^citizen:(\d+)$/.exec(ref);
       if (m) citizenWitnessIds.push(Number(m[1]));
     }
   }
 
-  const validTargetRef = targetRef && (await db.query(`SELECT 1 FROM entities WHERE ref = $1 LIMIT 1`, [targetRef])).rows.length > 0
+  const validTargetRef = targetRef && (await resolveRefsAlive([targetRef])).has(targetRef)
     ? targetRef
     : null;
 

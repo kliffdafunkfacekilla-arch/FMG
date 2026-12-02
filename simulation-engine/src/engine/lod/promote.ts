@@ -1,6 +1,6 @@
 import type { Db } from "../deltas/types.js";
 import { getWorkplaceForProfession } from "../economy/goodCatalog.js";
-import { adjustCohortCount, adjustCohortsBatch, type CohortKey } from "../entities/population.js";
+import { rebuildCohortsFromDemographics, type CohortKey } from "../entities/population.js";
 import { shiftGroupRecords } from "../entities/citizens.js";
 import { upsertEntitiesBatch, upsertEntity, type UpsertEntityInput } from "../entities/registry.js";
 import { hashSeed, mulberry32 } from "../rng.js";
@@ -134,7 +134,6 @@ export async function promoteFromCohort(
     isNull: Boolean(coh.is_null),
     allegiance: String(coh.allegiance),
   };
-  await adjustCohortCount(db, fromKey, -1);
   // The notable is one person of some worker of that group: the worker's record gives them up.
   await shiftGroupRecords(db, [{ ...fromKey, delta: -1 }]);
 
@@ -209,6 +208,7 @@ export async function promoteFromCohort(
     sourceId: String(citizenId),
     createdTick: tick,
   });
+  await rebuildCohortsFromDemographics(db, [burgId]);
 
   await db.query(
     `INSERT INTO promoted_slots (
@@ -496,7 +496,6 @@ export async function promoteBatchFromCohorts(
 
   if (pending.length === 0) return results;
 
-  await adjustCohortsBatch(db, decOps);
   await shiftGroupRecords(db, decOps);
 
   const insRes = await db.query(
@@ -582,6 +581,7 @@ export async function promoteBatchFromCohorts(
   }
 
   await upsertEntitiesBatch(db, entitiesBatch);
+  await rebuildCohortsFromDemographics(db, pending.map((p) => p.burgId));
 
   if (slotPending.length > 0) {
     await db.query(

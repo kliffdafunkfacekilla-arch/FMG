@@ -46,3 +46,6 @@ simulation-engine/state.json
 
 # Database backups and benchmark dumps
 backups/
+
+simulation-engine/dist-test/
+dist-test/

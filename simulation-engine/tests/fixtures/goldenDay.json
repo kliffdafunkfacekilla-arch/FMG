@@ -1,0 +1,17 @@
+{
+  "seed": "ostraka",
+  "startTick": 1,
+  "targetTick": 2,
+  "recordedAt": "2026-12-02T13:57:51.247Z",
+  "note": "phase 2 unified citizen lod",
+  "fingerprint": {
+    "burgs": "1fedb0bf31aa828dff43156cf5b13fd8",
+    "cells": "f2b329989633098d093d53a9a4010d49",
+    "agents": "20fe7b43d7c4d2589f0180ac4739dcd1",
+    "people": "5b9f4f67632128bd4db9ab6d631faf4b",
+    "events": "bde0b6effce0f0e7196685c53e8192f5",
+    "shipments": "130044cbd02ef1244d60824149e481e5",
+    "cohorts": "d93accad9bff3c6ed6bd8486c2747344",
+    "scheduled": ""
+  }
+}
