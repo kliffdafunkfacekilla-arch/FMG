@@ -3931,7 +3931,61 @@ function testReaperUnit() {
       assert.ok(deltas.some((d) => d.kind === "faction.knowledge" && d.points === 1));
       assert.ok(Array.from(world.mutable.cellTags.get(501) || []).includes("@cd:INTEL:501:21"));
 
+      // Governance cooldown markers stamped on Civil (tick + 4 = 18) and Logistical (tick + 3 = 17)
+      assert.ok(Array.from(world.mutable.cellTags.get(502) || []).includes("@cd:GOV_CIVIL:0:18"));
+      assert.ok(Array.from(world.mutable.cellTags.get(502) || []).includes("@cd:GOV_LOGISTICAL:0:17"));
+
       assertWorldInvariants(world);
+    });
+
+    it("enforces treasury >= 120 floor and @cd:GOV_CIVIL 4-day cooldown, and applies 14-day granary spoilage in economyRule", () => {
+      // 1. Low treasury (< 120) blocks Civil relief
+      const poorWorld = new TestWorld()
+        .withTick(10)
+        .withFaction(1, "PoorRealm", { treasury: 90 })
+        .withCell(601, { factionId: 1 })
+        .withBurg(1, 601, { name: "PoorBurg", food: 500, wealth: 100, unrest: 80, crimeRate: 10, popNull: 24, popAttuned: 0 })
+        .build();
+      const poorDeltas = evaluateDailyFactionGovernance({
+        tick: 10,
+        faction: poorWorld.mutable.factions.get(1)!,
+        paragons: [],
+        burgs: [poorWorld.mutable.burgs.get(1)!],
+        cellTagsByCellId: new Map([[601, []]]),
+        diplomacy: [],
+        rng: createSeededRng(10),
+      });
+      assert.ok(!poorDeltas.some((d) => d.kind === "burg.adjust" && (d.unrest ?? 0) < 0), "Civil relief must not fire below treasury 120");
+
+      // 2. Active @cd:GOV_CIVIL blocks Civil relief even with high treasury
+      const cooledWorld = new TestWorld()
+        .withTick(10)
+        .withFaction(1, "RichRealm", { treasury: 500 })
+        .withCell(602, { factionId: 1 })
+        .withBurg(1, 602, { name: "RichBurg", food: 500, wealth: 500, unrest: 80, crimeRate: 10, popNull: 24, popAttuned: 0 })
+        .build();
+      const cooledDeltas = evaluateDailyFactionGovernance({
+        tick: 10,
+        faction: cooledWorld.mutable.factions.get(1)!,
+        paragons: [],
+        burgs: [cooledWorld.mutable.burgs.get(1)!],
+        cellTagsByCellId: new Map([[602, ["@cd:GOV_CIVIL:0:14"]]]),
+        diplomacy: [],
+        rng: createSeededRng(10),
+      });
+      assert.ok(!cooledDeltas.some((d) => d.kind === "burg.adjust" && (d.unrest ?? 0) < 0), "Civil relief must respect @cd:GOV_CIVIL cooldown");
+
+      // 3. economyRule applies 2% daily spoilage on food above 14-day reserve
+      const granaryWorld = new TestWorld()
+        .withTick(5)
+        .withCell(603)
+        .withBurg(1, 603, { name: "GranaryTown", food: 1140, wealth: 500, unrest: 5, crimeRate: 5, popNull: 10, popAttuned: 0 })
+        .build();
+      // pop=10 -> 14-day reserve = 140 -> excess = 1000 -> 2% spoilage = 20
+      const econDeltas = economyRule.run(granaryWorld, createSeededRng(5));
+      const spoilDelta = econDeltas.find((d) => d.kind === "burg.adjust" && d.burgId === 1 && (d.food ?? 0) < 0);
+      assert.ok(spoilDelta && spoilDelta.kind === "burg.adjust", "Expected granary spoilage burg.adjust delta");
+      assert.equal(spoilDelta.food, -20);
     });
   });
 });

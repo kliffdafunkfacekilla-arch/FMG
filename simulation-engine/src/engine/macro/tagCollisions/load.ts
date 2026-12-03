@@ -259,7 +259,14 @@ export async function persistTagCollisionExtras(
   }
 
   if (out.proposals.length > 0) {
+    const countRes = await client.query(
+      `SELECT COUNT(*)::int AS c FROM storylines WHERE state IN ('proposed', 'open', 'escalated')`
+    );
+    let openCount = Number(countRes.rows[0]?.c ?? 0);
+
     for (const prop of out.proposals.slice(0, 2)) {
+      if (openCount >= 45 || (openCount >= 35 && prop.urgency !== "high")) continue;
+
       const existing = await client.query(
         `SELECT 1 FROM storylines
          WHERE rule_id = $1 AND cell_id = $2 AND state IN ('proposed', 'open', 'escalated')
@@ -268,7 +275,7 @@ export async function persistTagCollisionExtras(
       );
       if (existing.rows.length > 0) continue;
 
-      await createStoryline(client, {
+      const created = await createStoryline(client, {
         scale: "thread",
         scope_cells: [prop.cellId],
         cell_id: prop.cellId,
@@ -297,6 +304,7 @@ export async function persistTagCollisionExtras(
         console.warn("[tagCollisions] createStoryline skipped:", err?.message || err);
         return null;
       });
+      if (created) openCount += 1;
     }
   }
 }

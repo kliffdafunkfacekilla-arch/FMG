@@ -89,6 +89,16 @@ export const economyRule: NamedSimRule = {
     for (const b of burgs) {
       const pop = (b.popNull || 0) + (b.popAttuned || 0);
       if (pop <= 0) continue;
+
+      // Daily granary spoilage (2% of stored food above a 14-day reserve)
+      const reserve = Math.max(1, pop) * 14;
+      if (b.food > reserve) {
+        const spoilage = Math.floor((b.food - reserve) * 0.02);
+        if (spoilage > 0) {
+          deltas.push({ kind: "burg.adjust", burgId: b.burgId, food: -spoilage });
+        }
+      }
+
       const rawCellTags = state.mutable.cellTags.get(b.cellId);
       const visCell = rawCellTags ? new Set(visibleTags(Array.from(rawCellTags))) : new Set<string>();
       const acuteScarcity =

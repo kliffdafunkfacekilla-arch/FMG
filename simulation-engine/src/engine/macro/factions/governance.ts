@@ -94,13 +94,21 @@ export function evaluateDailyFactionGovernance(params: {
   };
 
   // 1. Civil Pillar: deploy civic relief/order if unrest >= 60 or #ChaosDesecrated
-  const civilTarget = sortedBurgs.find(
-    (b) => b.unrest >= 60 || visibleCellTags(b.cellId).has("#ChaosDesecrated")
-  );
-  if (civilTarget && treasury >= 12) {
+  const civilTarget = sortedBurgs.find((b) => {
+    const raw = cellTagsByCellId.get(b.cellId) || [];
+    const cdUntil = parsePairCooldowns(raw).get("GOV_CIVIL:0") ?? 0;
+    if (cdUntil > tick) return false;
+    return b.unrest >= 60 || visibleCellTags(b.cellId).has("#ChaosDesecrated");
+  });
+  if (civilTarget && treasury >= 120) {
     treasury -= 12;
     deltas.push({ kind: "faction.update", factionId: faction.id, treasuryDelta: -12 });
     deltas.push({ kind: "burg.adjust", burgId: civilTarget.burgId, unrest: -4 });
+    deltas.push({
+      kind: "tags.add",
+      target: { kind: "cell", cellId: civilTarget.cellId },
+      tags: [formatCooldownMarker("GOV_CIVIL", "0", tick + 4)],
+    });
   }
 
   // 2. Financial Pillar: audit tariffs when #BlackMarketGrain or crimeRate >= 55
@@ -152,6 +160,9 @@ export function evaluateDailyFactionGovernance(params: {
 
   // 4. Logistical Pillar: transfer grain from surplus burg (> 12d) to starving burg (< 3d or #Famine)
   const starvingBurg = sortedBurgs.find((b) => {
+    const raw = cellTagsByCellId.get(b.cellId) || [];
+    const cdUntil = parsePairCooldowns(raw).get("GOV_LOGISTICAL:0") ?? 0;
+    if (cdUntil > tick) return false;
     const pop = burgPopulation(b);
     return b.food < Math.max(1, pop) * 3 || visibleCellTags(b.cellId).has("#Famine");
   });
@@ -159,11 +170,16 @@ export function evaluateDailyFactionGovernance(params: {
     const pop = burgPopulation(b);
     return b.burgId !== starvingBurg?.burgId && b.food > Math.max(1, pop) * 12 && b.food >= 30;
   });
-  if (starvingBurg && surplusBurg && treasury >= 5) {
+  if (starvingBurg && surplusBurg && treasury >= 80) {
     treasury -= 5;
     deltas.push({ kind: "faction.update", factionId: faction.id, treasuryDelta: -5 });
     deltas.push({ kind: "burg.adjust", burgId: surplusBurg.burgId, food: -30 });
     deltas.push({ kind: "burg.adjust", burgId: starvingBurg.burgId, food: 30 });
+    deltas.push({
+      kind: "tags.add",
+      target: { kind: "cell", cellId: starvingBurg.cellId },
+      tags: [formatCooldownMarker("GOV_LOGISTICAL", "0", tick + 3)],
+    });
   }
 
   // 5. Analytical Pillar: counter-espionage / frontier intel with @cd:INTEL:<cellId>:<tick+7>
@@ -196,16 +212,23 @@ export function evaluateDailyFactionGovernance(params: {
     }
   }
 
-  // 6. Metaphysical Pillar: ward-sanctioning rites on #ChaosContagion / #AncientWardDischarge / #Warped_*
+  // 6. Metaphysical Pillar: ward-sanctioning rites on chaos/hazard anomalies
   const chaosBurg = sortedBurgs.find((b) => {
     const vis = visibleCellTags(b.cellId);
-    if (vis.has("#ChaosContagion") || vis.has("#AncientWardDischarge")) return true;
+    if (
+      vis.has("#ChaosContagion") ||
+      vis.has("#AncientWardDischarge") ||
+      vis.has("#ChimericMonsters") ||
+      vis.has("#Biohazardous")
+    ) {
+      return true;
+    }
     for (const t of vis) {
       if (t.startsWith("#Warped_")) return true;
     }
     return false;
   });
-  if (chaosBurg && treasury >= 15) {
+  if (chaosBurg && treasury >= 100) {
     const vis = visibleCellTags(chaosBurg.cellId);
     treasury -= 15;
     deltas.push({ kind: "faction.update", factionId: faction.id, treasuryDelta: -15 });

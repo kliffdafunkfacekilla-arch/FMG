@@ -232,6 +232,7 @@ export async function buildDiagnosticsSnapshot(db: Db): Promise<DiagnosticsSnaps
     const expiries = parseTagExpiries(tags);
     const semantic = visibleTags(tags);
     for (const tag of semantic) {
+      if (!tag.startsWith("#")) continue;
       let entry = tagMap.get(tag);
       if (!entry) {
         entry = { count: 0, samples: [], minTtl: null, maxTtl: null };
