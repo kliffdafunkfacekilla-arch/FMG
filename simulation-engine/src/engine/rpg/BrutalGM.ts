@@ -22,6 +22,7 @@ import { attachLivesToNpcs } from "../entities/lifeStory.js";
 import { Pool } from "pg";
 import { TagMatrixEngine, TaggedObject } from "./TagMatrixEngine.js";
 import { WhatElseStoryEngine, SectorContext, InjectedNPC, InjectedWorldState } from "./WhatElseStoryEngine.js";
+import { buildWorldTagEncounterHooks, type WorldTagNpcInput, type WorldTagStorylineInput } from "./gm/worldTagContext.js";
 import {
   resolveContestedAttack,
   resolveReadyReaction,
@@ -293,15 +294,19 @@ export class BrutalGameMaster {
     } catch (err) { }
 
     // Option 4: Query Live Burg Economy (Famine, Food Stockpile & Unrest Telemetry)
+    let nearestBurgId: number | undefined = context.burg?.burg_id;
+    let nearestBurgCellId: number | undefined;
     try {
       const burgRes = await this.pool.query(
-        `SELECT b.burg_id, b.name, b.food, b.wealth, b.unrest, b.crime_rate 
+        `SELECT b.burg_id, b.cell_id, b.name, b.food, b.wealth, b.unrest, b.crime_rate 
          FROM sim_burg_economy b
          ORDER BY cell_dist2(b.cell_id, $1) ASC LIMIT 1`,
         [cellId]
       );
       if (burgRes.rows.length > 0) {
         const nearestBurg = burgRes.rows[0];
+        nearestBurgId = Number(nearestBurg.burg_id);
+        nearestBurgCellId = Number(nearestBurg.cell_id);
         (context as any).nearestBurg = nearestBurg.name;
         context.crimeRate = Number(nearestBurg.crime_rate) || context.crimeRate || 0;
         if (Number(nearestBurg.food) < 60 || Number(nearestBurg.unrest) > 40) {
@@ -713,6 +718,123 @@ Return ONLY valid JSON matching this schema:
       }
     }
     injected.npcs = activeAliveNPCs;
+
+    // Query live sim_cell_tags, citizen traits, and open storylines for world-tag encounter hooks
+    try {
+      const lookupCells = Array.from(
+        new Set([cellId, nearestBurgCellId].filter((id): id is number => typeof id === "number" && Number.isFinite(id)))
+      );
+      const cellTags: string[] = [];
+      if (lookupCells.length > 0) {
+        const tagRes = await this.pool.query(
+          `SELECT tags FROM sim_cell_tags WHERE cell_id = ANY($1::int[]) AND z_layer = 0`,
+          [lookupCells]
+        );
+        for (const row of tagRes.rows) {
+          const parsed = Array.isArray(row.tags) ? row.tags : [];
+          for (const t of parsed) cellTags.push(String(t));
+        }
+      }
+
+      const citizenIdMap = new Map<number, InjectedNPC>();
+      for (const npc of injected.npcs) {
+        const cid = typeof npc.citizenId === "number"
+          ? npc.citizenId
+          : npc.id.startsWith("citizen:")
+            ? Number.parseInt(npc.id.slice("citizen:".length), 10)
+            : NaN;
+        if (Number.isFinite(cid)) citizenIdMap.set(cid, npc);
+      }
+
+      const worldTagNpcs: WorldTagNpcInput[] = [];
+      if (citizenIdMap.size > 0) {
+        const citRes = await this.pool.query(
+          `SELECT citizen_id, name, profession, traits FROM population_demographics WHERE citizen_id = ANY($1::int[])`,
+          [Array.from(citizenIdMap.keys())]
+        );
+        for (const row of citRes.rows) {
+          const cid = Number(row.citizen_id);
+          const traits = Array.isArray(row.traits) ? row.traits.map((t: unknown) => String(t)) : [];
+          worldTagNpcs.push({
+            citizenId: cid,
+            name: String(row.name || citizenIdMap.get(cid)?.name || `Citizen #${cid}`),
+            profession: row.profession ? String(row.profession) : undefined,
+            traits,
+          });
+          const targetNpc = citizenIdMap.get(cid);
+          if (targetNpc) {
+            targetNpc.tags = Array.from(new Set([...(targetNpc.tags || []), ...traits]));
+          }
+        }
+      }
+
+      const worldTagStorylines: WorldTagStorylineInput[] = [];
+      if (lookupCells.length > 0) {
+        const storyRes = await this.pool.query(
+          `SELECT id, rule_id, state, question, hook
+           FROM storylines
+           WHERE (cell_id = ANY($1::int[]) OR scope_cells && $1::int[])
+             AND state IN ('proposed', 'open', 'escalated')
+           ORDER BY id DESC
+           LIMIT 6`,
+          [lookupCells]
+        );
+        for (const row of storyRes.rows) {
+          const hookObj = row.hook && typeof row.hook === "object" ? row.hook : {};
+          const title = String((hookObj as any).title || row.question || `Storyline #${row.id}`);
+          const tags = Array.isArray((hookObj as any).tags)
+            ? (hookObj as any).tags.map((t: unknown) => String(t))
+            : [];
+          worldTagStorylines.push({
+            id: Number(row.id),
+            title,
+            ruleId: row.rule_id ? String(row.rule_id) : undefined,
+            status: String(row.state || "open"),
+            tags,
+          });
+        }
+      }
+
+      const worldTagContext = buildWorldTagEncounterHooks({
+        tick,
+        burgId: nearestBurgId,
+        burgName: (context as any).nearestBurg || context.burg?.name,
+        cellTags,
+        npcs: worldTagNpcs,
+        storylines: worldTagStorylines,
+      });
+      context.worldTagContext = worldTagContext;
+      injected.worldTagContext = worldTagContext;
+
+      if (worldTagContext.activeEnvironmentTags.includes("#BlackMarketGrain") && !this.activeProps.has("prop_contraband_grain")) {
+        const contrabandProp = TagMatrixEngine.createProp(
+          "prop_contraband_grain",
+          "Contraband Grain Crates",
+          [11, 14],
+          ["wood", "crates", "grain", "contraband", "flammable"],
+          30
+        );
+        this.activeProps.set(contrabandProp.id, contrabandProp);
+        injected.props.push(contrabandProp);
+      }
+      if (
+        (worldTagContext.activeEnvironmentTags.includes("#BreachedVault") ||
+          worldTagContext.activeEnvironmentTags.includes("#ChaosDesecrated")) &&
+        !this.activeProps.has("prop_breached_ward")
+      ) {
+        const wardProp = TagMatrixEngine.createProp(
+          "prop_breached_ward",
+          "Shattered Ward Seals",
+          [13, 13],
+          ["stone", "runes", "ward", "magic", "shattered"],
+          45
+        );
+        this.activeProps.set(wardProp.id, wardProp);
+        injected.props.push(wardProp);
+      }
+    } catch (err) {
+      console.error("Error assembling worldTagContext in loadSector:", err);
+    }
 
     // 2. Upsert newly generated or updated NPCs into sim_npc_instances so they become persistent
     try {

@@ -11,6 +11,8 @@ import { CANON_DRAGON_PRISONS, OSTRAKA_MAP_HEIGHT, OSTRAKA_MAP_WIDTH, VERGE_COOR
 import { CHAOS_MUTATIONS, computeChaosFlowState as computeAgentChaosFlowState, lunarSurgeModifier, parseChaosFlowAnchor } from "../../src/engine/agents/chaosFlowAgent.js";
 import { DRAGON_DOMAINS } from "../../src/engine/agents/grindCanyonAgent.js";
 import { DRAGON_PRISONS as STORY_PRISONS } from "../../src/engine/rpg/WhatElseStoryEngine.js";
+import { buildWorldTagEncounterHooks } from "../../src/engine/rpg/gm/worldTagContext.js";
+import { evaluateDailyFactionGovernance } from "../../src/engine/macro/factions/governance.js";
 import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../../src/engine/facts/facts.js";
 import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag, visibleTags } from "../../src/engine/facts/tagRegistry.js";
 import { TAG_MEETING_RULES, validateTagMeetingRules } from "../../src/engine/tags/tagInteractionEngine.js";
@@ -3582,6 +3584,30 @@ function testReaperUnit() {
       assert.ok(raidState.mutable.citizens.get(2)!.traits.includes("@exp:#Wanted:23"));
       assertWorldInvariants(raidState);
     });
+
+    it("fires daily on any tick and enforces per-citizen @cd:SOCIAL cooldown without blocking other citizens", () => {
+      // Tick 1 on burgId 1: (1 + 1) % 3 !== 0, yet daily tagCollisionsRule still fires
+      const dailyState = new TestWorld()
+        .withTick(1)
+        .withCell(102)
+        .withBurg(1, 102, { name: "DailyPort", food: 20, wealth: 500, unrest: 20, crimeRate: 25, popNull: 60, popAttuned: 0 })
+        .withCellTag(102, "#BlackMarketGrain")
+        .withCitizen(1, 1, 102, { name: "Cooled Smuggler", profession: "Smuggler", traits: ["#Smuggler", "@cd:SOCIAL:0:3"] })
+        .withCitizen(2, 1, 102, { name: "Active Smuggler", profession: "Smuggler", traits: ["#Smuggler"] })
+        .withCitizen(3, 1, 102, { name: "Bram", profession: "Laborer", traits: ["#Hungry"] })
+        .build();
+
+      const deltas = tagCollisionsRule.run(dailyState, () => 0);
+      assert.ok(deltas.some((d) => d.kind === "event.log" && d.type === "TAG_BLACK_MARKET_GRAIN"));
+      reduce(dailyState, deltas);
+
+      // Cooled citizen 1 was skipped (never gained #Wanted), while citizens 2 & 3 interacted and gained @cd:SOCIAL:0:3
+      assert.ok(!visibleTags(dailyState.mutable.citizens.get(1)!.traits).includes("#Wanted"));
+      assert.ok(visibleTags(dailyState.mutable.citizens.get(2)!.traits).includes("#Wanted"));
+      assert.ok(dailyState.mutable.citizens.get(2)!.traits.includes("@cd:SOCIAL:0:3"));
+      assert.ok(dailyState.mutable.citizens.get(3)!.traits.includes("@cd:SOCIAL:0:3"));
+      assertWorldInvariants(dailyState);
+    });
   });
 
   describe("Pack 2: Verge Chaos Bleed & Faction Border Skirmishes", () => {
@@ -3755,6 +3781,157 @@ function testReaperUnit() {
       assert.equal(panicProp.cellId, 404);
       assert.ok(panicProp.actorRefs.includes("citizen:31"));
       assert.ok(panicProp.tags?.includes("#ChaosDesecrated") && panicProp.tags?.includes("#Shaken"));
+    });
+  });
+
+  describe("BrutalGM World Tag & Storyline Context", () => {
+    it("strips internal markers and projects cell tags, citizen traits, and storylines into GM hooks", () => {
+      const ctx = buildWorldTagEncounterHooks({
+        tick: 42,
+        burgId: 7,
+        burgName: "StarveBay",
+        cellTags: [
+          "#BlackMarketGrain",
+          "@exp:#BlackMarketGrain:56",
+          "#BorderSkirmish",
+          "#Warped_Flora",
+          "@cd:R:7:50",
+        ],
+        npcs: [
+          {
+            citizenId: 11,
+            name: "Veyra Ash",
+            profession: "Quartermaster",
+            traits: ["#Compromised", "#Wanted", "@exp:#Compromised:63", "#Grudge:Garrison"],
+          },
+          {
+            citizenId: 12,
+            name: "Clean Citizen",
+            profession: "Baker",
+            traits: ["@exp:#Hungry:45"],
+          },
+        ],
+        storylines: [
+          {
+            id: 99,
+            title: "Black-Market Grain Ring in StarveBay",
+            ruleId: "CIT_BLACK_MARKET_GRAIN",
+            status: "proposed",
+            tags: ["#BlackMarketGrain", "#Smuggler", "@exp:#BlackMarketGrain:56"],
+          },
+        ],
+      });
+
+      assert.deepEqual(ctx.activeEnvironmentTags, [
+        "#BlackMarketGrain",
+        "#BorderSkirmish",
+        "#Warped_Flora",
+      ]);
+      assert.equal(ctx.activeNpcHooks.length, 1);
+      assert.equal(ctx.activeNpcHooks[0]?.citizenId, 11);
+      assert.deepEqual(ctx.activeNpcHooks[0]?.tags, ["#Compromised", "#Wanted", "#Grudge:Garrison"]);
+      assert.ok(ctx.activeNpcHooks[0]?.hook.includes("Veyra Ash (Quartermaster)"));
+      assert.ok(ctx.activeNpcHooks[0]?.hook.includes("compromised"));
+      assert.ok(ctx.activeNpcHooks[0]?.hook.includes("harbors an open grudge (Garrison)"));
+
+      assert.equal(ctx.activeStoryHooks.length, 1);
+      assert.ok(ctx.activeStoryHooks[0]?.includes("[PROPOSED] Black-Market Grain Ring in StarveBay [CIT_BLACK_MARKET_GRAIN]"));
+      assert.ok(!ctx.promptSummary.includes("@exp:"));
+      assert.ok(!ctx.promptSummary.includes("@cd:"));
+      assert.ok(ctx.promptSummary.includes("StarveBay"));
+      assert.ok(ctx.promptSummary.includes("Contraband grain sacks"));
+      assert.ok(ctx.promptSummary.includes("Verge-warped anomaly (#Warped_Flora)"));
+    });
+
+    it("returns empty promptSummary when no semantic tags or storylines are active", () => {
+      const ctx = buildWorldTagEncounterHooks({
+        tick: 10,
+        cellTags: ["@exp:#Famine:12"],
+        npcs: [{ citizenId: 1, name: "Milo", traits: ["@cd:X:1:15"] }],
+        storylines: [],
+      });
+      assert.deepEqual(ctx.activeEnvironmentTags, []);
+      assert.deepEqual(ctx.activeNpcHooks, []);
+      assert.deepEqual(ctx.activeStoryHooks, []);
+      assert.equal(ctx.promptSummary, "");
+    });
+  });
+
+  describe("Daily 6-Pillar Faction Governance", () => {
+    it("executes Logistical grain transfer, Civil unrest relief, and Metaphysical chaos containment", () => {
+      const world = new TestWorld()
+        .withTick(14)
+        .withFaction(1, "Avian Empire", { treasury: 200, traitAggression: 30, traitEconomy: 70, traitMagic: 60 })
+        .withFaction(2, "Ironhold", { treasury: 150 })
+        .withDiplomacy(1, 2, "NEUTRAL", 55)
+        .withCell(501, { factionId: 1 })
+        .withCell(502, { factionId: 1 })
+        .withBurg(1, 501, { name: "GranaryKeep", food: 1200, wealth: 600, unrest: 10, crimeRate: 10, popNull: 48, popAttuned: 0 })
+        .withBurg(2, 502, { name: "BorderHold", food: 10, wealth: 300, unrest: 68, crimeRate: 60, popNull: 36, popAttuned: 0 })
+        .withCellTag(502, "#ChaosContagion")
+        .withCellTag(502, "#BorderSkirmish")
+        .build();
+
+      const faction = world.mutable.factions.get(1)!;
+      const burgs = [world.mutable.burgs.get(1)!, world.mutable.burgs.get(2)!];
+      const cellTagsByCellId = new Map<number, string[]>([
+        [501, []],
+        [502, ["#ChaosContagion", "#BorderSkirmish"]],
+      ]);
+      const diplomacy = Array.from(world.mutable.diplomacy.values());
+      const paragons = [
+        {
+          id: 1,
+          burgId: 1,
+          factionId: 1,
+          outlawId: null,
+          domain: "civil",
+          title: "High Steward",
+          name: "Steward Orin",
+          traits: [],
+          want: null,
+          flaw: null,
+          lineWontCross: null,
+          corruptionScore: 0,
+        },
+      ];
+
+      const deltas = evaluateDailyFactionGovernance({
+        tick: 14,
+        loreDate: "Nexar 14, Year 1",
+        faction,
+        paragons,
+        burgs,
+        cellTagsByCellId,
+        diplomacy,
+        rng: createSeededRng(14),
+      });
+
+      const foodBeforeSurplus = world.mutable.burgs.get(1)!.food;
+      const foodBeforeStarving = world.mutable.burgs.get(2)!.food;
+      const unrestBefore = world.mutable.burgs.get(2)!.unrest;
+
+      reduce(world, deltas);
+
+      // Logistical: -30 food from surplus, +30 food to starving
+      assert.equal(world.mutable.burgs.get(1)!.food, foodBeforeSurplus - 30);
+      assert.equal(world.mutable.burgs.get(2)!.food, foodBeforeStarving + 30);
+
+      // Civil (-4 unrest) + Financial (+1 unrest) => net -3 unrest
+      assert.equal(world.mutable.burgs.get(2)!.unrest, unrestBefore - 3);
+
+      // Metaphysical: #ChaosContagion cleared & GOV_METAPHYSICAL_WARD logged
+      assert.ok(!visibleTags(Array.from(world.mutable.cellTags.get(502) || [])).includes("#ChaosContagion"));
+      assert.ok(deltas.some((d) => d.kind === "event.log" && d.type === "GOV_METAPHYSICAL_WARD"));
+
+      // Political: non-aggressive faction issues demarche (-3 tension)
+      assert.equal(world.mutable.diplomacy.get("1:2")!.tension, 52);
+
+      // Analytical: +1 knowledge & @cd:INTEL marker
+      assert.ok(deltas.some((d) => d.kind === "faction.knowledge" && d.points === 1));
+      assert.ok(Array.from(world.mutable.cellTags.get(501) || []).includes("@cd:INTEL:501:21"));
+
+      assertWorldInvariants(world);
     });
   });
 });

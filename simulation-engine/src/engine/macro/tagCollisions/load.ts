@@ -57,9 +57,7 @@ export async function loadTagCollisions(
     }
   }
 
-  const activeBurgSet = new Set<number>(
-    burgs.filter((b) => (b.burgId + tick) % 3 === 0).map((b) => b.burgId)
-  );
+  const activeBurgSet = new Set<number>(burgs.map((b) => b.burgId));
   const activeBurgIds = Array.from(activeBurgSet);
   const allBurgIds = burgs.map((b) => b.burgId);
 
@@ -149,7 +147,7 @@ export async function loadTagCollisions(
   }
 
   const factionPairs: TagCollisionFactionPair[] = [];
-  if (tick % 3 === 0) {
+  {
     const [facRes, dipRes] = await Promise.all([
       client.query(`SELECT id, name FROM sim_factions ORDER BY id ASC`),
       client.query(

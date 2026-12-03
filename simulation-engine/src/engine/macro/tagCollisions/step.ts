@@ -8,7 +8,7 @@
 
 import type { Delta } from "../../deltas/types.js";
 import { FAMINE_FOOD_THRESHOLD, factTags } from "../../facts/facts.js";
-import { formatExpiryMarker } from "../../facts/tagRegistry.js";
+import { formatCooldownMarker, formatExpiryMarker, parsePairCooldowns } from "../../facts/tagRegistry.js";
 import {
   countDurableStateTags,
   decayTags,
@@ -170,17 +170,24 @@ export function stepTagCollisions(
   }
 
   // --------------------------------------------------------------------------
-  // 2. Citizen / Ground LOD Tag Meetings (deterministic rotating town cadence)
+  // 2. Citizen / Ground LOD Tag Meetings (daily evaluation with @cd:SOCIAL)
   // --------------------------------------------------------------------------
   const sortedBurgs = [...snap.burgs].sort((a, b) => a.burgId - b.burgId);
+  const socialCooledThisTick = new Set<number>();
   for (const burg of sortedBurgs) {
-    // Each town steps every 3rd day (staggered by burgId) so daily events stay crisp & fast across 189 towns
-    if ((burg.burgId + snap.tick) % 3 !== 0) continue;
+    if ((burg.popNull || 0) + (burg.popAttuned || 0) <= 0) continue;
 
     const cits = snap.citizensByBurg.get(burg.burgId);
     if (!cits || cits.length < 2) continue;
 
-    const participants = cits.map((c) => {
+    const eligibleCits = cits.filter((c) => {
+      const updatedRaw = decayedTraitsByCit.get(c.citizenId) ?? c.rawTraits;
+      const socialUntil = parsePairCooldowns(updatedRaw).get("SOCIAL:0") ?? 0;
+      return socialUntil <= snap.tick;
+    });
+    if (eligibleCits.length < 2) continue;
+
+    const participants = eligibleCits.map((c) => {
       const updatedRaw = decayedTraitsByCit.get(c.citizenId);
       return buildCitizenParticipant(updatedRaw ? { ...c, rawTraits: updatedRaw } : c, burg, snap.tick);
     });
@@ -208,12 +215,20 @@ export function stepTagCollisions(
     });
     const cellRaw = workingCellTags.get(burg.cellId) || [];
     const cellVis = new Set(visibleTags(cellRaw));
+    const shockTags = [
+      "#BlackMarketGrain",
+      "#BreachedVault",
+      "#ChaosDesecrated",
+      "#DroughtStricken",
+      "#FloodedTerrain",
+      "#BlizzardGrounded",
+      "#StormDisplaced",
+      "#WildfireInferno",
+    ].filter((t) => cellVis.has(t));
     const worldTags: string[] = [
       ...derived.econTags,
       ...derived.factionTags,
-      ...(cellVis.has("#BlackMarketGrain") ? ["#BlackMarketGrain"] : []),
-      ...(cellVis.has("#BreachedVault") ? ["#BreachedVault"] : []),
-      ...(cellVis.has("#ChaosDesecrated") ? ["#ChaosDesecrated"] : []),
+      ...shockTags,
       ...(cellVis.has("#Famine") && !derived.econTags.includes("#Famine") ? ["#Famine"] : []),
       ...(snap.isChaosPeak ? ["#TheBleed", "#ChaosSurge"] : []),
       ...(snap.isShadowWeek ? ["#ShadowWeek"] : []),
@@ -276,6 +291,17 @@ export function stepTagCollisions(
           burgId: burg.burgId,
           cellId: burg.cellId,
         });
+        const socialCdMarker = formatCooldownMarker("SOCIAL", "0", snap.tick + 2);
+        for (const participantId of [citA, citB]) {
+          if (participantId > 0 && !socialCooledThisTick.has(participantId)) {
+            socialCooledThisTick.add(participantId);
+            deltas.push({
+              kind: "tags.add",
+              target: { kind: "citizen", citizenId: participantId },
+              tags: [socialCdMarker],
+            });
+          }
+        }
       }
       if (out.linkChange && citA > 0 && citB > 0) {
         linkUpdates.push({
@@ -313,9 +339,9 @@ export function stepTagCollisions(
   }
 
   // --------------------------------------------------------------------------
-  // 3. Global / Macro Abstract LOD Tag Meetings
+  // 3. Global / Macro Abstract LOD Tag Meetings (daily)
   // --------------------------------------------------------------------------
-  if (snap.tick % 3 === 0 && snap.factionPairs.length > 0) {
+  if (snap.factionPairs.length > 0) {
     const burgById = new Map<number, TagCollisionBurg>(snap.burgs.map((b) => [b.burgId, b]));
     const sampledPairs =
       snap.factionPairs.length <= 6

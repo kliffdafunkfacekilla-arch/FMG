@@ -6,6 +6,8 @@ import { ensureTestWorldReady } from "../helpers/dbHarness.js";
 import pool from "../../src/db/pool.js";
 import { parseAzgaarMap } from "../../src/db/parseAzgaarMap.js";
 import { resolveBorderWarPair, summarizeTickHealth } from "../../src/api/observerRouter.js";
+import { diagnosticsRouter } from "../../src/api/diagnosticsRouter.js";
+import express from "express";
 import { initSpatialCache, stepTowardCell } from "../../src/engine/agents/agentMovementHelper.js";
 import { DAYS_PER_DRAGON_MONTH, DAYS_PER_YEAR, DRAGON_MONTHS, SHADOWFALL_DAYS } from "../../src/engine/agents/calendarAgent.js";
 import { DAYS_PER_WEEK } from "../../src/engine/canon/calendar.js";
@@ -433,6 +435,50 @@ describe("Tactical GM, Meso & Observer API (Integration)", () => {
       assert.ok(visualSummary.includes("cobblestone pavement"), "Visual context failed to identify cobblestone pavement");
       assert.ok(visualSummary.includes("Reinforced Iron Gate Checkpoint"), "Visual context failed to include Reinforced Iron Gate Checkpoint");
       assert.ok(visualSummary.includes("Watch Captain Kenneth Fletcher"), "Visual context failed to include Watch Captain Kenneth Fletcher");
+    });
+
+    it("loads live sim_cell_tags and open storylines into worldTagContext during loadSector", async () => {
+      const done = await isolateTest();
+      try {
+        const burgRes = await pool.query(`SELECT burg_id, cell_id, name FROM sim_burg_economy LIMIT 1`);
+        assert.ok(burgRes.rows.length > 0, "Expected at least one burg in sim_burg_economy");
+        const { cell_id: cellId, name: burgName } = burgRes.rows[0] as { burg_id: number; cell_id: number; name: string };
+
+        await pool.query(
+          `INSERT INTO sim_cell_tags (cell_id, z_layer, tags)
+           VALUES ($1, 0, $2::jsonb)
+           ON CONFLICT (cell_id, z_layer) DO UPDATE SET tags = EXCLUDED.tags`,
+          [cellId, JSON.stringify(["#BlackMarketGrain", "@exp:#BlackMarketGrain:999", "#BorderSkirmish"])]
+        );
+
+        await pool.query(
+          `INSERT INTO storylines (scale, scope_cells, cell_id, question, stakes, state, rule_id, hook)
+           VALUES ('thread', ARRAY[$1::int], $1, 'Who runs the illicit grain barge?', 'Burg starvation or watch crackdown', 'open', 'CIT_BLACK_MARKET_GRAIN', $2::jsonb)`,
+          [cellId, JSON.stringify({ title: `Black-Market Grain Ring in ${burgName}`, tags: ["#BlackMarketGrain", "#Smuggler"] })]
+        );
+
+        const gm = new BrutalGameMaster(pool);
+        const context: any = {
+          cellId,
+          biomeName: "Temperate",
+          isWarzone: false,
+          isFamine: true,
+          chaosRadiation: 0.1,
+          infrastructureMask: 1,
+        };
+        const injected = await gm.loadSector(context, 42);
+
+        assert.ok(injected.worldTagContext, "Expected worldTagContext on InjectedWorldState");
+        assert.ok(context.worldTagContext, "Expected worldTagContext on SectorContext");
+        assert.ok(injected.worldTagContext.activeEnvironmentTags.includes("#BlackMarketGrain"));
+        assert.ok(injected.worldTagContext.activeEnvironmentTags.includes("#BorderSkirmish"));
+        assert.ok(!injected.worldTagContext.activeEnvironmentTags.some((t) => t.startsWith("@exp:")));
+        assert.ok(injected.worldTagContext.activeStoryHooks.some((h) => h.includes("Black-Market Grain Ring")));
+        assert.ok(injected.worldTagContext.promptSummary.includes("Contraband grain sacks"));
+        assert.ok(injected.props.some((p) => p.id === "prop_contraband_grain"), "Expected contraband grain prop when #BlackMarketGrain is active");
+      } finally {
+        await done();
+      }
     });
   });
 
@@ -1728,6 +1774,33 @@ describe("Tactical GM, Meso & Observer API (Integration)", () => {
       assert.equal(bareRes.winner, "ATTACKER", `Unfortified outnumbered defenders should lose under equal tech, got ${bareRes.winner}`);
       assert.equal(fortRes.winner, "DEFENDER", `Fortified defenders behind walls & citadel should hold, got ${fortRes.winner}`);
       assert.ok(Number(fortRes.defenderForces.infantry) > Number(bareRes.defenderForces.infantry), "Fortified defenders should preserve more troops");
+    });
+  });
+
+  describe("Diagnostics Snapshot API", () => {
+    it("GET /api/diagnostics/snapshot returns valid vitals, anomalies, tagCascades, and history JSON", async () => {
+      const app = express();
+      app.use("/api/diagnostics", diagnosticsRouter);
+      const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+      });
+      try {
+        const addr = server.address();
+        assert.ok(addr && typeof addr === "object", "Expected bound server port");
+        const res = await fetch(`http://127.0.0.1:${addr.port}/api/diagnostics/snapshot`);
+        assert.equal(res.status, 200);
+        const body: any = await res.json();
+
+        assert.ok(body.vitals && typeof body.vitals.tick === "number", "Expected vitals.tick");
+        assert.ok(typeof body.vitals.loreDate === "string", "Expected vitals.loreDate");
+        assert.ok(typeof body.vitals.totalPop === "number", "Expected vitals.totalPop");
+        assert.ok(typeof body.vitals.burgCount === "number" && body.vitals.burgCount > 0, "Expected vitals.burgCount > 0");
+        assert.ok(body.anomalies && Array.isArray(body.anomalies.burgs) && Array.isArray(body.anomalies.factions), "Expected anomalies arrays");
+        assert.ok(body.tagCascades && Array.isArray(body.tagCascades.tags) && Array.isArray(body.tagCascades.recentEvents), "Expected tagCascades arrays");
+        assert.ok(Array.isArray(body.history) && body.history.length >= 1, "Expected history array");
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
   });
 });

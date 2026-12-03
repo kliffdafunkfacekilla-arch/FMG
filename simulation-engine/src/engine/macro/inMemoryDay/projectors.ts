@@ -2337,13 +2337,11 @@ export function projectTagCollisionsSnapshot(
   }
 
   const activeBurgSet = new Set<number>(
-    burgs.filter((b) => (b.burgId + tick) % 3 === 0).map((b) => b.burgId)
+    burgs.filter((b) => (b.popNull || 0) + (b.popAttuned || 0) > 0).map((b) => b.burgId)
   );
-  if (tick % 3 === 0) {
-    for (const d of m.diplomacy.values()) {
-      const fb = firstBurgByFaction.get(d.factionBId);
-      if (fb) activeBurgSet.add(fb.burgId);
-    }
+  for (const d of m.diplomacy.values()) {
+    const fb = firstBurgByFaction.get(d.factionBId);
+    if (fb) activeBurgSet.add(fb.burgId);
   }
 
   const paragonNamesByBurg = new Map<number, Set<string>>();
@@ -2410,27 +2408,25 @@ export function projectTagCollisionsSnapshot(
   }
 
   const factionPairs: TagCollisionFactionPair[] = [];
-  if (tick % 3 === 0) {
-    const sortedDip = Array.from(m.diplomacy.values()).sort(
-      (a, b) => a.factionAId - b.factionAId || a.factionBId - b.factionBId
-    );
-    for (const d of sortedDip) {
-      const fa = m.factions.get(d.factionAId);
-      const fbFac = m.factions.get(d.factionBId);
-      const fb = firstBurgByFaction.get(d.factionBId);
-      if (!fa || !fbFac || !fb) continue;
-      factionPairs.push({
-        factionAId: fa.id,
-        factionAName: fa.name,
-        factionBId: fbFac.id,
-        factionBName: fbFac.name,
-        status: d.status || "NEUTRAL",
-        tension: d.tension || 0,
-        frontierBurgId: fb.burgId,
-        frontierBurgName: fb.name,
-        frontierCellId: fb.cellId,
-      });
-    }
+  const sortedDip = Array.from(m.diplomacy.values()).sort(
+    (a, b) => a.factionAId - b.factionAId || a.factionBId - b.factionBId
+  );
+  for (const d of sortedDip) {
+    const fa = m.factions.get(d.factionAId);
+    const fbFac = m.factions.get(d.factionBId);
+    const fb = firstBurgByFaction.get(d.factionBId);
+    if (!fa || !fbFac || !fb) continue;
+    factionPairs.push({
+      factionAId: fa.id,
+      factionAName: fa.name,
+      factionBId: fbFac.id,
+      factionBName: fbFac.name,
+      status: d.status || "NEUTRAL",
+      tension: d.tension || 0,
+      frontierBurgId: fb.burgId,
+      frontierBurgName: fb.name,
+      frontierCellId: fb.cellId,
+    });
   }
 
   return {

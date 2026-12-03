@@ -345,6 +345,10 @@ export async function synthesizeTurnNarration(params: {
   const shownStat = detailedRollOutcome?.attackerStatVal ?? playerStatVal;
   const shownTotal = detailedRollOutcome?.attackerTotal ?? (shownRoll + shownStat + (detailedRollOutcome?.attackerMod ?? 0));
   const shownDefense = detailedRollOutcome?.defenderTotal ?? dcOrDefenderRoll;
+  const worldTagBlock = activeContext?.worldTagContext?.promptSummary
+    ? `\n${activeContext.worldTagContext.promptSummary}\n`
+    : "";
+
   const narrativePrompt = `${recentMemoriesContext}${recentSceneContext}LOCATION: ${burgTitle} (Cell #${activeContext?.cellId || "Unknown"})
 TACTICAL SIGHT:
 ${tacticalVisualContext}
@@ -353,7 +357,7 @@ ALLOWED PROPS (STRICT — mention no unlisted objects):
 ${scenePropsStr || "None"}
 ALLOWED NPCS (STRICT — mention no unlisted persons):
 ${sceneNPCsStr || "None"}
-${storyPointsBlock}
+${storyPointsBlock}${worldTagBlock}
 ACTOR: ${player.name} (${player.species || "traveller of unknown kin"})
 SPOKEN WORDS: ${playerSpokenWords ? `"${playerSpokenWords}"` : "None"}
 ACTION: "${input.actionText}"
@@ -362,7 +366,7 @@ NPC ALREADY SAID TO PLAYER (rendered separately; DO NOT re-quote or contradict):
 OUTCOME (FIXED — DO NOT ALTER): ${intent.category} (${intent.verb}) on '${intent.targetName}' | Roll ${shownRoll} + Stat ${shownStat}${detailedRollOutcome?.attackerMod ? ` + Mod ${detailedRollOutcome.attackerMod}` : ""} = ${shownTotal} vs ${shownDefense} -> ${hit ? "SUCCESS" : "FAILED"} (Margin ${difference >= 0 ? "+" : ""}${difference})
 DAMAGE/LOOT: ${injuryPoints > 0 ? `${injuryPoints} damage` : "0 damage"}${lootAwarded ? `, Loot: ${JSON.stringify(lootAwarded)}` : ""}
 NOTES: ${systemLog || "None"}`;
-  onContextReady?.(`${recentMemoriesContext}${storyPointsBlock}LOCATION: ${burgTitle} (Cell #${activeContext?.cellId || "Unknown"})\nTACTICAL SIGHT:\n${tacticalVisualContext}`.trim());
+  onContextReady?.(`${recentMemoriesContext}${storyPointsBlock}${worldTagBlock}LOCATION: ${burgTitle} (Cell #${activeContext?.cellId || "Unknown"})\nTACTICAL SIGHT:\n${tacticalVisualContext}`.trim());
 
   const gmInstruction = `You are the Game Master narrating a dark low-fantasy tabletop RPG (B.R.U.T.A.L., Ostraka).
 Write ONLY 2 to 4 crisp in-world sentences describing the immediate outcome of ${player.name}'s turn.
@@ -466,8 +470,12 @@ export async function synthesizeOpeningScene(params: {
 - Current Beat: ${storyPoints.objective || "Observe the sector."}${storyPoints.spotlightedNpcs?.length ? `\n- Key Characters in Scene: ${storyPoints.spotlightedNpcs.join(", ")}` : ""}${storyPoints.spotlightedProps?.length ? `\n- Key Landmarks/Props: ${storyPoints.spotlightedProps.join(", ")}` : ""}`
     : "READ-ONLY STORY POINTS: Peaceful arrival; let the party orient themselves.";
 
+  const openingWorldTagBlock = activeContext?.worldTagContext?.promptSummary
+    ? `\n${activeContext.worldTagContext.promptSummary}`
+    : "";
+
   const contextPacket = `LOCATION: ${burgTitle} (Cell #${activeContext?.cellId || "Unknown"}, Z=${zLayer})
-ATMOSPHERE: ${moonInfo}${activeContext?.isFamine ? ", noticeable food scarcity" : ""}${activeContext?.isWarzone ? ", tense wartime watch" : ""}
+ATMOSPHERE: ${moonInfo}${activeContext?.isFamine ? ", noticeable food scarcity" : ""}${activeContext?.isWarzone ? ", tense wartime watch" : ""}${openingWorldTagBlock}
 TACTICAL SIGHT:
 ${visualSight}
 

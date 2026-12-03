@@ -45,6 +45,7 @@ import {
   type FactionState,
   type PureFactionAction,
 } from "./actions.js";
+import { evaluateDailyFactionGovernance } from "./governance.js";
 import { scaled } from "../../canon/scale.js";
 
 export interface FactionFinanceResult {
@@ -1004,6 +1005,76 @@ export function stepFactionPlanning(
       treasurySet: liveTreasury.get(fId)!,
       fiscalEconomy: fiscalByFaction.get(fId),
     });
+  }
+
+  // Daily 6-Pillar Faction Governance review (runs every tick per sovereign faction)
+  const cellTagsMap = new Map<number, string[]>();
+  for (const [cidStr, tags] of Object.entries(snap.cellTagsByCell || {})) {
+    cellTagsMap.set(Number(cidStr), tags);
+  }
+  const currentDiplomacy = Array.from(diploMap.values()).map((d) => ({
+    factionAId: d.factionAId,
+    factionBId: d.factionBId,
+    status: d.status,
+    tension: d.tension,
+  }));
+  for (const f of [...snap.factions].sort((a, b) => Number(a.id) - Number(b.id))) {
+    const fId = Number(f.id);
+    if (fId <= 0) continue;
+    const fBurgs = snap.burgs
+      .filter((b) => Number(b.faction_id) === fId)
+      .map((b) => ({
+        burgId: Number(b.burg_id),
+        name: String(b.name || `Burg #${b.burg_id}`),
+        cellId: Number(b.cell_id),
+        urbanTier: Number(b.urban_tier ?? 1),
+        parentBurgId: b.parent_burg_id != null ? Number(b.parent_burg_id) : null,
+        food: Number(b.food ?? 0),
+        wealth: Number(b.wealth ?? 0),
+        unrest: Number(b.unrest ?? 0),
+        health: Number(b.health ?? 100),
+        crimeRate: Number(b.crime_rate ?? 0),
+        popNull: Number(b.pop_null ?? 0),
+        popAttuned: Number(b.pop_attuned ?? 0),
+        isCapital: Boolean(b.is_capital),
+        militaryForces: Number(b.military_forces ?? 0),
+      }));
+    const fParagons = snap.paragons
+      .filter((p) => Number(p.faction_id) === fId)
+      .map((p) => ({
+        id: Number(p.id),
+        burgId: p.burg_id != null ? Number(p.burg_id) : null,
+        factionId: fId,
+        outlawId: p.outlaw_id != null ? Number(p.outlaw_id) : null,
+        domain: p.domain != null ? String(p.domain) : null,
+        title: String(p.title || ""),
+        name: String(p.name || ""),
+        traits: p.traits,
+        want: p.want != null ? String(p.want) : null,
+        flaw: p.flaw != null ? String(p.flaw) : null,
+        lineWontCross: p.line_wont_cross != null ? String(p.line_wont_cross) : null,
+        corruptionScore: Number(p.corruption_score ?? 0),
+      }));
+    const govDeltas = evaluateDailyFactionGovernance({
+      tick: snap.tick,
+      loreDate: snap.loreDate,
+      faction: {
+        id: fId,
+        name: String(f.name || `Faction ${fId}`),
+        cultureId: f.culture_id != null ? Number(f.culture_id) : null,
+        treasury: liveTreasury.get(fId) ?? Number(f.treasury ?? 0),
+        fiscalEconomy: fiscalByFaction.get(fId) ?? f.fiscal_economy ?? {},
+        traitAggression: f.trait_aggression != null ? Number(f.trait_aggression) : undefined,
+        traitEconomy: f.trait_economy != null ? Number(f.trait_economy) : undefined,
+        traitMagic: f.trait_magic != null ? Number(f.trait_magic) : undefined,
+      },
+      paragons: fParagons,
+      burgs: fBurgs,
+      cellTagsByCellId: cellTagsMap,
+      diplomacy: currentDiplomacy,
+      rng: random,
+    });
+    deltas.push(...govDeltas);
   }
 
   for (const ev of events) {

@@ -13,6 +13,7 @@ import storyRouter from './api/storyRouter';
 import { rulesRouter } from './api/rulesRouter';
 import { healthRouter } from './api/healthRouter';
 import { peopleRouter } from './api/peopleRouter';
+import { diagnosticsRouter } from './api/diagnosticsRouter';
 import { ensureCellTagsTable } from './engine/cellTags';
 import { ensureArcTable } from './engine/threads/storyArcs';
 import { migrate } from './db/migrate';
@@ -53,6 +54,7 @@ app.use('/api/story', storyRouter);
 app.use('/api/rules', rulesRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/people', peopleRouter);
+app.use('/api/diagnostics', diagnosticsRouter);
 
 const PORT = Number(process.env.PORT) || 3000;
 // Bind to loopback by default so other machines on the network can't reach

@@ -97,10 +97,13 @@ export interface InjectedNPC {
   lifeStory?: string[] | undefined;
 }
 
+import type { WorldTagEncounterContext } from "./gm/worldTagContext.js";
+
 export interface InjectedWorldState {
   props: TaggedObject[];
   npcs: InjectedNPC[];
   activeBeat: StoryBeat;
+  worldTagContext?: WorldTagEncounterContext | undefined;
 }
 
 export interface SectorContext {
@@ -132,6 +135,7 @@ export interface SectorContext {
   dragonDomain?: string;
   moonPhase?: string;
   chaosFlow?: any;
+  worldTagContext?: WorldTagEncounterContext | undefined;
 }
 
 class SeededPRNG {

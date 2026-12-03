@@ -5,6 +5,7 @@ import { TacticalSandboxModal } from "./TacticalSandboxModal";
 import { RulesLabTab } from "./RulesLabTab";
 import { StoryDeskPanel } from "./components/StoryDeskPanel";
 import { StoryHealthPanel } from "./components/StoryHealthPanel";
+import { DiagnosticsDashboard } from "./diagnostics/DiagnosticsDashboard";
 import { DAYS_PER_MONTH, SHADOWFALL_DAYS, SHADOWFALL_MONTH } from "../engine/canon/calendar.js";
 
 interface TickHealthSummary {
@@ -164,7 +165,7 @@ async function getJson(url: string, init?: RequestInit): Promise<any> {
   return body;
 }
 
-type MainTab = "OVERVIEW" | "MAP" | "SECTORS" | "FRINGE" | "ECOLOGY_CHAOS" | "EVENTS" | "ECONOMY" | "THREADS" | "RULES_LAB";
+type MainTab = "OVERVIEW" | "MAP" | "SECTORS" | "FRINGE" | "ECOLOGY_CHAOS" | "EVENTS" | "ECONOMY" | "THREADS" | "RULES_LAB" | "DIAGNOSTICS";
 type ViewMode = "Political" | "Biome" | "Ecology" | "Unrest";
 type SectorCategory = "ALL_BURGS" | "PRISONS" | "VERGE";
 // One poll per POLL_MS: a tiny /status call. Everything else is refetched only when the tick changes.
@@ -1107,7 +1108,21 @@ export function Dashboard() {
   const [cells, setCells] = useState<Cell[]>([]);
   const [economyMap, setEconomyMap] = useState<Record<number, any>>({});
   const [factionMap, setFactionMap] = useState<Record<number, Faction>>({});
-  const [activeTab, setActiveTab] = useState<MainTab>("OVERVIEW");
+  const [activeTab, setActiveTab] = useState<MainTab>(() =>
+    typeof window !== "undefined" && window.location.hash === "#diagnostics"
+      ? "DIAGNOSTICS"
+      : "OVERVIEW"
+  );
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash === "#diagnostics") {
+        setActiveTab("DIAGNOSTICS");
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [viewMode, setViewMode] = useState<ViewMode>("Political");
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
@@ -1578,6 +1593,15 @@ export function Dashboard() {
             style={{ padding: "6px 14px", border: "none", borderRadius: 6, background: activeTab === "RULES_LAB" ? "#1e293b" : "transparent", color: activeTab === "RULES_LAB" ? "#38bdf8" : "#94a3b8", cursor: "pointer", fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
           >
             <span>🎲</span> TTRPG Rules Lab
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("DIAGNOSTICS");
+              if (typeof window !== "undefined") window.location.hash = "#diagnostics";
+            }}
+            style={{ padding: "6px 14px", border: "none", borderRadius: 6, background: activeTab === "DIAGNOSTICS" ? "#1e293b" : "transparent", color: activeTab === "DIAGNOSTICS" ? "#10b981" : "#94a3b8", cursor: "pointer", fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
+          >
+            <span>🩺</span> Diagnostics
           </button>
         </div>
 
@@ -3386,6 +3410,10 @@ export function Dashboard() {
 
         {activeTab === "RULES_LAB" && (
           <RulesLabTab />
+        )}
+
+        {activeTab === "DIAGNOSTICS" && (
+          <DiagnosticsDashboard />
         )}
 
       </div>
