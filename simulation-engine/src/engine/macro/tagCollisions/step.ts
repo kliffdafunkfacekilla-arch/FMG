@@ -7,7 +7,8 @@
  */
 
 import type { Delta } from "../../deltas/types.js";
-import { factTags } from "../../facts/facts.js";
+import { FAMINE_FOOD_THRESHOLD, factTags } from "../../facts/facts.js";
+import { formatExpiryMarker } from "../../facts/tagRegistry.js";
 import {
   countDurableStateTags,
   decayTags,
@@ -36,7 +37,7 @@ function deriveProfessionTags(profession: string): string[] {
   if (/farm|herder|shepherd|miller|baker|harvester/.test(p)) out.push("#Farmer");
   if (/smith|armorer|foundry|forge|mason|carpenter/.test(p)) out.push("#Blacksmith");
   if (/innkeeper|taverner|brewer|vintner|cook|ostler/.test(p)) out.push("#Innkeeper");
-  if (/watch|guard|soldier|sentry|marshal|bailiff|constable/.test(p)) out.push("#Watchman");
+  if (/watch|guard|soldier|sentry|marshal|bailiff|constable/.test(p)) out.push("#Watchman", "#Watch");
   if (/warden/.test(p)) out.push("#Warden");
   if (/priest|monk|nun|chaplain|acolyte|friar|cleric/.test(p)) out.push("#Priest");
   if (/scholar|scribe|alchemist|apothecary|physician|librarian/.test(p)) out.push("#Scholarly");
@@ -205,9 +206,15 @@ export function stepTagCollisions(
       pop_null: burg.popNull,
       pop_attuned: burg.popAttuned,
     });
+    const cellRaw = workingCellTags.get(burg.cellId) || [];
+    const cellVis = new Set(visibleTags(cellRaw));
     const worldTags: string[] = [
       ...derived.econTags,
       ...derived.factionTags,
+      ...(cellVis.has("#BlackMarketGrain") ? ["#BlackMarketGrain"] : []),
+      ...(cellVis.has("#BreachedVault") ? ["#BreachedVault"] : []),
+      ...(cellVis.has("#ChaosDesecrated") ? ["#ChaosDesecrated"] : []),
+      ...(cellVis.has("#Famine") && !derived.econTags.includes("#Famine") ? ["#Famine"] : []),
       ...(snap.isChaosPeak ? ["#TheBleed", "#ChaosSurge"] : []),
       ...(snap.isShadowWeek ? ["#ShadowWeek"] : []),
     ];
@@ -218,7 +225,7 @@ export function stepTagCollisions(
       cellId: burg.cellId,
       burgId: burg.burgId,
       burgName: burg.name,
-      rawCellTags: workingCellTags.get(burg.cellId) || [],
+      rawCellTags: cellRaw,
       worldTags,
     };
 
@@ -292,7 +299,17 @@ export function stepTagCollisions(
         }
       }
     }
-    proposals.push(...res.proposals);
+    for (const p of res.proposals) {
+      if (p.ruleId === "CIT_BLACK_MARKET_GRAIN") {
+        p.title = `Black-Market Grain Ring in ${burg.name}`;
+        p.tags = ["#BlackMarketGrain", "#Smuggler"];
+        p.urgency = burg.food < FAMINE_FOOD_THRESHOLD ? "high" : "normal";
+      } else if (p.ruleId === "CIT_DESECRATION_PANIC") {
+        p.title = `Shrine Desecration Panic in ${burg.name}`;
+        p.tags = ["#ChaosDesecrated", "#Shaken"];
+      }
+      proposals.push(p);
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -300,12 +317,21 @@ export function stepTagCollisions(
   // --------------------------------------------------------------------------
   if (snap.tick % 3 === 0 && snap.factionPairs.length > 0) {
     const burgById = new Map<number, TagCollisionBurg>(snap.burgs.map((b) => [b.burgId, b]));
-    const sampledPairs = snap.factionPairs.filter((_, idx) => (idx + snap.tick) % 4 === 0).slice(0, 6);
+    const sampledPairs =
+      snap.factionPairs.length <= 6
+        ? snap.factionPairs
+        : snap.factionPairs.filter((_, idx) => (idx + snap.tick) % 4 === 0).slice(0, 6);
 
     for (const fp of sampledPairs) {
       const fBurg = burgById.get(fp.frontierBurgId);
       const cellRaw = workingCellTags.get(fp.frontierCellId) || [];
       const cellVis = new Set(visibleTags(cellRaw));
+      const warpedTags = Array.from(cellVis).filter((t) => t.startsWith("#Warped_"));
+      const hasVergeBleed =
+        cellVis.has("#ChaosContagion") ||
+        cellVis.has("#AncientWardDischarge") ||
+        cellVis.has("#ChimericMonsters") ||
+        warpedTags.length > 0;
 
       const tagsA: string[] = [];
       const tagsB: string[] = [];
@@ -318,7 +344,18 @@ export function stepTagCollisions(
         tagsB.push("#PeaceTalks");
       }
       if (fp.tension >= 55) tagsA.push("#SpyRing");
-      if (snap.isChaosPeak || snap.isShadowWeek) tagsA.push("#ChaosSurge");
+      if (snap.isChaosPeak || snap.isShadowWeek || hasVergeBleed || cellVis.has("#BorderSkirmish")) {
+        tagsA.push("#ChaosSurge");
+      }
+
+      // Pack 2: Tense non-war frontier with Verge chaos bleed emits #BorderSkirmish (@exp: 5)
+      if (st !== "WAR" && fp.tension >= 45 && hasVergeBleed && !cellVis.has("#BorderSkirmish")) {
+        deltas.push({
+          kind: "tags.add",
+          target: { kind: "cell", cellId: fp.frontierCellId, zLayer: 0 },
+          tags: ["#BorderSkirmish", formatExpiryMarker("#BorderSkirmish", snap.tick + 5)],
+        });
+      }
 
       if (fBurg) {
         const dTags = factTags({
@@ -330,9 +367,20 @@ export function stepTagCollisions(
         });
         tagsB.push(...dTags.econTags, ...dTags.factionTags);
       }
+      const forwardedFrontierTags: string[] = [];
       for (const ct of cellVis) {
-        if (ct === "#TradeEmbargo" || ct === "#EspionageCompromised" || ct === "#ChaosContagion") {
+        if (
+          ct === "#TradeEmbargo" ||
+          ct === "#EspionageCompromised" ||
+          ct === "#ChaosContagion" ||
+          ct === "#AncientWardDischarge" ||
+          ct === "#AwakenedSparkborn" ||
+          ct === "#ChimericMonsters" ||
+          ct === "#BorderSkirmish" ||
+          ct.startsWith("#Warped_")
+        ) {
           tagsB.push(ct);
+          forwardedFrontierTags.push(ct);
         }
       }
 
@@ -362,12 +410,16 @@ export function stepTagCollisions(
         burgId: fp.frontierBurgId,
         burgName: fp.frontierBurgName,
         rawCellTags: cellRaw,
-        worldTags: snap.isChaosPeak ? ["#TheBleed", "#ChaosSurge"] : [],
+        worldTags: [
+          ...(snap.isChaosPeak ? ["#TheBleed", "#ChaosSurge"] : []),
+          ...forwardedFrontierTags,
+        ],
       };
 
       const gRes = resolveTagMeetings([{ actorA: partA, actorB: partB, scale: "global" }], env, random);
       workingCellTags.set(fp.frontierCellId, gRes.updatedCellRawTags);
 
+      let skirmishOfficerRef: string | null = null;
       for (const out of gRes.outcomes) {
         if (out.removeCellTags.length > 0) {
           deltas.push({ kind: "tags.remove", target: { kind: "cell", cellId: fp.frontierCellId }, tags: out.removeCellTags });
@@ -382,6 +434,20 @@ export function stepTagCollisions(
             ...out.burgAdjust,
           });
         }
+        if (out.ruleId === "GLOB_BORDER_SKIRMISH" && fp.frontierBurgId > 0) {
+          const frontierCits = snap.citizensByBurg.get(fp.frontierBurgId) || [];
+          const officerOrNotable =
+            frontierCits.find((c) => c.isNotable || /watch|guard|soldier|officer|captain|warden/i.test(c.profession)) ||
+            frontierCits[0];
+          if (officerOrNotable) {
+            skirmishOfficerRef = `citizen:${officerOrNotable.citizenId}`;
+            deltas.push({
+              kind: "tags.add",
+              target: { kind: "citizen", citizenId: officerOrNotable.citizenId },
+              tags: ["#Shaken", formatExpiryMarker("#Shaken", snap.tick + 7)],
+            });
+          }
+        }
         deltas.push({
           kind: "event.log",
           tick: snap.tick,
@@ -394,7 +460,17 @@ export function stepTagCollisions(
           factionId: fp.factionAId,
         });
       }
-      proposals.push(...gRes.proposals);
+      for (const p of gRes.proposals) {
+        if (p.ruleId === "GLOB_BORDER_SKIRMISH") {
+          p.title = `Verge Border Clash near ${fp.frontierBurgName || `Cell #${fp.frontierCellId}`}`;
+          p.tags = ["#BorderSkirmish", "#ChaosContagion"];
+          p.factionIds = [fp.factionAId, fp.factionBId];
+          if (skirmishOfficerRef && !p.actorRefs.includes(skirmishOfficerRef)) {
+            p.actorRefs.push(skirmishOfficerRef);
+          }
+        }
+        proposals.push(p);
+      }
     }
   }
 

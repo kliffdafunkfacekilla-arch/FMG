@@ -70,6 +70,13 @@ import { stepReaper } from "../../src/engine/macro/reaper/step.js";
 import { stepFactionCollapse } from "../../src/engine/macro/factionCollapse/step.js";
 import { stepMarket } from "../../src/engine/macro/market/step.js";
 import { stepGrindCanyon } from "../../src/engine/macro/grindCanyon/step.js";
+import { createSeededRng, economyRule, tagCollisionsRule } from "../../src/engine/core/rules.js";
+import { reduce } from "../../src/engine/core/reduce.js";
+import { TestWorld } from "../helpers/worldBuilder.js";
+import { assertWorldInvariants } from "../helpers/invariants.js";
+import { projectTacticalMacroDeltas } from "../../src/engine/rpg/gm/tacticalMacroBridge.js";
+import { stepTagCollisions } from "../../src/engine/macro/tagCollisions/step.js";
+import { projectTagCollisionsSnapshot } from "../../src/engine/macro/inMemoryDay/projectors.js";
 
 describe("Canon, Rules & Tag Registry (Unit)", () => {
   describe("Calendar", () => {
@@ -3504,6 +3511,250 @@ function testReaperUnit() {
     it('factionPlanning, cartels, trade, burgOperations, reaper', () => {
       testFactionPlanningUnit(); testCartelsUnit(); testTradeUnit();
       testBurgOperationsUnit(); testReaperUnit();
+    });
+  });
+
+  describe("Pack 1: Grain Shortage & Black-Market Smuggling", () => {
+    it("economyRule emits #BlackMarketGrain on a starving burg with a #Smuggler and reduces cleanly", () => {
+      const state = new TestWorld()
+        .withTick(2)
+        .withCell(101)
+        .withBurg(1, 101, { name: "HungryPort", food: 20, wealth: 500, crimeRate: 10, popNull: 60, popAttuned: 0 })
+        .withCitizen(1, 1, 101, { name: "Sly Fin", profession: "Smuggler", traits: ["#Smuggler"] })
+        .withCitizen(2, 1, 101, { name: "Bram", profession: "Laborer", traits: ["#Hungry"] })
+        .build();
+
+      const deltas = economyRule.run(state, createSeededRng(101));
+      const tagAdd = deltas.find((d) => d.kind === "tags.add" && d.target.kind === "cell" && d.target.cellId === 101);
+      assert.ok(tagAdd && tagAdd.kind === "tags.add");
+      assert.ok(tagAdd.tags.includes("#BlackMarketGrain"));
+      assert.ok(tagAdd.tags.includes("@exp:#BlackMarketGrain:16"));
+      assert.ok(deltas.some((d) => d.kind === "event.log" && d.type === "BLACK_MARKET_GRAIN" && d.tier === "MAJOR"));
+
+      reduce(state, deltas);
+      assert.ok(visibleTags(Array.from(state.mutable.cellTags.get(101) || [])).includes("#BlackMarketGrain"));
+      assertWorldInvariants(state);
+    });
+
+    it("tagCollisionsRule fires CIT_BLACK_MARKET_GRAIN and CIT_SMUGGLER_CRACKDOWN with valid invariants", () => {
+      // 1. Smuggler + Hungry citizen in #BlackMarketGrain burg -> CIT_BLACK_MARKET_GRAIN
+      const marketState = new TestWorld()
+        .withTick(2) // (burgId 1 + tick 2) % 3 === 0
+        .withCell(101)
+        .withBurg(1, 101, { name: "HungryPort", food: 20, wealth: 500, unrest: 20, crimeRate: 15, popNull: 60, popAttuned: 0 })
+        .withCitizen(1, 1, 101, { name: "Sly Fin", profession: "Smuggler", traits: ["#Smuggler"] })
+        .withCitizen(2, 1, 101, { name: "Bram", profession: "Laborer", traits: ["#Hungry"] })
+        .build();
+
+      reduce(marketState, economyRule.run(marketState, createSeededRng(101)));
+      const foodBefore = marketState.mutable.burgs.get(1)!.food;
+      const wealthBefore = marketState.mutable.burgs.get(1)!.wealth;
+
+      const bmDeltas = tagCollisionsRule.run(marketState, () => 0);
+      assert.ok(bmDeltas.some((d) => d.kind === "event.log" && d.type === "TAG_BLACK_MARKET_GRAIN"));
+      reduce(marketState, bmDeltas);
+
+      const burgAfterBm = marketState.mutable.burgs.get(1)!;
+      assert.equal(burgAfterBm.food, foodBefore + 18);
+      assert.equal(burgAfterBm.wealth, wealthBefore - 8);
+      assert.ok(visibleTags(marketState.mutable.citizens.get(1)!.traits).includes("#Wanted"));
+      assert.ok(marketState.mutable.citizens.get(1)!.traits.includes("@exp:#Wanted:12"));
+      assertWorldInvariants(marketState);
+
+      // 2. Watch + Smuggler in #BlackMarketGrain burg -> CIT_SMUGGLER_CRACKDOWN clears #BlackMarketGrain
+      const raidState = new TestWorld()
+        .withTick(2)
+        .withCell(101)
+        .withBurg(1, 101, { name: "HungryPort", food: 20, wealth: 500, unrest: 20, crimeRate: 25, popNull: 60, popAttuned: 0 })
+        .withCitizen(1, 1, 101, { name: "Sergeant Vane", profession: "Watchman", traits: ["#Watch"] })
+        .withCitizen(2, 1, 101, { name: "Sly Fin", profession: "Smuggler", traits: ["#Smuggler"] })
+        .build();
+
+      reduce(raidState, economyRule.run(raidState, createSeededRng(202)));
+      assert.ok(visibleTags(Array.from(raidState.mutable.cellTags.get(101) || [])).includes("#BlackMarketGrain"));
+
+      const raidDeltas = tagCollisionsRule.run(raidState, () => 0);
+      assert.ok(raidDeltas.some((d) => d.kind === "event.log" && d.type === "TAG_SMUGGLER_CRACKDOWN"));
+      reduce(raidState, raidDeltas);
+
+      assert.ok(!visibleTags(Array.from(raidState.mutable.cellTags.get(101) || [])).includes("#BlackMarketGrain"));
+      assert.ok(visibleTags(raidState.mutable.citizens.get(2)!.traits).includes("#Wanted"));
+      assert.ok(raidState.mutable.citizens.get(2)!.traits.includes("@exp:#Wanted:23"));
+      assertWorldInvariants(raidState);
+    });
+  });
+
+  describe("Pack 2: Verge Chaos Bleed & Faction Border Skirmishes", () => {
+    it("emits #BorderSkirmish on tense Verge-bleed frontier and triggers GLOB_BORDER_SKIRMISH", () => {
+      const state = new TestWorld()
+        .withTick(3)
+        .withFaction(1, "Ironhold")
+        .withFaction(2, "ValenReach")
+        .withDiplomacy(1, 2, "NEUTRAL", 50)
+        .withCell(201, { factionId: 1 })
+        .withCell(202, { factionId: 2 })
+        .withBurg(1, 201, { name: "IronKeep", food: 500, wealth: 800, unrest: 10 })
+        .withBurg(2, 202, { name: "BorderWatch", food: 500, wealth: 600, unrest: 15 })
+        .withCitizen(10, 2, 202, { name: "Captain Orin", profession: "Watch Captain", unitSize: 1, traits: ["#Watch"] })
+        .withCellTag(202, "#Warped_Flora")
+        .build();
+
+      // Tick 3: tense non-war frontier with #Warped_Flora emits #BorderSkirmish (@exp: 8)
+      const emitDeltas = tagCollisionsRule.run(state, () => 0.99);
+      const skirmishAdd = emitDeltas.find((d) => d.kind === "tags.add" && d.target.kind === "cell" && d.target.cellId === 202);
+      assert.ok(skirmishAdd && skirmishAdd.kind === "tags.add");
+      assert.ok(skirmishAdd.tags.includes("#BorderSkirmish"));
+      assert.ok(skirmishAdd.tags.includes("@exp:#BorderSkirmish:8"));
+
+      reduce(state, emitDeltas);
+      assert.ok(visibleTags(Array.from(state.mutable.cellTags.get(202) || [])).includes("#BorderSkirmish"));
+      assertWorldInvariants(state);
+
+      // Tick 6: global collision resolution fires GLOB_BORDER_SKIRMISH
+      state.mutable.calendar.tick = 6;
+      const unrestBefore = state.mutable.burgs.get(2)!.unrest;
+      const wealthBefore = state.mutable.burgs.get(2)!.wealth;
+
+      const clashDeltas = tagCollisionsRule.run(state, () => 0);
+      assert.ok(clashDeltas.some((d) => d.kind === "event.log" && d.type === "TAG_BORDER_SKIRMISH" && d.tier === "MAJOR"));
+      reduce(state, clashDeltas);
+
+      const burgAfter = state.mutable.burgs.get(2)!;
+      assert.equal(burgAfter.unrest, unrestBefore + 4);
+      assert.equal(burgAfter.wealth, wealthBefore - 15);
+      const officerTraits = state.mutable.citizens.get(10)!.traits;
+      assert.ok(visibleTags(officerTraits).includes("#Shaken"));
+      assert.ok(officerTraits.includes("@exp:#Shaken:13"));
+      assertWorldInvariants(state);
+    });
+  });
+
+  describe("Pack 3: BrutalGM Tactical-to-Macro Consequences", () => {
+    it("projectTacticalMacroDeltas persists #Compromised and #ChaosDesecrated and triggers downstream macro collisions", () => {
+      // 1. Bribery on #Watch citizen -> #Compromised (@exp: 22), then CIT_COMPROMISED_WATCH with #Smuggler
+      const bribeState = new TestWorld()
+        .withTick(1)
+        .withCell(301)
+        .withBurg(1, 301, { name: "BribeGate", food: 500, wealth: 500, crimeRate: 10, unrest: 15 })
+        .withCitizen(1, 1, 301, { name: "Watchman Locke", profession: "Watchman", traits: ["#Watch"] })
+        .withCitizen(2, 1, 301, { name: "Sly Fin", profession: "Smuggler", traits: ["#Smuggler"] })
+        .build();
+
+      const bribeDeltas = projectTacticalMacroDeltas({
+        tick: 1,
+        burgId: 1,
+        cellId: 301,
+        ruleId: "RULE_BRIBERY_CORRUPTION",
+        targetCitizenId: 1,
+      });
+      reduce(bribeState, bribeDeltas);
+
+      const lockeTraits = bribeState.mutable.citizens.get(1)!.traits;
+      assert.ok(visibleTags(lockeTraits).includes("#Compromised"));
+      assert.ok(lockeTraits.includes("@exp:#Compromised:22"));
+      assert.equal(bribeState.mutable.burgs.get(1)!.crimeRate, 12);
+
+      // Tick 2: (burgId 1 + tick 2) % 3 === 0 -> CIT_COMPROMISED_WATCH fires
+      bribeState.mutable.calendar.tick = 2;
+      const cwDeltas = tagCollisionsRule.run(bribeState, () => 0);
+      assert.ok(cwDeltas.some((d) => d.kind === "event.log" && d.type === "TAG_COMPROMISED_WATCH" && d.tier === "MAJOR"));
+      reduce(bribeState, cwDeltas);
+      assert.equal(bribeState.mutable.burgs.get(1)!.crimeRate, 15);
+      assert.equal(bribeState.mutable.burgs.get(1)!.wealth, 490);
+      assertWorldInvariants(bribeState);
+
+      // 2. Chaos desecration on cell -> #ChaosDesecrated (@exp: 22), then CIT_DESECRATION_PANIC with #Devout
+      const desecrateState = new TestWorld()
+        .withTick(1)
+        .withCell(302)
+        .withBurg(1, 302, { name: "ShrineKeep", food: 500, wealth: 500, unrest: 10 })
+        .withCitizen(1, 1, 302, { name: "Sister Mara", profession: "Priest", traits: ["#Devout"] })
+        .withCitizen(2, 1, 302, { name: "Mason Jor", profession: "Mason", traits: [] })
+        .build();
+
+      const desDeltas = projectTacticalMacroDeltas({
+        tick: 1,
+        burgId: 1,
+        cellId: 302,
+        ruleId: "RULE_CHAOS_DESECRATION",
+      });
+      reduce(desecrateState, desDeltas);
+
+      const cellRaw = Array.from(desecrateState.mutable.cellTags.get(302) || []);
+      assert.ok(visibleTags(cellRaw).includes("#ChaosDesecrated"));
+      assert.ok(cellRaw.includes("@exp:#ChaosDesecrated:22"));
+      assert.equal(desecrateState.mutable.burgs.get(1)!.unrest, 14);
+
+      desecrateState.mutable.calendar.tick = 2;
+      const dpDeltas = tagCollisionsRule.run(desecrateState, () => 0);
+      assert.ok(dpDeltas.some((d) => d.kind === "event.log" && d.type === "TAG_DESECRATION_PANIC" && d.tier === "MAJOR"));
+      reduce(desecrateState, dpDeltas);
+      assert.equal(desecrateState.mutable.burgs.get(1)!.unrest, 17);
+      assert.ok(visibleTags(desecrateState.mutable.citizens.get(2)!.traits).includes("#Shaken"));
+      assert.ok(desecrateState.mutable.citizens.get(2)!.traits.includes("@exp:#Shaken:9"));
+      assertWorldInvariants(desecrateState);
+    });
+  });
+
+  describe("Tag Collision -> SalientStoryProposal Seeding", () => {
+    it("emits structured SalientStoryProposals for CIT_BLACK_MARKET_GRAIN, GLOB_BORDER_SKIRMISH, and CIT_DESECRATION_PANIC", () => {
+      // 1. CIT_BLACK_MARKET_GRAIN proposal
+      const bmState = new TestWorld()
+        .withTick(2)
+        .withCell(401)
+        .withBurg(1, 401, { name: "StarveBay", food: 10, wealth: 500, crimeRate: 40, popNull: 60, popAttuned: 0 })
+        .withCitizen(11, 1, 401, { name: "Sly Fin", profession: "Smuggler", traits: ["#Smuggler"] })
+        .withCitizen(12, 1, 401, { name: "Bram", profession: "Laborer", traits: ["#Hungry"] })
+        .build();
+      reduce(bmState, economyRule.run(bmState, createSeededRng(1)));
+      const bmOut = stepTagCollisions(projectTagCollisionsSnapshot(bmState, 2, "Nexar 2, Year 1"), { random: () => 0 });
+      const bmProp = bmOut.proposals.find((p) => p.ruleId === "CIT_BLACK_MARKET_GRAIN");
+      assert.ok(bmProp, "expected CIT_BLACK_MARKET_GRAIN SalientStoryProposal");
+      assert.equal(bmProp.burgId, 1);
+      assert.equal(bmProp.cellId, 401);
+      assert.ok(bmProp.actorRefs.includes("citizen:11"));
+      assert.equal(bmProp.urgency, "high");
+      assert.ok(bmProp.title?.includes("StarveBay"));
+      assert.ok(bmProp.tags?.includes("#BlackMarketGrain") && bmProp.tags?.includes("#Smuggler"));
+
+      // 2. GLOB_BORDER_SKIRMISH proposal
+      const borderState = new TestWorld()
+        .withTick(3)
+        .withFaction(1, "Ironhold")
+        .withFaction(2, "ValenReach")
+        .withDiplomacy(1, 2, "NEUTRAL", 55)
+        .withCell(402, { factionId: 1 })
+        .withCell(403, { factionId: 2 })
+        .withBurg(1, 402, { name: "IronKeep", food: 500, wealth: 800, unrest: 10 })
+        .withBurg(2, 403, { name: "BorderWatch", food: 500, wealth: 600, unrest: 15 })
+        .withCitizen(20, 2, 403, { name: "Captain Orin", profession: "Watch Captain", unitSize: 1, traits: ["#Watch"] })
+        .withCellTag(403, "#BorderSkirmish")
+        .build();
+      const borderOut = stepTagCollisions(projectTagCollisionsSnapshot(borderState, 3, "Nexar 3, Year 1"), { random: () => 0 });
+      const borderProp = borderOut.proposals.find((p) => p.ruleId === "GLOB_BORDER_SKIRMISH");
+      assert.ok(borderProp, "expected GLOB_BORDER_SKIRMISH SalientStoryProposal");
+      assert.equal(borderProp.burgId, 2);
+      assert.equal(borderProp.cellId, 403);
+      assert.deepEqual(borderProp.factionIds, [1, 2]);
+      assert.ok(borderProp.actorRefs.includes("citizen:20"));
+      assert.ok(borderProp.tags?.includes("#BorderSkirmish") && borderProp.tags?.includes("#ChaosContagion"));
+
+      // 3. CIT_DESECRATION_PANIC proposal
+      const panicState = new TestWorld()
+        .withTick(2)
+        .withCell(404)
+        .withBurg(1, 404, { name: "ShrineKeep", food: 500, wealth: 500, unrest: 10 })
+        .withCitizen(31, 1, 404, { name: "Sister Mara", profession: "Priest", traits: ["#Devout"] })
+        .withCitizen(32, 1, 404, { name: "Mason Jor", profession: "Mason", traits: [] })
+        .withCellTag(404, "#ChaosDesecrated")
+        .build();
+      const panicOut = stepTagCollisions(projectTagCollisionsSnapshot(panicState, 2, "Nexar 2, Year 1"), { random: () => 0 });
+      const panicProp = panicOut.proposals.find((p) => p.ruleId === "CIT_DESECRATION_PANIC");
+      assert.ok(panicProp, "expected CIT_DESECRATION_PANIC SalientStoryProposal");
+      assert.equal(panicProp.burgId, 1);
+      assert.equal(panicProp.cellId, 404);
+      assert.ok(panicProp.actorRefs.includes("citizen:31"));
+      assert.ok(panicProp.tags?.includes("#ChaosDesecrated") && panicProp.tags?.includes("#Shaken"));
     });
   });
 });

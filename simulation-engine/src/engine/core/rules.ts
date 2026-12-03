@@ -4,6 +4,8 @@
  */
 
 import type { Db, Delta } from "../deltas/types.js";
+import { FAMINE_FOOD_THRESHOLD } from "../facts/facts.js";
+import { formatExpiryMarker, visibleTags } from "../facts/tagRegistry.js";
 import { stepCultistRecruitment, stepCultists } from "../macro/cultist/step.js";
 import { stepEcology } from "../macro/ecology/step.js";
 import {
@@ -66,7 +68,57 @@ export const ecologyRule: NamedSimRule = {
 
 export const economyRule: NamedSimRule = {
   id: "economy",
-  run: (state) => stepMarket(projectMarketSnapshot(state, state.mutable.calendar.tick)).deltas,
+  run: (state) => {
+    const tick = state.mutable.calendar.tick;
+    const deltas = stepMarket(projectMarketSnapshot(state, tick)).deltas;
+
+    // Pack 1: Grain Shortage -> Black-Market Smuggling emitter
+    const smugglerBurgs = new Set<number>();
+    for (const c of state.mutable.citizens.values()) {
+      if (c.allegianceStatus === "DECEASED" || c.allegianceStatus === "DEPARTED") continue;
+      if (
+        c.traits.includes("#Smuggler") ||
+        /smuggler|fence|racketeer|bandit|outlaw/i.test(c.profession)
+      ) {
+        smugglerBurgs.add(c.settlementId);
+      }
+    }
+
+    const loreDate = loreDateOf(state);
+    const burgs = Array.from(state.mutable.burgs.values()).sort((a, b) => a.burgId - b.burgId);
+    for (const b of burgs) {
+      const pop = (b.popNull || 0) + (b.popAttuned || 0);
+      if (pop <= 0) continue;
+      const rawCellTags = state.mutable.cellTags.get(b.cellId);
+      const visCell = rawCellTags ? new Set(visibleTags(Array.from(rawCellTags))) : new Set<string>();
+      const acuteScarcity =
+        b.food < Math.max(1, pop) * 3 ||
+        b.food < FAMINE_FOOD_THRESHOLD ||
+        visCell.has("#Famine") ||
+        visCell.has("#AgriculturalCrisis");
+      if (!acuteScarcity) continue;
+      if (!(b.crimeRate >= 35 || smugglerBurgs.has(b.burgId))) continue;
+      if (visCell.has("#BlackMarketGrain")) continue;
+
+      deltas.push({
+        kind: "tags.add",
+        target: { kind: "cell", cellId: b.cellId, zLayer: 0 },
+        tags: ["#BlackMarketGrain", formatExpiryMarker("#BlackMarketGrain", tick + 14)],
+      });
+      deltas.push({
+        kind: "event.log",
+        tick,
+        type: "BLACK_MARKET_GRAIN",
+        message: `Acute scarcity in ${b.name} drives grain onto the black market.`,
+        tier: "MAJOR",
+        loreDate,
+        burgId: b.burgId,
+        cellId: b.cellId,
+      });
+    }
+
+    return deltas;
+  },
 };
 
 export const wardenRule: NamedSimRule = {

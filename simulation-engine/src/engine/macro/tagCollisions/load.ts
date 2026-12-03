@@ -1,6 +1,5 @@
 import { isChaosPeak } from "../../canon/calendar.js";
 import type { Db } from "../../deltas/types.js";
-import { upsertEntitiesBatch } from "../../entities/registry.js";
 import { createStoryline } from "../../story/storylines.js";
 import { EPHEMERAL_STATE_SET } from "../../tags/tagInteractionEngine.js";
 import type {
@@ -262,40 +261,15 @@ export async function persistTagCollisionExtras(
   }
 
   if (out.proposals.length > 0) {
-    // Ensure referenced citizens have canonical `entities` rows so Rule-7 actor validation succeeds
-    const citIds = new Set<number>();
-    for (const prop of out.proposals) {
-      for (const ref of prop.actorRefs) {
-        if (ref.startsWith("citizen:")) {
-          const cid = Number(ref.slice(8));
-          if (cid > 0) citIds.add(cid);
-        }
-      }
-    }
-    if (citIds.size > 0) {
-      const cRows = await client.query(
-        `SELECT citizen_id, name, home_cell_id FROM population_demographics WHERE citizen_id = ANY($1::int[])`,
-        [Array.from(citIds)]
+    for (const prop of out.proposals.slice(0, 2)) {
+      const existing = await client.query(
+        `SELECT 1 FROM storylines
+         WHERE rule_id = $1 AND cell_id = $2 AND state IN ('proposed', 'open', 'escalated')
+         LIMIT 1`,
+        [prop.ruleId, prop.cellId]
       );
-      if (cRows.rows.length > 0) {
-        await upsertEntitiesBatch(
-          client,
-          cRows.rows.map((r: any) => ({
-            ref: `citizen:${Number(r.citizen_id)}`,
-            kind: "person" as const,
-            name: String(r.name || "Citizen"),
-            alive: true,
-            lod: "macro" as const,
-            cellId: Number(r.home_cell_id) || null,
-            sourceTable: "population_demographics",
-            sourceId: String(r.citizen_id),
-            createdTick: tick,
-          }))
-        );
-      }
-    }
+      if (existing.rows.length > 0) continue;
 
-    for (const prop of out.proposals.slice(0, 1)) {
       await createStoryline(client, {
         scale: "thread",
         scope_cells: [prop.cellId],
@@ -315,10 +289,16 @@ export async function persistTagCollisionExtras(
         facts: prop.actorRefs.map((ref) => ({ kind: "entity", id: ref, summary: ref })),
         hook: {
           rumor: prop.stakes,
+          ...(prop.title ? { title: prop.title } : {}),
+          ...(prop.tags ? { tags: prop.tags } : {}),
+          ...(prop.factionIds ? { factionIds: prop.factionIds } : {}),
         },
-        rank_score: 75,
+        rank_score: prop.urgency === "high" ? 90 : 75,
         createdTick: tick,
-      }).catch(() => null);
+      }).catch((err: any) => {
+        console.warn("[tagCollisions] createStoryline skipped:", err?.message || err);
+        return null;
+      });
     }
   }
 }

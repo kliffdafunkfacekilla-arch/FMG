@@ -2339,6 +2339,12 @@ export function projectTagCollisionsSnapshot(
   const activeBurgSet = new Set<number>(
     burgs.filter((b) => (b.burgId + tick) % 3 === 0).map((b) => b.burgId)
   );
+  if (tick % 3 === 0) {
+    for (const d of m.diplomacy.values()) {
+      const fb = firstBurgByFaction.get(d.factionBId);
+      if (fb) activeBurgSet.add(fb.burgId);
+    }
+  }
 
   const paragonNamesByBurg = new Map<number, Set<string>>();
   for (const p of m.paragons.values()) {

@@ -1,6 +1,12 @@
 import { DEFAULT_SPECIES } from "../../src/engine/canon/species.js";
 import type { WorldState } from "../../src/engine/core/reduce.js";
-import { SPATIAL_BUCKET_SIZE, type InMemoryBurg, type InMemoryCitizen } from "../../src/engine/macro/inMemoryDay/types.js";
+import {
+  SPATIAL_BUCKET_SIZE,
+  type InMemoryBurg,
+  type InMemoryCitizen,
+  type InMemoryDiplomacy,
+  type InMemoryFaction,
+} from "../../src/engine/macro/inMemoryDay/types.js";
 
 /**
  * Fluent in-memory `WorldState` builder for fast, DB-free unit and property tests.
@@ -9,6 +15,8 @@ export class TestWorld {
   private cells: Array<{ id: number; x: number; y: number; elevation: number; biome: number; baseTemp: number; factionId: number }> = [];
   private burgs: InMemoryBurg[] = [];
   private citizens: InMemoryCitizen[] = [];
+  private factions: InMemoryFaction[] = [];
+  private diplomacy: InMemoryDiplomacy[] = [];
   private cellTags = new Map<number, Set<string>>();
   private tick = 1;
 
@@ -103,6 +111,26 @@ export class TestWorld {
       this.cellTags.set(cellId, set);
     }
     set.add(tag);
+    return this;
+  }
+
+  withFaction(id: number, name: string, opts: Partial<InMemoryFaction> = {}): this {
+    this.factions.push({
+      id,
+      name,
+      cultureId: opts.cultureId ?? 1,
+      treasury: opts.treasury ?? 1000,
+      fiscalEconomy: opts.fiscalEconomy ?? {},
+      traitAggression: opts.traitAggression,
+      traitEconomy: opts.traitEconomy,
+      traitMagic: opts.traitMagic,
+      extra: opts.extra,
+    });
+    return this;
+  }
+
+  withDiplomacy(factionAId: number, factionBId: number, status: string, tension: number): this {
+    this.diplomacy.push({ factionAId, factionBId, status, tension });
     return this;
   }
 
@@ -225,9 +253,9 @@ export class TestWorld {
         chaosZones: new Map(),
         nextChaosZoneId: 1,
         chaosFlows: new Map(),
-        factions: new Map(),
+        factions: new Map(this.factions.map((f) => [f.id, f])),
         factionUnits: new Map(),
-        diplomacy: new Map(),
+        diplomacy: new Map(this.diplomacy.map((d) => [`${d.factionAId}:${d.factionBId}`, d])),
         paragons: new Map(),
         outlaws: new Map(),
         lairs: new Map(),

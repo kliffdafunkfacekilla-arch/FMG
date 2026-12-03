@@ -16,7 +16,9 @@ import { applyHitToFoe, getTotalFoeCards, FoeStackState, FoeResolveLossReason } 
 import { getWeapon, getArmor, StatKey } from "../EquipmentRegistry.js";
 import { resolvePersuasion, resolveOpposedSocialContest, SocialCombatant } from "../../socialCombat.js";
 import { computeActionDC, ATOMIC_TAG_ACTIONS } from "../TagRegistry.js";
+import type { Delta } from "../../deltas/types.js";
 import { TagMatrixEngine, TaggedObject, TagInteractionResult } from "../TagMatrixEngine.js";
+import { projectTacticalMacroDeltas } from "./tacticalMacroBridge.js";
 import { InjectedNPC, SectorContext } from "../WhatElseStoryEngine.js";
 import {
   ActionInput,
@@ -1123,6 +1125,28 @@ export async function resolveTurnMechanics(params: {
     }
   }
 
+  const tacticalMacroDeltas: Delta[] = [];
+  if (tagResult?.matchedRuleIds && tagResult.matchedRuleIds.length > 0) {
+    const tick = Number((activeContext as any)?.tick || 1);
+    const burgId = activeContext?.burg?.burg_id;
+    const cellId = activeContext?.cellId;
+    const rawNpcId = targetNPC?.id ? String(targetNPC.id) : "";
+    const targetCitizenId = rawNpcId.startsWith("citizen:") ? Number(rawNpcId.slice(8)) : undefined;
+    const propTags = targetProp ? Array.from(targetProp.tags) : undefined;
+    for (const ruleId of tagResult.matchedRuleIds) {
+      tacticalMacroDeltas.push(
+        ...projectTacticalMacroDeltas({
+          tick,
+          burgId,
+          cellId,
+          ruleId,
+          targetCitizenId: Number.isFinite(targetCitizenId) ? targetCitizenId : undefined,
+          targetPropTags: propTags,
+        })
+      );
+    }
+  }
+
   return {
     playerRoll,
     dcOrDefenderRoll,
@@ -1131,6 +1155,7 @@ export async function resolveTurnMechanics(params: {
     injuryPoints,
     detailedRollOutcome,
     tagResult,
+    tacticalMacroDeltas: tacticalMacroDeltas.length > 0 ? tacticalMacroDeltas : undefined,
     lootAwarded,
     propLooted,
     xpGained,

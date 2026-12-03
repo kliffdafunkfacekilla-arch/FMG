@@ -110,6 +110,10 @@ const SALIENT_ENV_TAGS = new Set<string>([
   "#TradeBlockade",
   "#TradeEmbargo",
   "#BorderSkirmish",
+  "#BlackMarketGrain",
+  "#Famine",
+  "#ChaosDesecrated",
+  "#BreachedVault",
 ]);
 
 export interface TagDecayResult {
@@ -299,6 +303,7 @@ export interface TagMeetingRule {
       crime?: number | undefined;
       health?: number | undefined;
     } | undefined;
+    ttlOverrides?: Readonly<Record<string, number>> | undefined;
     breaksLineWontCross?: boolean | undefined;
   };
   event: {
@@ -331,6 +336,10 @@ export interface SalientStoryProposal {
   stakes: string;
   why: string;
   salienceAnchor: "paragon" | "notable_ties" | "line_breach" | "chaos_or_faction";
+  title?: string | undefined;
+  tags?: string[] | undefined;
+  factionIds?: number[] | undefined;
+  urgency?: "normal" | "high" | undefined;
 }
 
 export interface ResolvedTagMeeting {
@@ -520,6 +529,127 @@ export const TAG_MEETING_RULES: readonly TagMeetingRule[] = [
       lifeEventKind: "rival",
       lifeTextA: (b) => `Suffered heartbreak after a bitter falling-out with ${b.name}.`,
       lifeTextB: (a) => `Parted on bitter terms with ${a.name}.`,
+    },
+  },
+  {
+    id: "CIT_SMUGGLER_CRACKDOWN",
+    name: "Black-Market Smuggler Crackdown",
+    scale: "citizen",
+    isStateTransition: true,
+    actorA: {
+      requiresAny: ["#Watch", "#Watchman", "#Loyal"],
+      forbidden: ["#Smuggler", "#InCustody"],
+    },
+    actorB: {
+      requiresAll: ["#Smuggler"],
+      forbidden: ["#InCustody"],
+    },
+    envRequiresAny: ["#BlackMarketGrain"],
+    baseChance: 0.85,
+    cooldownTicks: 8,
+    mutations: {
+      addTagsB: ["#Wanted"],
+      ttlOverrides: { "#Wanted": 21 },
+      removeCellTags: ["#BlackMarketGrain"],
+      burgAdjust: { crime: -4, unrest: 3 },
+    },
+    event: {
+      type: "TAG_SMUGGLER_CRACKDOWN",
+      tier: "MAJOR",
+      summary: (a, b, env) =>
+        `⚖️ ${a.name} raided ${b.name}'s contraband grain ring in ${env.burgName || `Cell #${env.cellId}`}, shuttering the black market.`,
+    },
+  },
+  {
+    id: "CIT_BLACK_MARKET_GRAIN",
+    name: "Black-Market Grain Trade",
+    scale: "citizen",
+    actorA: {
+      requiresAny: ["#Smuggler", "#Opportunistic"],
+      forbidden: ["#Watch", "#Watchman", "#Loyal", "#InCustody"],
+    },
+    actorB: {
+      requiresAny: ["#Hungry", "#InDebt"],
+      forbidden: ["#Watch", "#Watchman", "#Loyal"],
+    },
+    envRequiresAny: ["#BlackMarketGrain"],
+    baseChance: 0.75,
+    cooldownTicks: 6,
+    mutations: {
+      addTagsA: ["#Wanted"],
+      ttlOverrides: { "#Wanted": 10 },
+      burgAdjust: { food: 18, wealth: -8, crime: 2, unrest: -1 },
+    },
+    event: {
+      type: "TAG_BLACK_MARKET_GRAIN",
+      tier: "MAJOR",
+      summary: (a, b, env) =>
+        `🌾 ${a.name} slipped contraband grain to ${b.name} in ${env.burgName || `Cell #${env.cellId}`}, easing hunger while draining town coffers.`,
+    },
+    proposalTemplate: {
+      question: (a, b, env) =>
+        `Who is backing ${a.name}'s black-market grain ring supplying ${b.name} in ${env.burgName || `Cell #${env.cellId}`}?`,
+      stakes: (_a, _b, env) =>
+        `If the syndicate goes unchecked, tax losses and contraband dependency will hollow out ${env.burgName || `Cell #${env.cellId}`}.`,
+      ruleCooldownTicks: 14,
+    },
+  },
+  {
+    id: "CIT_COMPROMISED_WATCH",
+    name: "Compromised Watch Look-Away",
+    scale: "citizen",
+    actorA: {
+      requiresAll: ["#Compromised"],
+      requiresAny: ["#Watch", "#Watchman", "#Loyal"],
+      forbidden: ["#InCustody"],
+    },
+    actorB: {
+      requiresAny: ["#Smuggler", "#Thief", "#Opportunistic"],
+      forbidden: ["#Watch", "#Watchman", "#InCustody"],
+    },
+    baseChance: 0.85,
+    cooldownTicks: 8,
+    mutations: {
+      burgAdjust: { crime: 3, wealth: -10 },
+    },
+    event: {
+      type: "TAG_COMPROMISED_WATCH",
+      tier: "MAJOR",
+      summary: (a, b, env) =>
+        `🪙 Compromised officer ${a.name} looked the other way for ${b.name} in ${env.burgName || `Cell #${env.cellId}`}, pocketing hush coin.`,
+    },
+  },
+  {
+    id: "CIT_DESECRATION_PANIC",
+    name: "Chaos Desecration Panic",
+    scale: "citizen",
+    actorA: {
+      requiresAny: ["#Shaken", "#Devout"],
+      forbidden: ["#InCustody"],
+    },
+    actorB: {
+      forbidden: ["#Shaken", "#InCustody"],
+    },
+    envRequiresAny: ["#ChaosDesecrated"],
+    baseChance: 0.85,
+    cooldownTicks: 6,
+    mutations: {
+      addTagsB: ["#Shaken"],
+      ttlOverrides: { "#Shaken": 7 },
+      burgAdjust: { unrest: 3 },
+    },
+    event: {
+      type: "TAG_DESECRATION_PANIC",
+      tier: "MAJOR",
+      summary: (a, b, env) =>
+        `🕯️ Panic over the Chaos-desecrated site spread from ${a.name} to ${b.name} in ${env.burgName || `Cell #${env.cellId}`}.`,
+    },
+    proposalTemplate: {
+      question: (a, _b, env) =>
+        `Who desecrated the sacred ground driving ${a.name}'s panic in ${env.burgName || `Cell #${env.cellId}`}?`,
+      stakes: (_a, _b, env) =>
+        `Unchecked cult panic could spark riots or vigilante purges across ${env.burgName || `Cell #${env.cellId}`}.`,
+      ruleCooldownTicks: 14,
     },
   },
   {
@@ -945,6 +1075,32 @@ export const TAG_MEETING_RULES: readonly TagMeetingRule[] = [
   // GLOBAL / MACRO ABSTRACT LOD
   // --------------------------------------------------------------------------
   {
+    id: "GLOB_BORDER_SKIRMISH",
+    name: "Verge-Bleed Border Skirmish",
+    scale: "global",
+    actorA: { requiresAny: ["#SpyRing", "#ChaosSurge", "#AtWar", "#PeaceTalks"] },
+    actorB: {},
+    envRequiresAny: ["#BorderSkirmish"],
+    baseChance: 0.8,
+    cooldownTicks: 6,
+    mutations: {
+      burgAdjust: { unrest: 4, wealth: -15 },
+    },
+    event: {
+      type: "TAG_BORDER_SKIRMISH",
+      tier: "MAJOR",
+      summary: (a, b, env) =>
+        `⚔️ Forces of ${a.name} and ${b.name} clashed along the Verge-warped border near ${env.burgName || `Cell #${env.cellId}`}.`,
+    },
+    proposalTemplate: {
+      question: (a, b, env) =>
+        `Will the Verge-warped border clash between ${a.name} and ${b.name} near ${env.burgName || `Cell #${env.cellId}`} escalate into open war?`,
+      stakes: (a, b) =>
+        `Continued skirmishing risks drawing ${a.name} and ${b.name} into full mobilization.`,
+      ruleCooldownTicks: 12,
+    },
+  },
+  {
     id: "GLOB_TREATY_ACCORD",
     name: "Diplomatic Treaty Accord",
     scale: "global",
@@ -1182,6 +1338,14 @@ export function resolveTagMeetings(
       const addA = withTagLifecycle(rule.mutations.addTagsA || [], env.tick);
       const addB = withTagLifecycle(rule.mutations.addTagsB || [], env.tick);
       const addCell = withTagLifecycle(rule.mutations.addCellTags || [], env.tick);
+      if (rule.mutations.ttlOverrides) {
+        for (const [tag, ttl] of Object.entries(rule.mutations.ttlOverrides)) {
+          const marker = formatExpiryMarker(tag, env.tick + ttl);
+          if ((rule.mutations.addTagsA || []).includes(tag) && !addA.includes(marker)) addA.push(marker);
+          if ((rule.mutations.addTagsB || []).includes(tag) && !addB.includes(marker)) addB.push(marker);
+          if ((rule.mutations.addCellTags || []).includes(tag) && !addCell.includes(marker)) addCell.push(marker);
+        }
+      }
 
       if (rule.cooldownTicks > 0) {
         if (first.kind !== "cell") {

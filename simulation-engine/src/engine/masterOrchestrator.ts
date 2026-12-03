@@ -1,7 +1,7 @@
 import { flushDirtyState, loadFullWorld } from "./core/dbSync.js";
 import { refreshBurgsInState } from "./macro/inMemoryDay/loadWorld.js";
 import { createDirtyTracker, reduce } from "./core/reduce.js";
-import { cultistRule, ecologyRule, economyRule, mandateRule, tagCollisionsRule, wardenRule } from "./core/rules.js";
+import { cultistRule, ecologyRule, economyRule, mandateRule, wardenRule } from "./core/rules.js";
 import {
     projectAutonomousDramaSnapshot,
     projectChaosFlowSnapshot,
@@ -12,8 +12,11 @@ import {
     projectGrindCanyonSnapshot,
     projectNpcRoutinesSnapshot,
     projectParagonsSnapshot,
+    projectTagCollisionsSnapshot,
     projectWeatherSnapshot,
 } from "./macro/inMemoryDay/projectors.js";
+import { persistTagCollisionExtras } from "./macro/tagCollisions/load.js";
+import { stepTagCollisions } from "./macro/tagCollisions/step.js";
 import { stepParagons } from "./macro/paragons/step.js";
 import pool from "../db/pool";
 import { loadCalendar } from "./macro/calendar/load.js";
@@ -363,9 +366,13 @@ async function runTick(): Promise<TickResult> {
             await runKernelStep('autonomousDrama', () =>
                 stepAutonomousDrama(projectAutonomousDramaSnapshot(kernelState, tick, loreDate)).deltas
             );
-            await runKernelStep('tagCollisions', () => {
+            await runKernelStep('tagCollisions', async () => {
                 const tagRng = mulberry32(hashSeed(`tagCollisions:${tick}`));
-                return tagCollisionsRule.run(kernelState, tagRng);
+                const out = stepTagCollisions(projectTagCollisionsSnapshot(kernelState, tick, loreDate), { random: tagRng });
+                if (out.proposals.length > 0 || out.linkUpdates.length > 0 || out.lifeEvents.length > 0) {
+                    await persistTagCollisionExtras(client, out, tick);
+                }
+                return out.deltas;
             });
             await step('threadClocks', async () => {
                 const clocks = await advanceThreadClocks(client, tick, loreDate);

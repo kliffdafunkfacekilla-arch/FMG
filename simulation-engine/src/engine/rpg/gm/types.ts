@@ -3,6 +3,7 @@
  * intent -> resolve -> narrate -> consequences.
  */
 import type { ClashStance, BrutalInjuryTier } from "../../combatResolutionEngine.js";
+import type { Delta } from "../../deltas/types.js";
 import type { EntityInjuryState } from "../../injuryEngine.js";
 import type { StatKey } from "../EquipmentRegistry.js";
 import type { TagInteractionResult, TaggedObject } from "../TagMatrixEngine.js";
@@ -150,6 +151,7 @@ export interface GmMechanicsResult {
   injuryPoints: number;
   detailedRollOutcome: any;
   tagResult?: TagInteractionResult | undefined;
+  tacticalMacroDeltas?: Delta[] | undefined;
   lootAwarded?: { gold: number; item?: string | undefined } | undefined;
   propLooted: boolean;
   xpGained: number;

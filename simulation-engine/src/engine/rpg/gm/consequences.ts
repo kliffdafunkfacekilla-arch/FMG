@@ -3,6 +3,8 @@
  * PostgreSQL simulation backfeed (A-E), and episodic GM memory storage.
  */
 import type { Pool } from "pg";
+import { flushStepDeltas } from "../../deltas/index.js";
+import type { Delta } from "../../deltas/types.js";
 import { resolveHeroShock, type EntityInjuryState } from "../../injuryEngine.js";
 import { writeBackNpcDeath, writeBackPropChange } from "../../micro/writeBack.js";
 import { recordAction, normalizeActionVerb } from "../../story/actions.js";
@@ -32,6 +34,7 @@ export async function applyTurnConsequences(params: {
   xpGained: number;
   initialSystemLog: string;
   playerInjuryState?: EntityInjuryState | undefined;
+  tacticalMacroDeltas?: Delta[] | undefined;
   rng?: (() => number) | undefined;
   onUpdateInjuryState?: ((next: EntityInjuryState) => void) | undefined;
 }): Promise<{
@@ -61,6 +64,7 @@ export async function applyTurnConsequences(params: {
     xpGained,
     initialSystemLog,
     playerInjuryState,
+    tacticalMacroDeltas,
     rng = Math.random,
     onUpdateInjuryState,
   } = params;
@@ -609,6 +613,9 @@ export async function applyTurnConsequences(params: {
   }
 
   // E. Write-back to DB events
+  if (tacticalMacroDeltas && tacticalMacroDeltas.length > 0) {
+    await flushStepDeltas(pool, "brutal_gm", stamp.tick, tacticalMacroDeltas);
+  }
   if (hit) {
     await pool.query(
       `INSERT INTO sim_events (tick, tier, lore_date, burg_id, faction_id, type, message)

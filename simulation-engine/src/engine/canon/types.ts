@@ -184,24 +184,44 @@ export type BurgTag =
   | `#${string}`;
 
 export type AgentTag =
+  | "#BorderSkirmish"
   | "#Brawling"
   | "#Celebrating"
+  | "#ChaosContagion"
+  | "#Compromised"
   | "#Courting"
   | "#Heartbroken"
+  | "#Hungry"
   | "#InDebt"
   | "#Kidnapped"
+  | "#Loyal"
   | "#Married"
+  | "#Opportunistic"
   | "#Pilgrimage"
   | "#RumorCarrier"
+  | "#Shaken"
+  | "#Smuggler"
   | "#StolenGoods"
   | "#Wanted"
+  | "#Watch"
   | `#${string}`;
 
 export type CellTag =
+  | "#AgriculturalCrisis"
+  | "#AncientWardDischarge"
+  | "#AwakenedSparkborn"
   | "#BarrenHarvest"
   | "#BindingLey"
   | "#Biohazardous"
   | "#BiomanticMutationZone"
+  | "#BlackMarketGrain"
+  | "#BorderSkirmish"
+  | "#BreachedVault"
+  | "#ChaosContagion"
+  | "#ChaosDesecrated"
+  | "#ChimericMonsters"
+  | "#Famine"
+  | `#Warped_${string}`
   | `#${string}`;
 
 export type CanonicalStaticTag = BurgTag | AgentTag | CellTag;

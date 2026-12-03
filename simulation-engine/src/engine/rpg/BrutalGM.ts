@@ -1055,6 +1055,7 @@ Return ONLY valid JSON matching this schema:
       xpGained: mech.xpGained,
       initialSystemLog: mech.systemLog,
       playerInjuryState: this.playerInjuryStates.get(playerId),
+      tacticalMacroDeltas: mech.tacticalMacroDeltas,
       rng: turnRng,
       onUpdateInjuryState: (next) => { this.playerInjuryStates.set(playerId, next); },
     });

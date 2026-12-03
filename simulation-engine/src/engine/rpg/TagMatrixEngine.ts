@@ -37,6 +37,7 @@ export interface TagInteractionResult {
   appliedTags: string[];
   removedTags: string[];
   destroyed: boolean;
+  matchedRuleIds?: string[] | undefined;
   cascades: Array<{
     targetId: string;
     effect: string;
@@ -693,6 +694,7 @@ export class TagMatrixEngine {
     const cascades: Array<{ targetId: string; effect: string; damage?: number }> = [];
     let totalDamage = 0;
     let status: "SUCCESS" | "PARTIAL" | "FAILED" | "RESISTED" = "SUCCESS";
+    const matchedRuleIds: string[] = [];
 
     logs.push(`[${actorName.toUpperCase()} INTENT]: ${verb} on ${target.name}`);
 
@@ -780,6 +782,7 @@ export class TagMatrixEngine {
       }
 
       matchedAnyRule = true;
+      matchedRuleIds.push(rule.id);
 
       // Apply tag removals
       if (rule.removeTags) {
@@ -841,6 +844,7 @@ export class TagMatrixEngine {
       appliedTags,
       removedTags,
       destroyed: target.isDestroyed,
+      matchedRuleIds,
       cascades
     };
   }
