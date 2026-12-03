@@ -12,9 +12,9 @@ export const GRANARY_DAYS = 100;
 /** Share of a feeder town's spare stores its city may draw in one day. */
 export const FEEDER_HAUL_SHARE = 0.25;
 
-/** Food a granary can spare: anything above eight days of its own needs. */
+/** Food a granary can spare: anything above 14 days of its own needs. */
 function granaryExcess(b: WorkingBurg): number {
-  return Math.max(0, (b.food || 0) - (econPop(b) || 100) * 8);
+  return Math.max(0, (b.food || 0) - (econPop(b) || 100) * 14);
 }
 
 /**
@@ -162,8 +162,17 @@ export function applyFoodAndTributeFlows(opts: {
         : burg.urbanTier === 2
           ? 0.15
           : 0.1;
-    const foodShipment = foodDelta > 0 ? Math.floor(foodDelta * shipRate) : 0;
-    const wealthShipment = wealthDelta > 0 ? Math.floor(wealthDelta * shipRate) : 0;
+    const foodFloor = Math.max(1, pop) * 14;
+    const postFood = (burg.food || 0) + foodDelta;
+    const spareFood = Math.max(0, postFood - foodFloor);
+    const foodShipment =
+      foodDelta > 0 && spareFood > 0 ? Math.min(spareFood, Math.floor(foodDelta * shipRate)) : 0;
+
+    const wealthFloor = 40;
+    const postWealth = (burg.wealth || 0) + wealthDelta;
+    const spareWealth = Math.max(0, postWealth - wealthFloor);
+    const wealthShipment =
+      wealthDelta > 0 && spareWealth > 0 ? Math.min(spareWealth, Math.floor(wealthDelta * shipRate)) : 0;
 
     if (foodShipment > 0 || wealthShipment > 0) {
       foodDelta -= foodShipment;
@@ -234,23 +243,27 @@ export function resolveStarvation(opts: {
 }
 
 /**
- * Applies 25-day granary spoilage (10% rot on excess) and 4% commercial wealth circulation caps.
+ * Applies granary capacity caps (minimal 1% natural rot above GRANARY_DAYS, plus 2% shock-driven
+ * spoilage when #FloodedTerrain, #Biohazardous, or #Warped_Flora is active) and 4% commercial reserves cap.
  */
 export function applyGranaryAndCirculationCaps(
   food: number,
   wealth: number,
   pop: number,
   /** Days of food the town's stores hold (buildings.ts storeDays); GRANARY_DAYS when granaries serve all. */
-  granaryDays: number = GRANARY_DAYS
+  granaryDays: number = GRANARY_DAYS,
+  hasShockSpoilage: boolean = false
 ): { newFood: number; newWealth: number } {
   let newFood = Math.floor(Math.max(0, food));
   let newWealth = Math.floor(Math.max(0, wealth));
 
-  // A granary holds a lean stretch's worth (Cropfade into Dimfreeze is 192 days of short harvests). At 25 days
-  // the summer surplus rotted before autumn, stores were empty by mid-winter and up to 185 towns starved.
+  if (hasShockSpoilage && newFood > 0) {
+    newFood -= Math.floor(newFood * 0.02);
+  }
+
   const maxGranary = Math.max(1200, pop * granaryDays);
   if (newFood > maxGranary) {
-    newFood -= Math.floor((newFood - maxGranary) * 0.1);
+    newFood -= Math.floor((newFood - maxGranary) * 0.01);
   }
 
   const maxCommercialReserves = Math.max(800, pop * 5);

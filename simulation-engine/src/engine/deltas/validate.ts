@@ -30,6 +30,7 @@ const KNOWN_KINDS = new Set<string>([
   "entity.die",
   "citizen.killOne",
   "paragon.die",
+  "paragon.appoint",
   "burg.militaryAdjust",
   "infrastructure.adjust",
   "regionalPlot.create",
@@ -417,6 +418,15 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
         const err = finiteOrReject([["paragonId", d.paragonId], ["diedTick", d.diedTick]]);
         if (err) structuralErrors.set(i, err);
         else paragonIds.add(d.paragonId);
+        break;
+      }
+      case "paragon.appoint": {
+        if (!d.title || !d.name) {
+          structuralErrors.set(i, "Missing title or name in paragon.appoint");
+        } else {
+          if (d.burgId !== undefined && d.burgId !== null && d.burgId > 0) burgIds.add(d.burgId);
+          if (d.factionId !== undefined && d.factionId !== null && d.factionId > 0) factionIds.add(d.factionId);
+        }
         break;
       }
       case "burg.militaryAdjust": {
@@ -1333,6 +1343,18 @@ export async function validateDeltas(deltas: Delta[], db: Db): Promise<ValidateR
       case "paragon.die":
         if (!validParagons.has(d.paragonId)) {
           rejected.push({ delta: d, reason: `Unknown paragonId ${d.paragonId}` });
+          break;
+        }
+        ok.push(d);
+        break;
+
+      case "paragon.appoint":
+        if (d.burgId !== undefined && d.burgId !== null && d.burgId > 0 && !validBurgs.has(d.burgId)) {
+          rejected.push({ delta: d, reason: `Unknown burgId ${d.burgId}` });
+          break;
+        }
+        if (d.factionId !== undefined && d.factionId !== null && d.factionId > 0 && !validFactions.has(d.factionId)) {
+          rejected.push({ delta: d, reason: `Unknown factionId ${d.factionId}` });
           break;
         }
         ok.push(d);

@@ -151,6 +151,7 @@ export interface BurgOperationsSnapshot {
   blockadedCellIds: number[];
   floodedCellIds: number[];
   droughtCellIds: number[];
+  banditCellIds?: number[] | undefined;
   infrastructure: Array<{ burgId: number; type: string; level: number }>;
   activeProjects: BurgActiveProjectSnap[];
   /** Factions now at war (sim_diplomacy), whose towns keep larger garrisons. */

@@ -1097,6 +1097,30 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
         }
         break;
       }
+      case "paragon.appoint": {
+        let nextId = d.paragonId;
+        if (nextId === undefined) {
+          let maxId = 0;
+          for (const k of m.paragons.keys()) if (k > maxId) maxId = k;
+          nextId = maxId + 1;
+        }
+        m.paragons.set(nextId, {
+          id: nextId,
+          burgId: d.burgId ?? null,
+          factionId: d.factionId ?? null,
+          outlawId: d.outlawId ?? null,
+          domain: d.domain ?? null,
+          title: d.title,
+          name: d.name,
+          traits: d.traits ?? [],
+          want: null,
+          flaw: null,
+          lineWontCross: null,
+          corruptionScore: Math.min(100, Math.max(0, Math.round(d.corruptionScore ?? 0))),
+        });
+        counts.sim_paragons = (counts.sim_paragons || 0) + 1;
+        break;
+      }
       case "paragon.setCorruption": {
         const p = m.paragons.get(d.paragonId);
         if (p) {

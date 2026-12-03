@@ -37,6 +37,85 @@ export const RECRUIT_BOUNTY = 15;
 /** How far (map units) a recruit will travel. */
 export const RECRUIT_REACH = 400;
 
+export type LaborSector = "food" | "resources" | "crafts" | "merchants" | "civic";
+
+export interface SectorWageInput {
+  foodStored: number;
+  foodProduced: number;
+  foodNeed: number;
+  health?: number | undefined;
+  crimeRate?: number | undefined;
+  unrest?: number | undefined;
+  wealth?: number | undefined;
+  inventory?: Record<string, number> | undefined;
+  hasProfitableTradeSpread?: boolean | undefined;
+  hasBanditActivity?: boolean | undefined;
+}
+
+const SECTOR_PROFESSIONS: Record<LaborSector, readonly string[]> = {
+  food: ["Farmer", "Fisherman", "Baker", "Miller"],
+  resources: ["Carpenter", "Stonemason", "Hedge Herbalist", "Apothecary Apprentice"],
+  crafts: ["Blacksmith", "Weaver", "Cobbler", "Tanner", "Potter", "Cooper", "Foundry Worker", "Armorer", "Bowyer"],
+  merchants: ["Merchant Trader", "Caravan Drover"],
+  civic: ["City Watchman", "Gate Sentry", "Town Scribe"],
+};
+
+/**
+ * 5-tier effective wage / demand evaluator across the necessity ladder:
+ * Food -> Essential Resources & Health -> Crafts & Smiths -> Merchants -> Civic & Watch.
+ */
+export function computeSectorWages(input: SectorWageInput): Record<LaborSector, number> {
+  const foodNeed = Math.max(1, input.foodNeed);
+  const foodSecure = input.foodStored >= foodNeed * 18 && input.foodProduced >= foodNeed * 1.15;
+  const health = input.health ?? 100;
+  const crimeRate = input.crimeRate ?? 0;
+  const unrest = input.unrest ?? 0;
+  const wealth = input.wealth ?? 100;
+  const inv = input.inventory || {};
+
+  // Tier 1 — Food
+  let foodWage = 40;
+  if (!foodSecure) {
+    foodWage = input.foodStored < foodNeed * 5 || input.foodProduced < foodNeed ? 210 : 145;
+  }
+
+  // Tier 2 — Essential Resources & Burg Health
+  const rawStock = (inv.wood || 0) + (inv.timber || 0) + (inv.ore || 0) + (inv.stone || 0);
+  let resourcesWage = 55;
+  if (foodSecure && (rawStock < 40 || health < 75)) {
+    resourcesWage = health < 55 ? 160 : 135;
+  }
+
+  // Tier 3 — Supporting Crafts & Smiths
+  const toolsStock = inv.tools || 0;
+  let craftsWage = 45;
+  if (foodSecure && rawStock >= 40) {
+    craftsWage = toolsStock < 15 ? 135 : 120;
+  }
+
+  // Tier 4 — Merchants & Logistics
+  const craftedGoods =
+    (inv.tools || 0) + (inv.cloth || 0) + (inv.garments || 0) + (inv.pottery || 0) + (inv.ale || 0);
+  const hasSurplus = input.foodStored > foodNeed * 18 || craftedGoods > 20;
+  const merchantsWage = hasSurplus && input.hasProfitableTradeSpread ? 140 : 35;
+
+  // Tier 5 — Civic & Security As-Needed
+  let civicWage = 45;
+  if ((crimeRate >= 35 || unrest >= 45 || input.hasBanditActivity) && wealth > 10) {
+    civicWage = crimeRate >= 65 || unrest >= 70 ? 155 : 125;
+  } else if ((!input.hasBanditActivity && crimeRate < 15 && unrest < 15) || wealth <= 0) {
+    civicWage = 20;
+  }
+
+  return {
+    food: foodWage,
+    resources: resourcesWage,
+    crafts: craftsWage,
+    merchants: merchantsWage,
+    civic: civicWage,
+  };
+}
+
 export interface LabourInput {
   /** Workers (12 people) by trade. */
   workforce: Map<string, { records: number }>;
@@ -49,6 +128,14 @@ export interface LabourInput {
   /** Food in the town's stores at the start of the day. */
   foodStored: number;
   underwater?: boolean;
+  health?: number | undefined;
+  crimeRate?: number | undefined;
+  unrest?: number | undefined;
+  wealth?: number | undefined;
+  inventory?: Record<string, number> | undefined;
+  hasProfitableTradeSpread?: boolean | undefined;
+  hasBanditActivity?: boolean | undefined;
+  citizenTraits?: readonly string[] | undefined;
 }
 
 export interface LabourPlan {
@@ -92,7 +179,97 @@ export function assessLabour(input: LabourInput): LabourPlan {
   // 2. Hunger.
   const hungry =
     input.foodNeed > 0 && input.foodProduced < input.foodNeed * FOOD_SECURE_SHARE && input.foodStored < input.foodNeed * HUNGER_STORE_DAYS;
-  if (vacancies === 0 && !hungry) return none;
+
+  const hasWageContext =
+    input.inventory !== undefined ||
+    input.health !== undefined ||
+    input.wealth !== undefined ||
+    input.hasProfitableTradeSpread !== undefined ||
+    input.hasBanditActivity !== undefined;
+
+  if (vacancies === 0 && !hungry) {
+    if (!hasWageContext) return none;
+    // 2b. Wage-driven tiered cohort migration (with 20% hysteresis margin)
+    const wages = computeSectorWages({
+      foodStored: input.foodStored,
+      foodProduced: input.foodProduced,
+      foodNeed: input.foodNeed,
+      health: input.health,
+      crimeRate: input.crimeRate,
+      unrest: input.unrest,
+      wealth: input.wealth,
+      inventory: input.inventory,
+      hasProfitableTradeSpread: input.hasProfitableTradeSpread,
+      hasBanditActivity: input.hasBanditActivity,
+    });
+    const traitSet = new Set(input.citizenTraits || []);
+    const biasedWages: Record<LaborSector, number> = { ...wages };
+    if (traitSet.has("#ArtisanTool") || traitSet.has("#Diligent")) biasedWages.crafts += 10;
+    if (traitSet.has("#Loyal") || traitSet.has("#Protective")) biasedWages.civic += 10;
+
+    const sectorsOrdered = (Object.keys(biasedWages) as LaborSector[]).sort(
+      (a, b) => biasedWages[b] - biasedWages[a]
+    );
+    const topSector = sectorsOrdered[0]!;
+    const topWage = biasedWages[topSector];
+
+    const targetTrade =
+      topSector === "food"
+        ? trades[0]!.trade
+        : topSector === "resources"
+          ? (input.health ?? 100) < 75
+            ? "Hedge Herbalist"
+            : "Carpenter"
+          : topSector === "crafts"
+            ? "Blacksmith"
+            : topSector === "merchants"
+              ? "Merchant Trader"
+              : "City Watchman";
+
+    const releaseCivic =
+      (!input.hasBanditActivity && (input.crimeRate ?? 0) < 15 && (input.unrest ?? 0) < 15) ||
+      (input.wealth ?? 100) <= 0;
+    let bestDonor: { trade: string; wage: number } | null = null;
+
+    for (const spareTrade of ["Disenfranchised Laborer", "Laborer", "Player"]) {
+      if (records(spareTrade) > KEEP_IN_TRADE && spareTrade !== targetTrade) {
+        bestDonor = { trade: spareTrade, wage: 25 };
+        break;
+      }
+    }
+
+    if (!bestDonor) {
+      for (const sec of (Object.keys(SECTOR_PROFESSIONS) as LaborSector[]).sort(
+        (a, b) => biasedWages[a] - biasedWages[b]
+      )) {
+        if (sec === topSector) continue;
+        if (sec === "civic" && !releaseCivic) continue;
+        for (const t of SECTOR_PROFESSIONS[sec]) {
+          if (t === targetTrade) continue;
+          if (KEPT_TRADES.has(t) && !(sec === "civic" && releaseCivic)) continue;
+          if (records(t) > KEEP_IN_TRADE) {
+            bestDonor = { trade: t, wage: biasedWages[sec] };
+            break;
+          }
+        }
+        if (bestDonor) break;
+      }
+    }
+
+    if (bestDonor && topWage >= bestDonor.wage * 1.2) {
+      const panicBoost =
+        topSector === "food" && input.foodStored < Math.max(1, input.foodNeed) * 7 ? 2 : 1;
+      const shiftWorkers = Math.min(panicBoost, Math.max(1, records(bestDonor.trade) - KEEP_IN_TRADE));
+      return {
+        neededTrade: targetTrade,
+        vacancies: 0,
+        hungry: false,
+        retrain: [{ from: bestDonor.trade, to: targetTrade, workers: shiftWorkers }],
+        unfilled: 0,
+      };
+    }
+    return none;
+  }
   // Vacancies go to the farm trade the farm is shortest of; hunger to the town's main food trade.
   const neededTrade = vacancies > 0 ? crewTrades[0]!.trade : trades[0]!.trade;
 

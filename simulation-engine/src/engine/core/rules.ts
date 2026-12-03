@@ -90,17 +90,19 @@ export const economyRule: NamedSimRule = {
       const pop = (b.popNull || 0) + (b.popAttuned || 0);
       if (pop <= 0) continue;
 
-      // Daily granary spoilage (2% of stored food above a 14-day reserve)
-      const reserve = Math.max(1, pop) * 14;
-      if (b.food > reserve) {
-        const spoilage = Math.floor((b.food - reserve) * 0.02);
-        if (spoilage > 0) {
-          deltas.push({ kind: "burg.adjust", burgId: b.burgId, food: -spoilage });
-        }
-      }
-
       const rawCellTags = state.mutable.cellTags.get(b.cellId);
       const visCell = rawCellTags ? new Set(visibleTags(Array.from(rawCellTags))) : new Set<string>();
+
+      // Shock-driven spoilage only when flood, biohazard, or warped flora is active
+      if (
+        b.food > 0 &&
+        (visCell.has("#FloodedTerrain") || visCell.has("#Biohazardous") || visCell.has("#Warped_Flora"))
+      ) {
+        const shockLoss = Math.floor(b.food * 0.03);
+        if (shockLoss > 0) {
+          deltas.push({ kind: "burg.adjust", burgId: b.burgId, food: -shockLoss });
+        }
+      }
       const acuteScarcity =
         b.food < Math.max(1, pop) * 3 ||
         b.food < FAMINE_FOOD_THRESHOLD ||

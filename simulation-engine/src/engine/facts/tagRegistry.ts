@@ -55,6 +55,7 @@ export const DERIVED_TAGS: readonly string[] = [
   "#Baker",
   "#BakeryOven",
   "#Bandit",
+  "#BanditActivity",
   "#Barbed",
   "#BarrenHarvest",
   "#BarrowKeeper",

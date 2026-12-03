@@ -277,6 +277,7 @@ export function stepBurgOperations(
   const blockadedCellSet = new Set<number>(snap.blockadedCellIds);
   const floodedCellSet = new Set<number>(snap.floodedCellIds);
   const droughtCellSet = new Set<number>(snap.droughtCellIds);
+  const banditCellSet = new Set<number>(snap.banditCellIds || []);
   const occTraitsByFactionId = new Map<number, unknown>(snap.occupierTraitsByFactionEntries);
 
   const burgInfraMap = new Map<number, Map<string, number>>();
@@ -434,6 +435,7 @@ export function stepBurgOperations(
       biome: burg.cellBiome ?? burg.biome ?? 0,
       toolBoost: kb.tools,
       worksBoost: kb.works,
+      isTradeBlockaded: blockadedCellSet.has(burg.cellId),
     });
     // Hand gathering drains the wild: the town cell's plants and prey, and the nearest sea's fish.
     const addDrain = (m: Map<number, number>, cellId: number | null | undefined, v: number) => {
@@ -492,15 +494,25 @@ export function stepBurgOperations(
       }
     }
 
-    // Fill the farms' crews and, in a hungry town, its food trades (labour.ts).
+    // Fill the farms' crews and allocate workers across the 5-tier wage ladder (labour.ts).
+    const foodNeedToday = econPop(burg) + soldierCount(military) * 1.2;
     const labour = assessLabour({
       workforce: burg.workforce,
       infra: bInfra,
       primarySlots,
       foodProduced: primaryRes.foodProduced,
-      foodNeed: econPop(burg) + soldierCount(military) * 1.2,
+      foodNeed: foodNeedToday,
       foodStored: burg.food || 0,
       underwater: burg.settlementType === "UNDERSEA",
+      health: burg.health ?? 100,
+      crimeRate: burg.crimeRate ?? 0,
+      unrest: burg.unrest ?? 0,
+      wealth: burg.wealth ?? 0,
+      inventory,
+      hasProfitableTradeSpread:
+        !isTradeBlockaded &&
+        ((burg.food || 0) > foodNeedToday * 18 || craftedCount > 20),
+      hasBanditActivity: banditCellSet.has(burg.cellId),
     });
     for (const r of labour.retrain) {
       cohortRetrainReqs.push({ burgId: burg.burgId, from: r.from, to: r.to, people: r.workers * WORKER_SIZE });
@@ -792,7 +804,8 @@ export function stepBurgOperations(
       (burg.food || 0) + foodFlowRes.foodDelta,
       upgradeRes.newWealth,
       econPop({ popNull: burg.origPopNull, popAttuned: burg.popAttuned }),
-      civic.granaryDays
+      civic.granaryDays,
+      floodedCellSet.has(burg.cellId)
     );
     let newFood = capped.newFood;
     const newWealth = capped.newWealth;

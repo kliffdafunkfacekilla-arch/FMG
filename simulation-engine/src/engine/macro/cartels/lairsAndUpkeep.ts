@@ -1,3 +1,4 @@
+import { formatExpiryMarker } from "../../facts/tagRegistry.js";
 import {
   pickShuffled,
   type CartelRunContext,
@@ -140,6 +141,13 @@ export function stepLairOperationsAndMilitiaBusts(
         if (curCount > 0) ctx.lairCountByFaction.set(lair.factionId, curCount - 1);
       } else {
         deltas.push({ kind: "fringeLair.update", lairId: lair.id, heat: 10 });
+        if (lair.cellId > 0) {
+          deltas.push({
+            kind: "tags.add",
+            target: { kind: "cell", cellId: lair.cellId, zLayer: 0 },
+            tags: ["#BanditActivity", formatExpiryMarker("#BanditActivity", snap.tick + 7)],
+          });
+        }
         deltas.push({
           kind: "event.log",
           tick: snap.tick,
@@ -152,6 +160,13 @@ export function stepLairOperationsAndMilitiaBusts(
       }
     } else {
       deltas.push({ kind: "fringeLair.update", lairId: lair.id, heat: currentHeat });
+      if (currentHeat >= 40 && lair.cellId > 0) {
+        deltas.push({
+          kind: "tags.add",
+          target: { kind: "cell", cellId: lair.cellId, zLayer: 0 },
+          tags: ["#BanditActivity", formatExpiryMarker("#BanditActivity", snap.tick + 7)],
+        });
+      }
     }
   }
 }

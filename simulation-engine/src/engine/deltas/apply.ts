@@ -25,6 +25,7 @@ export const KERNEL_KINDS = new Set<string>([
   "factionUnit.update",
   "diplomacy.upsert",
   "paragon.die",
+  "paragon.appoint",
   "paragon.setCorruption",
   "outlawFaction.adjust",
   "fringeLair.update",
@@ -116,6 +117,7 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
   const entityDeaths: Array<{ ref: string; diedTick: number }> = [];
   const citizenKillOnes: Array<Extract<Delta, { kind: "citizen.killOne" }>> = [];
   const paragonDies: Array<Extract<Delta, { kind: "paragon.die" }>> = [];
+  const paragonAppoints: Array<Extract<Delta, { kind: "paragon.appoint" }>> = [];
   const burgMilAdjusts: Array<Extract<Delta, { kind: "burg.militaryAdjust" }>> = [];
   const infraAdjusts: Array<Extract<Delta, { kind: "infrastructure.adjust" }>> = [];
   const plotCreates: Array<Extract<Delta, { kind: "regionalPlot.create" }>> = [];
@@ -288,6 +290,9 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
       case "paragon.die":
         paragonDies.push(d);
         entityDeaths.push({ ref: `paragon:${d.paragonId}`, diedTick: d.diedTick });
+        break;
+      case "paragon.appoint":
+        paragonAppoints.push(d);
         break;
       case "burg.militaryAdjust":
         burgMilAdjusts.push(d);
@@ -1244,11 +1249,27 @@ export async function applyDeltas(deltas: Delta[], db: Db): Promise<Record<strin
     }
   }
 
-  // 13. paragon.die
+  // 13. paragon.die & paragon.appoint
   if (paragonDies.length > 0) {
     const pids = Array.from(new Set(paragonDies.map((p) => p.paragonId))).sort((a, b) => a - b);
     const res = await db.query(`DELETE FROM sim_paragons WHERE id = ANY($1::int[])`, [pids]);
     counts.sim_paragons = (counts.sim_paragons || 0) + (res.rowCount || 0);
+  }
+  for (const p of paragonAppoints) {
+    await db.query(
+      `INSERT INTO sim_paragons (burg_id, faction_id, outlaw_id, title, name, traits, corruption_score)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
+      [
+        p.burgId ?? null,
+        p.factionId ?? null,
+        p.outlawId ?? null,
+        p.title,
+        p.name,
+        JSON.stringify(p.traits ?? []),
+        Math.min(100, Math.max(0, Math.round(p.corruptionScore ?? 0))),
+      ]
+    );
+    counts.sim_paragons = (counts.sim_paragons || 0) + 1;
   }
 
   // 14. burg.militaryAdjust (military_forces is TEXT storing JSON; older garrisons hold fractional counts, so the

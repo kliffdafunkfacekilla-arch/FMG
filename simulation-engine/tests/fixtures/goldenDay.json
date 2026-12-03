@@ -3,15 +3,15 @@
   "startTick": 1,
   "targetTick": 2,
   "note": "daily cadence + 6-pillar governance",
-  "recordedAt": "2026-12-03T13:02:36.465Z",
+  "recordedAt": "2026-12-03T23:37:38.583Z",
   "fingerprint": {
-    "burgs": "b9ac913532c0ba643d545e28ace06cb7",
-    "cells": "80d39bd0b6609c4215a6a7988f507340",
-    "agents": "70990a804b263f09cc66463ff6161cc6",
-    "people": "db956897642d0db0d46670d425e81426",
-    "events": "5079d6fda69fab2ceef549541bd07a1c",
-    "shipments": "594f0d28c7ec8521cdbca1d48523ac6e",
-    "cohorts": "1042c26781ff72f4fb4ca90e101fe411",
+    "burgs": "7f06810e30948a738414b97dd93d0bba",
+    "cells": "3df62aa1cfea6e944d2c4828085ba0c9",
+    "agents": "845b44342fc773f973b2ad8517cca259",
+    "people": "504eb2933a7f783cef34b0cb1bf3b812",
+    "events": "173e9e6aeee10803772ae29a2c215c7a",
+    "shipments": "93db85cf5ff7fa64f3a6b14c17f5ba26",
+    "cohorts": "4247a941ac4ef613d7b026de6d52f4dc",
     "scheduled": ""
   }
 }

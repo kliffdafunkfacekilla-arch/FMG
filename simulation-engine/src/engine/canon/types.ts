@@ -210,6 +210,7 @@ export type CellTag =
   | "#AgriculturalCrisis"
   | "#AncientWardDischarge"
   | "#AwakenedSparkborn"
+  | "#BanditActivity"
   | "#BarrenHarvest"
   | "#BindingLey"
   | "#Biohazardous"

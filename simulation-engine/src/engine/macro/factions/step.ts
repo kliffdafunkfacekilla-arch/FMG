@@ -45,7 +45,10 @@ import {
   type FactionState,
   type PureFactionAction,
 } from "./actions.js";
-import { evaluateDailyFactionGovernance } from "./governance.js";
+import {
+  evaluateDailyFactionGovernance,
+  evaluateParagonSuccessionAndControl,
+} from "./governance.js";
 import { scaled } from "../../canon/scale.js";
 
 export interface FactionFinanceResult {
@@ -352,6 +355,34 @@ export function stepFactionPlanning(
     });
     const newTreasury = finance.newTreasury;
     const netIncome = finance.netRevenue - finance.totalUpkeep;
+
+    if (!finance.insolvent && newTreasury < 80 && netIncome < 0 && myUnits.length > 0 && activeWarsList.length === 0) {
+      const largestUnit = [...myUnits].sort(
+        (a, b) => (liveUnitCount.get(Number(b.id)) ?? 0) - (liveUnitCount.get(Number(a.id)) ?? 0)
+      )[0];
+      if (largestUnit) {
+        const curCnt = liveUnitCount.get(Number(largestUnit.id)) ?? 0;
+        const trim = Math.max(12, Math.floor(curCnt * 0.25));
+        const nextCnt = Math.max(0, curCnt - trim);
+        const actualTrim = curCnt - nextCnt;
+        if (actualTrim > 0) {
+          setUnit(largestUnit, nextCnt);
+          const at = Number(largestUnit.location_cell_id) || Number(myBurgs[0]?.cell_id) || null;
+          deltas.push({
+            kind: "armyOrder.create",
+            factionId: fId,
+            burgId: null,
+            cellId: at,
+            orderKind: "DISBAND",
+            unitKind: null,
+            people: actualTrim,
+            status: "PENDING",
+            daysLeft: 0,
+            tick: snap.tick,
+          });
+        }
+      }
+    }
 
     if (finance.insolvent && myUnits.length > 0) {
       const desertRate = Math.min(0.5, 0.15 + finance.deficit / Math.max(100, finance.totalUpkeep * 2));
@@ -691,8 +722,15 @@ export function stepFactionPlanning(
 
     if (scoredActions.length > 0) {
       scoredActions.sort((a, b) => b.score - a.score);
-      const chosen = scoredActions[0]!;
+      const curTreas = liveTreasury.get(fId) ?? state.treasury;
+      const isLowPeaceTreasury = curTreas < 120 && state.activeWars.length === 0;
+      const DEFENSIVE_ACTIONS = new Set(["FORTIFY_BORDERS", "DIPLOMATIC_OVERTURE", "TRADE_CHARTER"]);
+      const chosen = isLowPeaceTreasury
+        ? scoredActions.find((s) => DEFENSIVE_ACTIONS.has(s.action.id))
+        : scoredActions[0];
+      if (!chosen) continue;
       const res = chosen.action.plan(state, actionCtx, chosen.reasoning);
+      if (isLowPeaceTreasury && (res.treasuryDelta ?? 0) < 0) continue;
 
       if (res.treasuryDelta) {
         const curT = liveTreasury.get(fId) ?? 0;
@@ -1075,6 +1113,39 @@ export function stepFactionPlanning(
       rng: random,
     });
     deltas.push(...govDeltas);
+
+    const burgIdSet = new Set(fBurgs.map((b) => b.burgId));
+    const localBurgParagons = snap.paragons
+      .filter((p) => p.burg_id != null && burgIdSet.has(Number(p.burg_id)))
+      .map((p) => ({
+        id: Number(p.id),
+        burgId: Number(p.burg_id),
+        factionId: p.faction_id != null ? Number(p.faction_id) : null,
+        outlawId: p.outlaw_id != null ? Number(p.outlaw_id) : null,
+        domain: p.domain != null ? String(p.domain) : null,
+        title: String(p.title || ""),
+        name: String(p.name || ""),
+        traits: p.traits,
+        want: p.want != null ? String(p.want) : null,
+        flaw: p.flaw != null ? String(p.flaw) : null,
+        lineWontCross: p.line_wont_cross != null ? String(p.line_wont_cross) : null,
+        corruptionScore: Number(p.corruption_score ?? 0),
+      }));
+    const successionDeltas = evaluateParagonSuccessionAndControl({
+      tick: snap.tick,
+      loreDate: snap.loreDate,
+      faction: {
+        id: fId,
+        name: String(f.name || `Faction ${fId}`),
+        cultureId: f.culture_id != null ? Number(f.culture_id) : null,
+        treasury: liveTreasury.get(fId) ?? Number(f.treasury ?? 0),
+        fiscalEconomy: fiscalByFaction.get(fId) ?? f.fiscal_economy ?? {},
+      },
+      factionParagons: fParagons,
+      burgs: fBurgs,
+      burgParagons: localBurgParagons,
+    });
+    deltas.push(...successionDeltas);
   }
 
   for (const ev of events) {

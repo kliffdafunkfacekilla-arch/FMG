@@ -153,6 +153,7 @@ export async function prepareAndLoadBurgOperations(
   const blockadedCellIds: number[] = [];
   const floodedCellIds: number[] = [];
   const droughtCellIds: number[] = [];
+  const banditCellIds: number[] = [];
   for (const [cellId, tags] of await loadCellTagMap(client)) {
     if (tags.some((t: string) => t.includes("Blockade") || t.includes("Embargo"))) {
       blockadedCellIds.push(cellId);
@@ -163,10 +164,14 @@ export async function prepareAndLoadBurgOperations(
     if (tags.some((t: string) => t.includes("DroughtStricken"))) {
       droughtCellIds.push(cellId);
     }
+    if (tags.some((t: string) => t === "#BanditActivity")) {
+      banditCellIds.push(cellId);
+    }
   }
   blockadedCellIds.sort((a, b) => a - b);
   floodedCellIds.sort((a, b) => a - b);
   droughtCellIds.sort((a, b) => a - b);
+  banditCellIds.sort((a, b) => a - b);
 
   const infraRes = await client.query(
     `SELECT burg_id, type, level FROM sim_infrastructure ORDER BY burg_id ASC, type ASC`
@@ -295,6 +300,7 @@ export async function prepareAndLoadBurgOperations(
     blockadedCellIds,
     floodedCellIds,
     droughtCellIds,
+    banditCellIds,
     infrastructure,
     activeProjects,
     factionKnowledge: await loadFactionKnowledge(client),

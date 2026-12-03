@@ -308,6 +308,18 @@ export type Delta =
       cause?: string | undefined;
     }
   | {
+      kind: "paragon.appoint";
+      paragonId?: number | undefined;
+      burgId?: number | null | undefined;
+      factionId?: number | null | undefined;
+      outlawId?: number | null | undefined;
+      domain?: string | null | undefined;
+      title: string;
+      name: string;
+      traits?: unknown;
+      corruptionScore?: number | undefined;
+    }
+  | {
       kind: "burg.militaryAdjust";
       burgId: number;
       unitType: string;

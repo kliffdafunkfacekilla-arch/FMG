@@ -12,7 +12,14 @@ import { CHAOS_MUTATIONS, computeChaosFlowState as computeAgentChaosFlowState, l
 import { DRAGON_DOMAINS } from "../../src/engine/agents/grindCanyonAgent.js";
 import { DRAGON_PRISONS as STORY_PRISONS } from "../../src/engine/rpg/WhatElseStoryEngine.js";
 import { buildWorldTagEncounterHooks } from "../../src/engine/rpg/gm/worldTagContext.js";
-import { evaluateDailyFactionGovernance } from "../../src/engine/macro/factions/governance.js";
+import {
+  evaluateDailyFactionGovernance,
+  evaluateParagonSuccessionAndControl,
+} from "../../src/engine/macro/factions/governance.js";
+import { runPrimaryProduction } from "../../src/engine/macro/burgOperations/production.js";
+import { selectMerchantArbitrageTarget, stepMerchantArbitrage } from "../../src/engine/macro/market/arbitrage.js";
+import { assessLabour, computeSectorWages } from "../../src/engine/macro/burgOperations/labour.js";
+import { applyFoodAndTributeFlows } from "../../src/engine/macro/burgOperations/food.js";
 import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../../src/engine/facts/facts.js";
 import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag, visibleTags } from "../../src/engine/facts/tagRegistry.js";
 import { TAG_MEETING_RULES, validateTagMeetingRules } from "../../src/engine/tags/tagInteractionEngine.js";
@@ -3975,17 +3982,350 @@ function testReaperUnit() {
       });
       assert.ok(!cooledDeltas.some((d) => d.kind === "burg.adjust" && (d.unrest ?? 0) < 0), "Civil relief must respect @cd:GOV_CIVIL cooldown");
 
-      // 3. economyRule applies 2% daily spoilage on food above 14-day reserve
+      // 3. economyRule preserves healthy granary stores and applies shock spoilage only on #FloodedTerrain
       const granaryWorld = new TestWorld()
         .withTick(5)
         .withCell(603)
-        .withBurg(1, 603, { name: "GranaryTown", food: 1140, wealth: 500, unrest: 5, crimeRate: 5, popNull: 10, popAttuned: 0 })
+        .withBurg(1, 603, { name: "GranaryTown", food: 1000, wealth: 500, unrest: 5, crimeRate: 5, popNull: 10, popAttuned: 0 })
         .build();
-      // pop=10 -> 14-day reserve = 140 -> excess = 1000 -> 2% spoilage = 20
-      const econDeltas = economyRule.run(granaryWorld, createSeededRng(5));
-      const spoilDelta = econDeltas.find((d) => d.kind === "burg.adjust" && d.burgId === 1 && (d.food ?? 0) < 0);
-      assert.ok(spoilDelta && spoilDelta.kind === "burg.adjust", "Expected granary spoilage burg.adjust delta");
-      assert.equal(spoilDelta.food, -20);
+      const econCalm = economyRule.run(granaryWorld, createSeededRng(5));
+      assert.ok(!econCalm.some((d) => d.kind === "burg.adjust" && (d.food ?? 0) < 0), "Healthy granary must not suffer artificial spoilage");
+
+      const floodedWorld = new TestWorld()
+        .withTick(5)
+        .withCell(604)
+        .withBurg(1, 604, { name: "FloodedTown", food: 1000, wealth: 500, unrest: 5, crimeRate: 5, popNull: 10, popAttuned: 0 })
+        .withCellTag(604, "#FloodedTerrain")
+        .build();
+      const econFlood = economyRule.run(floodedWorld, createSeededRng(5));
+      const shockSpoil = econFlood.find((d) => d.kind === "burg.adjust" && d.burgId === 1 && (d.food ?? 0) < 0);
+      assert.ok(shockSpoil && shockSpoil.kind === "burg.adjust" && shockSpoil.food === -30, "Expected 3% shock spoilage on #FloodedTerrain");
+
+      // 4. Small Tier-2 burg (pop 400, low crime) produces sustainable survival + modest surplus and stays solvent
+      const smallBurgRes = runPrimaryProduction({
+        burg: {
+          burgId: 10,
+          name: "SmallVale",
+          cellId: 605,
+          factionId: 1,
+          occupierFactionId: null,
+          upstreamBurgId: null,
+          isCapital: false,
+          urbanTier: 2,
+          popNull: 400,
+          popAttuned: 0,
+          origPopNull: 400,
+          food: 800,
+          wealth: 100,
+          unrest: 5,
+          health: 95,
+          crimeRate: 5,
+          x: 0,
+          y: 0,
+          currentTemp: 15,
+          cellFlux: 10,
+          riverId: 0,
+          riverDischarge: 0,
+          inventory: {},
+          militaryForces: {},
+          workforce: new Map(),
+          settlementType: "TOWN",
+          walls: false,
+          citadel: false,
+          port: false,
+          temple: false,
+          shanty: false,
+          plaza: false,
+        } as any,
+        profMap: new Map([
+          ["Farmer", { records: 10, people: 120 }],
+          ["Baker", { records: 2, people: 24 }],
+        ]),
+        bInfra: new Map([["FARM", 3]]),
+        primarySlots: [{ goodId: 9, key: "grain", share: 1 }],
+        workEfficiency: 1,
+        foodWorkEfficiency: 1,
+        currentSeason: "Greenspan",
+        winterResilience: 0,
+        isFlooded: false,
+        isDrought: false,
+        wCivil: 20,
+        wSec: 10,
+        craftedCount: 12,
+        inventory: {},
+        stocks: { plants: 60, prey: 50 },
+        biome: 4,
+      });
+      assert.ok(smallBurgRes.foodProduced >= 380 && smallBurgRes.foodProduced <= 900, `Expected sustainable food output for pop 400, got ${smallBurgRes.foodProduced}`);
+      assert.ok(smallBurgRes.wealthDelta >= 0, `Small Tier-2 burg must stay solvent (wealthDelta >= 0), got ${smallBurgRes.wealthDelta}`);
+    });
+
+    it("selectMerchantArbitrageTarget and stepMerchantArbitrage trade with bounded local horizon (1-2 hops only)", () => {
+      const origin = {
+        burgId: 1,
+        name: "GrainVale",
+        cellId: 701,
+        pop: 100,
+        food: 2500, // 25 days reserve -> cheap (~0.55)
+        wealth: 300,
+        hasMerchant: true,
+        tags: [],
+      };
+      const connectedDeficit = {
+        burgId: 2,
+        name: "HungryCrossing",
+        cellId: 702,
+        pop: 100,
+        food: 150, // 1.5 days reserve -> expensive (~2.22 + 0.8 #Famine = 3.02)
+        wealth: 500,
+        hasMerchant: false,
+        tags: ["#Famine"],
+      };
+      const distantOutOfHorizon = {
+        burgId: 3,
+        name: "FarDistantPeak",
+        cellId: 703,
+        pop: 100,
+        food: 0, // even more desperate, but 4 hops away (outside local 1-2 hop horizon)
+        wealth: 900,
+        hasMerchant: false,
+        tags: ["#Famine"],
+      };
+
+      const target = selectMerchantArbitrageTarget({
+        origin,
+        neighbors: [
+          { burg: connectedDeficit, hops: 1 },
+          { burg: distantOutOfHorizon, hops: 4 },
+        ],
+      });
+      assert.ok(target, "Expected arbitrage target within 1-2 hops");
+      assert.equal(target.destBurgId, 2, "Must ignore distant 4-hop burg outside local horizon");
+      assert.ok(target.expectedProfit > 0);
+
+      // Step 1: dispatch physical cargo from origin
+      const connectionsByBurg = new Map([[1, [{ burg: connectedDeficit, hops: 1 }]]]);
+      const tick1 = stepMerchantArbitrage({
+        burgs: [origin, connectedDeficit, distantOutOfHorizon],
+        connectionsByBurg,
+        activeShipments: [],
+      });
+      assert.equal(tick1.newShipments.length, 1);
+      assert.ok(tick1.deltas.some((d) => d.kind === "burg.adjust" && d.burgId === 1 && (d.food ?? 0) < 0 && (d.wealth ?? 0) > 0));
+
+      // Step 2: arrive at destination (hops=1 -> remainingTicks reaches 0)
+      const tick2 = stepMerchantArbitrage({
+        burgs: [origin, connectedDeficit, distantOutOfHorizon],
+        connectionsByBurg: new Map(),
+        activeShipments: tick1.activeShipments,
+      });
+      assert.equal(tick2.activeShipments.length, 0);
+      assert.ok(tick2.deltas.some((d) => d.kind === "burg.adjust" && d.burgId === 2 && (d.food ?? 0) > 0 && (d.wealth ?? 0) < 0));
+      assert.ok(tick2.deltas.some((d) => d.kind === "burg.adjust" && d.burgId === 1 && (d.wealth ?? 0) > 0));
+    });
+
+    it("wage-driven tiered labor allocation shifts workers from Food -> Crafts -> Merchants along the necessity ladder", () => {
+      // 1. Food scarcity: Tier-1 food wage leads and shifts spare laborers into Farmer
+      const scarceWages = computeSectorWages({
+        foodStored: 200,
+        foodProduced: 80,
+        foodNeed: 100,
+        health: 95,
+        crimeRate: 5,
+        unrest: 5,
+        wealth: 200,
+      });
+      assert.ok(scarceWages.food > scarceWages.crafts && scarceWages.food > scarceWages.merchants);
+
+      const scarcePlan = assessLabour({
+        workforce: new Map([
+          ["Farmer", { records: 5 }],
+          ["Disenfranchised Laborer", { records: 4 }],
+        ]),
+        infra: new Map([["FARM", 2]]),
+        primarySlots: [{ goodId: 9, share: 1 }],
+        foodProduced: 80,
+        foodNeed: 100,
+        foodStored: 200,
+      });
+      assert.equal(scarcePlan.neededTrade, "Farmer");
+      assert.ok(scarcePlan.retrain.some((r) => r.from === "Disenfranchised Laborer" && r.to === "Farmer"));
+
+      // 2. Food & raw materials stocked (no trade spread): Tier-3 Crafts/Smiths lead
+      const craftPlan = assessLabour({
+        workforce: new Map([
+          ["Farmer", { records: 8 }],
+          ["Disenfranchised Laborer", { records: 3 }],
+        ]),
+        infra: new Map([["FARM", 2]]),
+        primarySlots: [{ goodId: 9, share: 1 }],
+        foodProduced: 130,
+        foodNeed: 100,
+        foodStored: 1900,
+        inventory: { wood: 50, tools: 5 },
+        hasProfitableTradeSpread: false,
+      });
+      assert.equal(craftPlan.neededTrade, "Blacksmith");
+      assert.deepEqual(craftPlan.retrain, [{ from: "Disenfranchised Laborer", to: "Blacksmith", workers: 1 }]);
+
+      // 3. Large surplus + profitable local trade spread: Tier-4 Merchants lead
+      const merchantPlan = assessLabour({
+        workforce: new Map([
+          ["Farmer", { records: 8 }],
+          ["Disenfranchised Laborer", { records: 3 }],
+        ]),
+        infra: new Map([["FARM", 2]]),
+        primarySlots: [{ goodId: 9, share: 1 }],
+        foodProduced: 130,
+        foodNeed: 100,
+        foodStored: 2200,
+        inventory: { wood: 50, tools: 30 },
+        hasProfitableTradeSpread: true,
+      });
+      assert.equal(merchantPlan.neededTrade, "Merchant Trader");
+      assert.deepEqual(merchantPlan.retrain, [{ from: "Disenfranchised Laborer", to: "Merchant Trader", workers: 1 }]);
+
+      // 4. #BanditActivity triggers Tier-5 Watch wages
+      const banditWages = computeSectorWages({
+        foodStored: 2000,
+        foodProduced: 130,
+        foodNeed: 100,
+        health: 95,
+        crimeRate: 10,
+        unrest: 10,
+        wealth: 100,
+        hasBanditActivity: true,
+      });
+      assert.equal(banditWages.civic, 125);
+    });
+
+    it("protects satellite feeder reserves (14-day food floor & wealth > 40) and aligns Metaphysical governance with ChaosFlow tags", () => {
+      // 1. Satellite feeder with food <= pop * 14 and wealth <= 40 withholds tribute
+      const incoming = new Map<number, { food: number; wealth: number }>();
+      const satRes = applyFoodAndTributeFlows({
+        burg: {
+          burgId: 1301,
+          name: "West Grange",
+          cellId: 801,
+          factionId: 1,
+          occupierFactionId: null,
+          upstreamBurgId: 1,
+          parentBurgId: 1,
+          isCapital: false,
+          urbanTier: 1,
+          popNull: 48,
+          popAttuned: 0,
+          origPopNull: 48,
+          food: 200, // econPop=24 -> 14d floor = 336 -> below floor!
+          wealth: 30, // below 40 floor!
+          unrest: 5,
+          health: 95,
+          crimeRate: 0,
+          x: 0,
+          y: 0,
+          currentTemp: 15,
+          cellFlux: 10,
+          riverId: 0,
+          riverDischarge: 0,
+          inventory: {},
+          militaryForces: {},
+          workforce: new Map(),
+          settlementType: "FARMLAND",
+          walls: false,
+          citadel: false,
+          port: false,
+          temple: false,
+          shanty: false,
+          plaza: false,
+        } as any,
+        workingBurgs: [],
+        factionId: 1,
+        isTradeBlockaded: false,
+        incomingTributes: incoming,
+        foodProduced: 40,
+        wealthDelta: 8,
+        military: {},
+      });
+      assert.equal(incoming.size, 0, "Satellite below 14d food floor and 40 wealth floor must withhold tribute");
+      assert.equal(satRes.wealthDelta, 8);
+
+      // 2. Metaphysical governance responds to #ChaosFlowShores / #BiomanticMutationZone when treasury >= 100
+      const chaosWorld = new TestWorld()
+        .withTick(20)
+        .withFaction(1, "VergeWatch", { treasury: 150 })
+        .withCell(802, { factionId: 1 })
+        .withBurg(1, 802, { name: "LeyEdge", food: 500, wealth: 200, unrest: 10, crimeRate: 5, popNull: 24, popAttuned: 0 })
+        .withCellTag(802, "#ChaosFlowShores")
+        .withCellTag(802, "#BiomanticMutationZone")
+        .build();
+
+      const govDeltas = evaluateDailyFactionGovernance({
+        tick: 20,
+        loreDate: "Nexar 20, Year 1",
+        faction: chaosWorld.mutable.factions.get(1)!,
+        paragons: [],
+        burgs: [chaosWorld.mutable.burgs.get(1)!],
+        cellTagsByCellId: new Map([[802, ["#ChaosFlowShores", "#BiomanticMutationZone"]]]),
+        diplomacy: [],
+        rng: createSeededRng(20),
+      });
+      assert.ok(govDeltas.some((d) => d.kind === "event.log" && d.type === "GOV_METAPHYSICAL_WARD"));
+      assert.ok(govDeltas.some((d) => d.kind === "faction.update" && d.treasuryDelta === -15));
+    });
+
+    it("Pack B: appoints vacant sovereign/counselor paragons, dismisses corrupt mayors (>= 75), and secedes extreme-unrest frontier burgs (>= 85)", () => {
+      const world = new TestWorld()
+        .withTick(25)
+        .withFaction(1, "Avian Empire", { treasury: 250 })
+        .withCell(901, { factionId: 1 })
+        .withCell(902, { factionId: 1 })
+        .withBurg(1, 901, { name: "Excelsis", food: 1000, wealth: 800, unrest: 10, crimeRate: 5, popNull: 100, popAttuned: 0, isCapital: true })
+        .withBurg(2, 902, { name: "BorderPost", food: 500, wealth: 300, unrest: 88, crimeRate: 40, popNull: 40, popAttuned: 0, isCapital: false })
+        .build();
+
+      // Seed a corrupt mayor in BorderPost (paragon id 50)
+      world.mutable.paragons.set(50, {
+        id: 50,
+        burgId: 2,
+        factionId: 1,
+        outlawId: null,
+        domain: null,
+        title: "Mayor",
+        name: "Corrupt Vane",
+        traits: [],
+        want: null,
+        flaw: null,
+        lineWontCross: null,
+        corruptionScore: 82,
+      });
+
+      const deltas = evaluateParagonSuccessionAndControl({
+        tick: 25,
+        loreDate: "Nexar 25, Year 1",
+        faction: world.mutable.factions.get(1)!,
+        factionParagons: [], // vacant sovereign seat
+        burgs: [world.mutable.burgs.get(1)!, world.mutable.burgs.get(2)!],
+        burgParagons: [world.mutable.paragons.get(50)!],
+      });
+
+      assert.ok(deltas.some((d) => d.kind === "paragon.appoint" && d.title === "LORD_PROTECTOR"));
+      assert.ok(deltas.some((d) => d.kind === "paragon.die" && d.paragonId === 50));
+      assert.ok(deltas.some((d) => d.kind === "paragon.appoint" && d.title === "Magistrate" && d.burgId === 2));
+      assert.ok(deltas.some((d) => d.kind === "event.log" && d.type === "MAYOR_DISMISSED"));
+      assert.ok(deltas.some((d) => d.kind === "cell.setFaction" && d.cellId === 902 && d.factionId === null));
+      assert.ok(deltas.some((d) => d.kind === "event.log" && d.type === "BURG_SECESSION"));
+
+      reduce(world, deltas);
+
+      // Corrupt mayor removed, sovereign & replacement magistrate appointed in WorldState
+      assert.ok(!world.mutable.paragons.has(50));
+      const allParagons = Array.from(world.mutable.paragons.values());
+      assert.ok(allParagons.some((p) => p.title === "LORD_PROTECTOR" && p.factionId === 1));
+      assert.ok(allParagons.some((p) => p.title === "Magistrate" && p.burgId === 2));
+      // BorderPost cell seceded to independent (null faction)
+      const cellIdx = world.static.cellIndexById.get(902)!;
+      assert.equal(world.mutable.factionId[cellIdx], 0);
+      assertWorldInvariants(world);
     });
   });
 });

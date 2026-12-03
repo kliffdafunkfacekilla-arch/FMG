@@ -740,10 +740,26 @@ export async function flushDirtyState(
     }
     if (aliveList.length > 0) {
       const res = await db.query(
-        `UPDATE sim_paragons p SET corruption_score = v.score
-         FROM unnest($1::int[], $2::real[]) AS v(id, score)
-         WHERE p.id = v.id AND p.corruption_score IS DISTINCT FROM v.score`,
-        [aliveList.map((p) => p.id), aliveList.map((p) => p.corruptionScore)]
+        `INSERT INTO sim_paragons (id, burg_id, faction_id, outlaw_id, title, name, traits, corruption_score)
+         SELECT * FROM unnest(
+           $1::int[], $2::int[], $3::int[], $4::int[], $5::text[], $6::text[], $7::jsonb[], $8::real[]
+         )
+         ON CONFLICT (id) DO UPDATE SET
+           burg_id = EXCLUDED.burg_id,
+           faction_id = EXCLUDED.faction_id,
+           title = EXCLUDED.title,
+           name = EXCLUDED.name,
+           corruption_score = EXCLUDED.corruption_score`,
+        [
+          aliveList.map((p) => p.id),
+          aliveList.map((p) => p.burgId),
+          aliveList.map((p) => p.factionId),
+          aliveList.map((p) => p.outlawId),
+          aliveList.map((p) => p.title),
+          aliveList.map((p) => p.name),
+          aliveList.map((p) => JSON.stringify(p.traits ?? [])),
+          aliveList.map((p) => p.corruptionScore),
+        ]
       );
       counts.sim_paragons = (counts.sim_paragons || 0) + (res.rowCount || 0);
     }

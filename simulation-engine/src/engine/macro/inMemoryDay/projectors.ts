@@ -503,11 +503,13 @@ export function prepareAndProjectBurgOperations(
   const blockadedCellIds: number[] = [];
   const floodedCellIds: number[] = [];
   const droughtCellIds: number[] = [];
+  const banditCellIds: number[] = [];
   for (const [cid, tagSet] of Array.from(m.cellTags.entries()).sort((a, b) => a[0] - b[0])) {
     const tags = Array.from(tagSet);
     if (tags.some((t) => t.includes("Blockade") || t.includes("Embargo"))) blockadedCellIds.push(cid);
     if (tags.some((t) => t.includes("RiverFlooding"))) floodedCellIds.push(cid);
     if (tags.some((t) => t.includes("DroughtStricken"))) droughtCellIds.push(cid);
+    if (tags.some((t) => t === "#BanditActivity")) banditCellIds.push(cid);
   }
 
   const chaosIntensityEntries: Array<[number, number]> = [];
@@ -597,6 +599,7 @@ export function prepareAndProjectBurgOperations(
     blockadedCellIds,
     floodedCellIds,
     droughtCellIds,
+    banditCellIds,
     infrastructure,
     activeProjects,
     outlaws,

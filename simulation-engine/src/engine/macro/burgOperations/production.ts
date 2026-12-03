@@ -116,7 +116,12 @@ export function computeWorkEfficiency(burg: WorkingBurg, chaosIntensity: number,
     if (burg.health < 40) workEfficiency *= 0.5;
     else if (burg.health < 65) workEfficiency *= 0.8;
   }
-  if (chaosIntensity >= 70) workEfficiency *= Math.max(0.25, 1 - (chaosIntensity / 100) * 0.5);
+  if (chaosIntensity >= 40) {
+    workEfficiency *= Math.max(0.25, 1 - (chaosIntensity / 100) * 0.45);
+  }
+  if ((burg.crimeRate || 0) >= 50) {
+    workEfficiency *= 0.88;
+  }
   return Math.max(0.1, Math.min(1.0, workEfficiency));
 }
 
@@ -193,6 +198,8 @@ export function runPrimaryProduction(opts: {
   /** Its faction's knowledge boons for tools (by hand) and works (in buildings). */
   toolBoost?: number | undefined;
   worksBoost?: number | undefined;
+  isTradeBlockaded?: boolean | undefined;
+  traitYieldMod?: number | undefined;
 }): {
   foodProduced: number;
   wealthDelta: number;
@@ -309,13 +316,13 @@ export function runPrimaryProduction(opts: {
       if (yieldAmt > 0) {
         inventory[slot.key] = (inventory[slot.key] || 0) + yieldAmt;
         if (role.isFood) {
-          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 1.6 * (1 + g.foodBonus));
+          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 0.68 * (1 + g.foodBonus));
         }
       }
       for (const ex of g.extras) {
         inventory[ex.good] = (inventory[ex.good] || 0) + ex.amount;
         const exRole = ROLE_BY_KEY.get(ex.good);
-        if (exRole?.isFood) foodProduced += Math.round(ex.amount * Math.max(8, exRole.foodNutrition) * 1.6);
+        if (exRole?.isFood) foodProduced += Math.round(ex.amount * Math.max(8, exRole.foodNutrition) * 0.68);
       }
       wildDrain.plants += g.drain.plants;
       wildDrain.prey += g.drain.prey;
@@ -330,12 +337,27 @@ export function runPrimaryProduction(opts: {
   if (foodProduced > 0) {
     const foodProcessors =
       (profMap.get("Baker")?.records || 0) + (profMap.get("Grain Miller")?.records || 0);
-    foodProduced += Math.floor(foodProcessors * 12 * (opts.foodWorkEfficiency ?? workEfficiency) * seasonMod * climateHarvestMod);
+    foodProduced += Math.floor(foodProcessors * 4 * (opts.foodWorkEfficiency ?? workEfficiency) * seasonMod * climateHarvestMod);
+    if (opts.traitYieldMod !== undefined && opts.traitYieldMod !== 1) {
+      foodProduced = Math.max(0, Math.round(foodProduced * opts.traitYieldMod));
+    }
   }
 
+  const pop = Math.max(1, (burg.popNull || 0) + (burg.popAttuned || 0));
+  const popScale = Math.min(1, pop / 1200);
+  const tierOverhead = Math.round(burg.urbanTier * 2 * popScale);
   const luxRevenue = Math.floor(craftedCount * workEfficiency * 0.12 * (1 + burg.urbanTier * 0.2));
-  const municipalCosts = Math.floor(wCivil * 0.04 + wSec * 0.04 + burg.urbanTier * 2);
-  const wealthDelta = Math.max(-8, Math.min(25, luxRevenue - municipalCosts));
+  const surplusFoodProfit =
+    !opts.isTradeBlockaded && foodProduced > pop
+      ? Math.min(6, Math.floor((foodProduced - pop) / 40))
+      : 0;
+  const tradeDemandProfit =
+    !opts.isTradeBlockaded && craftedCount > 0 ? Math.min(4, Math.floor(craftedCount * 0.05)) : 0;
+  const municipalCosts = Math.floor(wCivil * 0.04 + wSec * 0.04 + tierOverhead);
+  const wealthDelta = Math.max(
+    -8,
+    Math.min(25, luxRevenue + surplusFoodProfit + tradeDemandProfit - municipalCosts)
+  );
 
   return { foodProduced, wealthDelta, cellEcoDamage, requiredInfraBuilds, wildDrain };
 }

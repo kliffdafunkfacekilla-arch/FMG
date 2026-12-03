@@ -145,6 +145,15 @@ function trackDeltaDirty(dirty: DirtyTracker, d: Delta, state: WorldState): void
     case "paragon.setCorruption":
       dirty.paragons.add(d.paragonId);
       break;
+    case "paragon.appoint":
+      if (d.paragonId !== undefined) {
+        dirty.paragons.add(d.paragonId);
+      } else {
+        let maxId = 0;
+        for (const k of state.mutable.paragons.keys()) if (k > maxId) maxId = k;
+        if (maxId > 0) dirty.paragons.add(maxId);
+      }
+      break;
     case "outlawFaction.adjust":
       dirty.outlaws.add(d.outlawId);
       break;

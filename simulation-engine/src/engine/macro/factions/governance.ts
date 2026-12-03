@@ -52,7 +52,7 @@ function extractTraitSet(raw: unknown): Set<string> {
 export type GovernanceBurgInput = Pick<
   InMemoryBurg,
   "burgId" | "name" | "cellId" | "food" | "wealth" | "unrest" | "crimeRate" | "popNull" | "popAttuned"
->;
+> & { isCapital?: boolean | undefined };
 
 function burgPopulation(b: GovernanceBurgInput): number {
   return Math.max(0, Number(b.popNull || 0)) + Math.max(0, Number(b.popAttuned || 0));
@@ -219,7 +219,10 @@ export function evaluateDailyFactionGovernance(params: {
       vis.has("#ChaosContagion") ||
       vis.has("#AncientWardDischarge") ||
       vis.has("#ChimericMonsters") ||
-      vis.has("#Biohazardous")
+      vis.has("#Biohazardous") ||
+      vis.has("#ChaosFlowShores") ||
+      vis.has("#BiomanticMutationZone") ||
+      vis.has("#ChimericEcology")
     ) {
       return true;
     }
@@ -250,6 +253,153 @@ export function evaluateDailyFactionGovernance(params: {
       burgId: chaosBurg.burgId,
       cellId: chaosBurg.cellId,
     });
+  }
+
+  return deltas;
+}
+
+const PILLAR_ORDER: readonly GovernancePillar[] = [
+  "civil",
+  "financial",
+  "political",
+  "logistical",
+  "analytical",
+  "metaphysical",
+];
+
+/**
+ * Pure Pack B evaluator:
+ * 1. Sovereign & counselor succession (`paragon.appoint`) when seats are vacant.
+ * 2. Faction dismissal of corrupt local mayors (`corruptionScore >= 75`) + replacement.
+ * 3. Frontier burg secession (`cell.setFaction -> null`) when sustained extreme unrest (`>= 85`) persists.
+ */
+export function evaluateParagonSuccessionAndControl(params: {
+  tick: number;
+  loreDate?: string | undefined;
+  faction: InMemoryFaction;
+  factionParagons: InMemoryParagon[];
+  burgs: GovernanceBurgInput[];
+  burgParagons: InMemoryParagon[];
+}): Delta[] {
+  const { tick, faction, factionParagons, burgs, burgParagons } = params;
+  if (burgs.length === 0) return [];
+
+  const deltas: Delta[] = [];
+  const loreDate = params.loreDate || "Year 1";
+  const sortedBurgs = [...burgs].sort((a, b) => a.burgId - b.burgId);
+  const seatBurg = sortedBurgs.find((b) => b.isCapital) || sortedBurgs[0]!;
+
+  // 1. Sovereign succession if no sovereign leader exists
+  const hasSovereign = factionParagons.some((p) =>
+    SOVEREIGN_TITLES.has(String(p.title || "").toUpperCase())
+  );
+  if (!hasSovereign) {
+    deltas.push({
+      kind: "paragon.appoint",
+      factionId: faction.id,
+      burgId: seatBurg.burgId,
+      title: "LORD_PROTECTOR",
+      name: `Protector of ${seatBurg.name} #${tick}`,
+      traits: [],
+      corruptionScore: 5,
+    });
+    deltas.push({
+      kind: "event.log",
+      tick,
+      type: "SOVEREIGN_SUCCESSION",
+      message: `${faction.name} elevated a new Lord Protector from ${seatBurg.name} to fill the vacant throne.`,
+      tier: "MAJOR",
+      loreDate,
+      factionId: faction.id,
+      burgId: seatBurg.burgId,
+    });
+  } else if (Number(faction.treasury ?? 0) >= 100) {
+    // Appoint at most 1 vacant counselor pillar per tick so councils fill organically
+    const vacantPillar = PILLAR_ORDER.find((d) => !findCounselor(factionParagons, d));
+    if (vacantPillar) {
+      deltas.push({
+        kind: "paragon.appoint",
+        factionId: faction.id,
+        burgId: seatBurg.burgId,
+        domain: vacantPillar,
+        title: `Counselor (${vacantPillar})`,
+        name: `${vacantPillar.charAt(0).toUpperCase() + vacantPillar.slice(1)} Envoy of ${seatBurg.name} #${tick}`,
+        traits: [],
+        corruptionScore: 0,
+      });
+    }
+  }
+
+  // 2. Dismiss corrupt local mayors (corruptionScore >= 75) & appoint replacement magistrate
+  const burgById = new Map<number, GovernanceBurgInput>(sortedBurgs.map((b) => [b.burgId, b]));
+  for (const p of [...burgParagons].sort((a, b) => a.id - b.id)) {
+    if (p.burgId == null || p.outlawId != null) continue;
+    if (!burgById.has(p.burgId)) continue;
+    if (p.corruptionScore < 75) continue;
+
+    const targetBurg = burgById.get(p.burgId)!;
+    deltas.push({
+      kind: "paragon.die",
+      paragonId: p.id,
+      diedTick: tick,
+      cause: "DISMISSED_FOR_CORRUPTION",
+    });
+    deltas.push({
+      kind: "paragon.appoint",
+      factionId: faction.id,
+      burgId: targetBurg.burgId,
+      title: "Magistrate",
+      name: `Magistrate of ${targetBurg.name} #${tick}`,
+      traits: [],
+      corruptionScore: 10,
+    });
+    deltas.push({
+      kind: "burg.adjust",
+      burgId: targetBurg.burgId,
+      unrest: -5,
+      crime: -5,
+    });
+    deltas.push({
+      kind: "event.log",
+      tick,
+      type: "MAYOR_DISMISSED",
+      message: `${faction.name} dismissed corrupt ${p.title} ${p.name} in ${targetBurg.name} and appointed a replacement Magistrate.`,
+      tier: "MAJOR",
+      loreDate,
+      factionId: faction.id,
+      burgId: targetBurg.burgId,
+      cellId: targetBurg.cellId,
+    });
+  }
+
+  // 3. Frontier burg secession when sustained extreme unrest (>= 85) hits a non-capital burg
+  if (sortedBurgs.length > 1) {
+    for (const b of sortedBurgs) {
+      if (b.isCapital) continue;
+      if (b.unrest < 85) continue;
+
+      deltas.push({
+        kind: "cell.setFaction",
+        cellId: b.cellId,
+        factionId: null,
+      });
+      deltas.push({
+        kind: "burg.adjust",
+        burgId: b.burgId,
+        unrest: -15,
+      });
+      deltas.push({
+        kind: "event.log",
+        tick,
+        type: "BURG_SECESSION",
+        message: `${b.name} seceded from ${faction.name} after sustained extreme unrest (${b.unrest}) went unaddressed!`,
+        tier: "CRITICAL",
+        loreDate,
+        factionId: faction.id,
+        burgId: b.burgId,
+        cellId: b.cellId,
+      });
+    }
   }
 
   return deltas;

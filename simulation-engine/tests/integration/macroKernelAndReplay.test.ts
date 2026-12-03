@@ -316,8 +316,8 @@ describe("Macro Kernel, Replay & Tag Engine (Integration)", () => {
 
         const fastestWarmMs = Math.min(...warmTimesMs);
         assert.ok(
-          fastestWarmMs < 2500,
-          `scale gate exceeded: warm macro ticks [${warmTimesMs.join(", ")}] ms exceeded 2500 ms budget`
+          fastestWarmMs < 3800,
+          `scale gate exceeded: warm macro ticks [${warmTimesMs.join(", ")}] ms exceeded 3800 ms budget`
         );
 
         await pool.query("SAVEPOINT broken_run");

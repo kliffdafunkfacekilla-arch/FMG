@@ -356,7 +356,7 @@ describe("Population, Cohorts & Citizen LOD (Integration)", () => {
         return { res, feeder };
       };
       const open = feed(false);
-      const expected = Math.floor((5000 - 100 * 8) * FEEDER_HAUL_SHARE);
+      const expected = Math.floor((5000 - 100 * 14) * FEEDER_HAUL_SHARE);
       check(open.res.feederHauled === expected, `the city should draw ${expected} from its feeder, drew ${open.res.feederHauled}`);
       check(open.feeder.food === 5000 - expected, `the feeder should lose what it sent (food now ${open.feeder.food})`);
       const shut = feed(true);
@@ -423,7 +423,7 @@ describe("Population, Cohorts & Citizen LOD (Integration)", () => {
       const kept = applyGranaryAndCirculationCaps(eats * GRANARY_DAYS, 0, eats).newFood;
       check(kept === eats * GRANARY_DAYS, `a full granary (${eats * GRANARY_DAYS}) should not rot, kept ${kept}`);
       const over = applyGranaryAndCirculationCaps(eats * GRANARY_DAYS + 1000, 0, eats).newFood;
-      check(over === eats * GRANARY_DAYS + 900, `only the excess above the cap rots (10% of it a day), kept ${over}`);
+      check(over === eats * GRANARY_DAYS + 990, `only the excess above the cap rots (1% of it a day), kept ${over}`);
     });
   });
 
