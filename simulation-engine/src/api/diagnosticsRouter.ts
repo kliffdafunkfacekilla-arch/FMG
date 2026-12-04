@@ -175,7 +175,8 @@ export async function buildDiagnosticsSnapshot(db: Db): Promise<DiagnosticsSnaps
     crimeSum += crime;
 
     const reasons: string[] = [];
-    if (food < Math.max(1, pop) * 3) reasons.push("STARVATION");
+    if (food <= 0 || food < pop * 0.5) reasons.push("STARVATION");
+    else if (food < pop * 3) reasons.push("LOW_RESERVE");
     if (unrest >= 75) reasons.push("EXTREME_UNREST");
     if (crime >= 70) reasons.push("EXTREME_CRIME");
     if (wealth <= 0) reasons.push("INSOLVENT");

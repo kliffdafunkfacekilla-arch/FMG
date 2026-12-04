@@ -316,13 +316,13 @@ export function runPrimaryProduction(opts: {
       if (yieldAmt > 0) {
         inventory[slot.key] = (inventory[slot.key] || 0) + yieldAmt;
         if (role.isFood) {
-          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 0.68 * (1 + g.foodBonus));
+          foodProduced += Math.round(yieldAmt * Math.max(8, role.foodNutrition) * 0.54 * (1 + g.foodBonus));
         }
       }
       for (const ex of g.extras) {
         inventory[ex.good] = (inventory[ex.good] || 0) + ex.amount;
         const exRole = ROLE_BY_KEY.get(ex.good);
-        if (exRole?.isFood) foodProduced += Math.round(ex.amount * Math.max(8, exRole.foodNutrition) * 0.68);
+        if (exRole?.isFood) foodProduced += Math.round(ex.amount * Math.max(8, exRole.foodNutrition) * 0.54);
       }
       wildDrain.plants += g.drain.plants;
       wildDrain.prey += g.drain.prey;
@@ -337,7 +337,7 @@ export function runPrimaryProduction(opts: {
   if (foodProduced > 0) {
     const foodProcessors =
       (profMap.get("Baker")?.records || 0) + (profMap.get("Grain Miller")?.records || 0);
-    foodProduced += Math.floor(foodProcessors * 4 * (opts.foodWorkEfficiency ?? workEfficiency) * seasonMod * climateHarvestMod);
+    foodProduced += Math.floor(foodProcessors * 3 * (opts.foodWorkEfficiency ?? workEfficiency) * seasonMod * climateHarvestMod);
     if (opts.traitYieldMod !== undefined && opts.traitYieldMod !== 1) {
       foodProduced = Math.max(0, Math.round(foodProduced * opts.traitYieldMod));
     }
@@ -354,9 +354,10 @@ export function runPrimaryProduction(opts: {
   const tradeDemandProfit =
     !opts.isTradeBlockaded && craftedCount > 0 ? Math.min(4, Math.floor(craftedCount * 0.05)) : 0;
   const municipalCosts = Math.floor(wCivil * 0.04 + wSec * 0.04 + tierOverhead);
+  const maxWealthGain = Math.max(25, Math.floor(20 + pop * 0.004 * Math.max(1, burg.urbanTier)));
   const wealthDelta = Math.max(
     -8,
-    Math.min(25, luxRevenue + surplusFoodProfit + tradeDemandProfit - municipalCosts)
+    Math.min(maxWealthGain, luxRevenue + surplusFoodProfit + tradeDemandProfit - municipalCosts)
   );
 
   return { foodProduced, wealthDelta, cellEcoDamage, requiredInfraBuilds, wildDrain };

@@ -1,5 +1,11 @@
 import type { Delta } from "../../deltas/types.js";
 
+/** Clamps a faction wealth deduction so it never drains a burg below its municipal reserve floor. */
+export function clampBurgWealthDeduction(burgWealth: number, desiredDeduction: number, floor = 50): number {
+  const avail = Math.max(0, (Number(burgWealth) || 0) - floor);
+  return Math.min(Math.max(0, desiredDeduction), avail);
+}
+
 export interface FactionState {
   id: number;
   name: string;
@@ -85,6 +91,7 @@ export const FACTION_ACTIONS: PureFactionAction[] = [
       if (!targetBurg) {
         return { deltas: [], message: null, treasuryDelta: -600 };
       }
+      const mobilCost = clampBurgWealthDeduction(Number(targetBurg.wealth) || 0, 20);
       return {
         treasuryDelta: -600,
         deltas: [
@@ -93,11 +100,15 @@ export const FACTION_ACTIONS: PureFactionAction[] = [
             burgId: Number(targetBurg.burg_id),
             fields: { military_forces: '{"footmen": 12, "archers": 6, "cavalry": 4}' },
           },
-          {
-            kind: "burg.adjust",
-            burgId: Number(targetBurg.burg_id),
-            wealth: -20,
-          },
+          ...(mobilCost > 0
+            ? [
+                {
+                  kind: "burg.adjust" as const,
+                  burgId: Number(targetBurg.burg_id),
+                  wealth: -mobilCost,
+                },
+              ]
+            : []),
         ],
         message: `🛡️ IMPERIAL MOBILIZATION: Driven by ${reasoning}, ${s.leaderTitle} ${s.leaderName} of ${s.name} mustered 22 combat detachments (armored footmen, archers, cavalry) to fortify the garrison at ${targetBurg.name || `Burg #${targetBurg.burg_id}`}!`,
       };
@@ -546,11 +557,21 @@ export const FACTION_ACTIONS: PureFactionAction[] = [
       return { score: Math.max(0, score), reasoning };
     },
     plan: (s, _ctx, reasoning) => {
-      const totalExtracted = s.myBurgs.length * 40;
+      let totalExtracted = 0;
+      const deltas: Delta[] = [];
+      for (const b of s.myBurgs) {
+        const take = clampBurgWealthDeduction(Number(b.wealth) || 0, 40);
+        if (take > 0) {
+          totalExtracted += take;
+          deltas.push({ kind: "burg.adjust", burgId: Number(b.burg_id), wealth: -take, unrest: 6 });
+        }
+      }
       return {
         treasuryDelta: totalExtracted,
-        deltas: s.myBurgs.map((b) => ({ kind: "burg.adjust", burgId: Number(b.burg_id), wealth: -40, unrest: 6 })),
-        message: `💰 IMPERIAL TAX EXTRACTION: Driven by ${reasoning}, ${s.leaderTitle} ${s.leaderName} enacted a special crown levy across ${s.name}, extracting +${totalExtracted} Gold while provoking public grumbling (+6 Unrest).`,
+        deltas,
+        message: totalExtracted > 0
+          ? `💰 IMPERIAL TAX EXTRACTION: Driven by ${reasoning}, ${s.leaderTitle} ${s.leaderName} enacted a special crown levy across ${s.name}, extracting +${totalExtracted} Gold while provoking public grumbling (+6 Unrest).`
+          : null,
       };
     },
   },

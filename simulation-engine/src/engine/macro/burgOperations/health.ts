@@ -7,6 +7,7 @@ import type {
   WorkingOutlaw,
 } from "./types.js";
 import { scaled } from "../../canon/scale.js";
+import { formatExpiryMarker } from "../../facts/tagRegistry.js";
 
 function fnv1a32(str: string): number {
   let h = 0x811c9dc5;
@@ -432,7 +433,12 @@ export function evaluateCivicAndCrisisEvents(opts: {
     if (tick % 5 === 0) {
       tags.push({
         burgId: burg.burgId,
-        tags: ["#FamineStricken", "#DesperateRationing"],
+        tags: [
+          "#FamineStricken",
+          formatExpiryMarker("#FamineStricken", tick + 7),
+          "#DesperateRationing",
+          formatExpiryMarker("#DesperateRationing", tick + 7),
+        ],
         temper: "DESPERATE",
         motivation: `Desperately searching for grain in ${burg.name} after severe famine struck.`,
         professionFilter: null,
@@ -451,7 +457,12 @@ export function evaluateCivicAndCrisisEvents(opts: {
     if (tick % 5 === 0) {
       tags.push({
         burgId: burg.burgId,
-        tags: ["#FamineStricken", "#BreadRioter"],
+        tags: [
+          "#FamineStricken",
+          formatExpiryMarker("#FamineStricken", tick + 7),
+          "#BreadRioter",
+          formatExpiryMarker("#BreadRioter", tick + 7),
+        ],
         temper: "ANGRY",
         motivation: `Threatening to storm the municipal granaries of ${burg.name} as bread supplies ran out.`,
         professionFilter: "%laborer%",
@@ -642,7 +653,12 @@ export function evaluateCivicAndCrisisEvents(opts: {
     });
     tags.push({
       burgId: burg.burgId,
-      tags: ["#BountifulHarvest", "#GrainSurplusProducer"],
+      tags: [
+        "#BountifulHarvest",
+        formatExpiryMarker("#BountifulHarvest", tick + 14),
+        "#GrainSurplusProducer",
+        formatExpiryMarker("#GrainSurplusProducer", tick + 14),
+      ],
       temper: "CONTENT",
       motivation: `Rejoicing as agricultural harvests filled the granary towers of ${burg.name}.`,
       professionFilter: "%farmer%",

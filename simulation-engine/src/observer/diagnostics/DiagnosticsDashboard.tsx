@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { DiagnosticsMap } from "./DiagnosticsMap";
 
 interface DiagnosticsVitals {
   tick: number;
@@ -160,6 +161,7 @@ export function DiagnosticsDashboard() {
   const [reasonFilter, setReasonFilter] = useState("ALL");
   const [sortKey, setSortKey] = useState<SortKey>("unrest");
   const [sortAsc, setSortAsc] = useState(false);
+  const [viewMode, setViewMode] = useState<"DIAGNOSTICS" | "MAP" | "SPLIT">("SPLIT");
 
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
@@ -288,6 +290,22 @@ export function DiagnosticsDashboard() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", gap: 4, marginRight: 8 }}>
+            {(["SPLIT", "DIAGNOSTICS", "MAP"] as const).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setViewMode(mode)}
+                style={{
+                  ...styles.btnSecondary,
+                  background: viewMode === mode ? "#1e3a8a" : "#1f2937",
+                  borderColor: viewMode === mode ? "#3b82f6" : "#374151",
+                  color: viewMode === mode ? "#f8fafc" : "#9ca3af",
+                }}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
           <button
             onClick={() => stepTicks(1)}
             disabled={stepping}
@@ -331,7 +349,16 @@ export function DiagnosticsDashboard() {
         </div>
       )}
 
-      {/* Row 1: Vital Signs Cards */}
+      {(viewMode === "MAP" || viewMode === "SPLIT") && (
+        <DiagnosticsMap
+          anomalies={snapshot?.anomalies.burgs ?? []}
+          tick={v?.tick ?? 0}
+        />
+      )}
+
+      {(viewMode === "DIAGNOSTICS" || viewMode === "SPLIT") && (
+        <>
+          {/* Row 1: Vital Signs Cards */}
       <div style={styles.grid6}>
         <VitalCard
           label="TOTAL POP"
@@ -430,6 +457,7 @@ export function DiagnosticsDashboard() {
               >
                 <option value="ALL">ALL REASONS</option>
                 <option value="STARVATION">STARVATION</option>
+                <option value="LOW_RESERVE">LOW_RESERVE</option>
                 <option value="EXTREME_UNREST">EXTREME_UNREST</option>
                 <option value="EXTREME_CRIME">EXTREME_CRIME</option>
                 <option value="INSOLVENT">INSOLVENT</option>
@@ -527,7 +555,15 @@ export function DiagnosticsDashboard() {
                       </td>
                       <td style={styles.td}>
                         {b.reasons.map((r) => (
-                          <span key={r} style={styles.reasonTag}>
+                          <span
+                            key={r}
+                            style={{
+                              ...styles.reasonTag,
+                              ...(r === "LOW_RESERVE"
+                                ? { background: "#78350f", color: "#fde68a" }
+                                : {}),
+                            }}
+                          >
                             {r}
                           </span>
                         ))}
@@ -654,6 +690,8 @@ export function DiagnosticsDashboard() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }
@@ -691,7 +729,8 @@ function VitalCard({
 
 const styles: Record<string, React.CSSProperties> = {
   root: {
-    height: "100%",
+    height: "100vh",
+    boxSizing: "border-box",
     overflow: "auto",
     background: "#0a0e14",
     color: "#e5e7eb",

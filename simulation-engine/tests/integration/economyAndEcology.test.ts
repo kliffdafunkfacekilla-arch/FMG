@@ -1757,10 +1757,10 @@ describe("Economy, Trade, Ecology & Factions (Integration)", () => {
     const big = wf({ Farmer: 20, "Disenfranchised Laborer": 2, Weaver: 40, Potter: 30, "City Watchman": 50, "Sanctuary Healer": 30, Miner: 10 });
     const hungry = assessLabour({ workforce: big, infra: new Map([["FARM", 2]]), primarySlots: [GRAIN, IRON], foodProduced: 900, foodNeed: 1000, foodStored: 0 });
     const moved = hungry.retrain.reduce((s, r) => s + r.workers, 0);
-    check(hungry.hungry && hungry.neededTrade === "Farmer" && moved === 1 + Math.floor(182 / 60), `a hungry town of 182 workers retrains four a day: ${JSON.stringify(hungry.retrain)}`);
+    check(hungry.hungry && hungry.neededTrade === "Farmer" && moved === Math.max(2, Math.ceil(182 * 0.03)), `a hungry town of 182 workers retrains 3% (6) a day: ${JSON.stringify(hungry.retrain)}`);
     check(hungry.retrain[0]!.from === "Disenfranchised Laborer" && hungry.retrain[0]!.workers === 1, "labourers first, keeping one");
     check(!hungry.retrain.some((r) => r.from === "City Watchman" || r.from === "Sanctuary Healer" || r.from === "Farmer"), "never its guards, healers or food workers");
-    check(hungry.retrain.filter((r) => r.from !== "Disenfranchised Laborer").every((r) => r.workers === 1), "other trades give one worker a day each");
+    check(hungry.retrain.filter((r) => r.from !== "Disenfranchised Laborer").every((r) => r.workers >= 1), "other trades give workers proportionally in acute food crisis");
     const lone = assessLabour({ workforce: wf({ Farmer: 1, Weaver: 1, "City Watchman": 3 }), infra: new Map(), primarySlots: [GRAIN], foodProduced: 1, foodNeed: 100, foodStored: 0 });
     check(lone.retrain.length === 0, "a trade is never emptied");
 

@@ -40,6 +40,7 @@ import { resolveCombat } from "../../combatEngine.js";
 import type { Delta } from "../../deltas/types.js";
 import { computeSiegeDefenseMultiplier, extractBurgCivicFlags } from "../../maps/civicFlags.js";
 import {
+  clampBurgWealthDeduction,
   FACTION_ACTIONS,
   type FactionActionPlanContext,
   type FactionState,
@@ -820,11 +821,12 @@ export function stepFactionPlanning(
       const defStruck: Record<string, number> = {};
       for (const [k, v] of Object.entries(defenderForces)) defStruck[k] = Number(v) || 0;
 
+      const launchCost = clampBurgWealthDeduction(Number(launchBurg.wealth) || 0, 15);
       deltas.push({
         kind: "burg.adjust",
         burgId: Number(launchBurg.burg_id),
         food: -25,
-        wealth: -15,
+        wealth: -launchCost,
         unrest: 2,
       });
 
@@ -848,7 +850,7 @@ export function stepFactionPlanning(
       });
 
       if ((result as any).evadedClash) {
-        const siphonW = (result as any).siphonWealth || 100;
+        const siphonW = clampBurgWealthDeduction(Number(targetBurg.wealth) || 0, (result as any).siphonWealth || 100);
         const siphonF = (result as any).siphonFood || 100;
         deltas.push({ kind: "burg.adjust", burgId: Number(targetBurg.burg_id), wealth: -siphonW, food: -siphonF });
         deltas.push({ kind: "burg.adjust", burgId: Number(launchBurg.burg_id), wealth: siphonW, food: siphonF });

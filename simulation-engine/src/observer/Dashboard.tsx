@@ -1605,7 +1605,8 @@ export function Dashboard() {
           </button>
         </div>
 
-        {/* Action Controls: Tick at Will */}
+        {/* Action Controls: Tick at Will (hidden on Diagnostics tab which has its own Step +1/+7/+30 controls) */}
+        {activeTab !== "DIAGNOSTICS" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
             onClick={runSingleTick}
@@ -1635,6 +1636,7 @@ export function Dashboard() {
             {isPlaying ? "⏹ Pause" : "▶ Autoplay"}
           </button>
         </div>
+        )}
       </header>
 
       {/* Problems the dashboard would otherwise hide: server down, failed loads, rejected or failed ticks */}

@@ -257,9 +257,12 @@ export function assessLabour(input: LabourInput): LabourPlan {
     }
 
     if (bestDonor && topWage >= bestDonor.wage * 1.2) {
-      const panicBoost =
-        topSector === "food" && input.foodStored < Math.max(1, input.foodNeed) * 7 ? 2 : 1;
-      const shiftWorkers = Math.min(panicBoost, Math.max(1, records(bestDonor.trade) - KEEP_IN_TRADE));
+      const acuteFoodCrisis =
+        topSector === "food" && input.foodStored < Math.max(1, input.foodNeed) * 7;
+      const shiftCap = acuteFoodCrisis
+        ? Math.max(2, Math.ceil(totalWorkers * 0.03))
+        : Math.max(1, Math.ceil(totalWorkers * 0.015));
+      const shiftWorkers = Math.min(shiftCap, Math.max(1, records(bestDonor.trade) - KEEP_IN_TRADE));
       return {
         neededTrade: targetTrade,
         vacancies: 0,
@@ -275,7 +278,11 @@ export function assessLabour(input: LabourInput): LabourPlan {
 
   // 3. Who can be spared.
   const food = new Set(trades.map((t) => t.trade));
-  let want = Math.min(vacancies + (hungry ? 1 : 0) + (hungry ? Math.floor(totalWorkers / RETRAIN_PER_WORKERS) : 0), 1 + Math.floor(totalWorkers / RETRAIN_PER_WORKERS));
+  const acuteFoodCrisis = hungry && input.foodStored < Math.max(1, input.foodNeed) * 7;
+  const mobilityCap = acuteFoodCrisis
+    ? Math.max(2, Math.ceil(totalWorkers * 0.03))
+    : Math.max(1, Math.ceil(totalWorkers * 0.015));
+  let want = Math.min(vacancies + (hungry ? mobilityCap : 0), mobilityCap);
   const spare = new Map<string, number>();
   for (const [t, v] of input.workforce) {
     if (food.has(t) || KEPT_TRADES.has(t)) continue;
@@ -291,8 +298,14 @@ export function assessLabour(input: LabourInput): LabourPlan {
   const retrain: LabourPlan["retrain"] = [];
   for (const t of order) {
     if (want <= 0) break;
-    // Labourers and drifters may all go at once; other trades give one worker a day each.
-    const n = Math.min(want, SPARE_TRADES.includes(t) ? spare.get(t) || 0 : 1);
+    // Labourers and drifters may all go at once; other trades scale proportionally in a food crisis.
+    const avail = spare.get(t) || 0;
+    const tradeCap = SPARE_TRADES.includes(t)
+      ? avail
+      : acuteFoodCrisis
+        ? Math.max(1, Math.ceil(avail * 0.05))
+        : Math.max(1, Math.ceil(avail * 0.02));
+    const n = Math.min(want, tradeCap);
     if (n <= 0) continue;
     retrain.push({ from: t, to: neededTrade, workers: n });
     want -= n;

@@ -4056,7 +4056,7 @@ function testReaperUnit() {
         stocks: { plants: 60, prey: 50 },
         biome: 4,
       });
-      assert.ok(smallBurgRes.foodProduced >= 380 && smallBurgRes.foodProduced <= 900, `Expected sustainable food output for pop 400, got ${smallBurgRes.foodProduced}`);
+      assert.ok(smallBurgRes.foodProduced >= 210 && smallBurgRes.foodProduced <= 600, `Expected sustainable food output for econPop 200 (pop 400), got ${smallBurgRes.foodProduced}`);
       assert.ok(smallBurgRes.wealthDelta >= 0, `Small Tier-2 burg must stay solvent (wealthDelta >= 0), got ${smallBurgRes.wealthDelta}`);
     });
 
@@ -4326,6 +4326,56 @@ function testReaperUnit() {
       const cellIdx = world.static.cellIndexById.get(902)!;
       assert.equal(world.mutable.factionId[cellIdx], 0);
       assertWorldInvariants(world);
+    });
+
+    it("scale-invariant labor mobility: large metropolis (>= 500 cohorts) in acute food scarcity shifts >= 15 cohorts/tick into Tier-1 food", () => {
+      const wf = new Map<string, { records: number; heads: number }>([
+        ["Farmer", { records: 50, heads: 600 }],
+        ["Miner", { records: 500, heads: 6000 }],
+        ["Armorer", { records: 200, heads: 2400 }],
+      ]);
+      const plan = assessLabour({
+        primarySlots: [{ goodId: 9, share: 1 }],
+        infra: new Map([["FARM", 20]]),
+        workforce: wf,
+        foodProduced: 4000,
+        foodStored: 10000,
+        foodNeed: 9000,
+        health: 90,
+        crimeRate: 5,
+        unrest: 10,
+        wealth: 200,
+        inventory: { Grain: 100 },
+      });
+      const shiftedToFood = plan.retrain
+        .filter((r) => r.to === "Farmer")
+        .reduce((s, r) => s + r.workers, 0);
+      assert.ok(shiftedToFood >= 15, `expected >= 15 cohorts shifted to Farmer, got ${shiftedToFood}`);
+    });
+
+    it("Tier-3 metropolis (pop 15000, urbanTier 3) scales positive wealthDelta above +25 when craft/trade output is strong", () => {
+      const res = runPrimaryProduction({
+        burg: {
+          urbanTier: 3,
+          popNull: 15000,
+          popAttuned: 0,
+          currentTemp: 15,
+          cellId: 0,
+        } as any,
+        profMap: new Map(),
+        bInfra: new Map(),
+        primarySlots: [],
+        workEfficiency: 1,
+        currentSeason: "Spring",
+        winterResilience: 1,
+        isFlooded: false,
+        isDrought: false,
+        wCivil: 20,
+        wSec: 20,
+        craftedCount: 400,
+        inventory: {},
+      });
+      assert.ok(res.wealthDelta > 25, `expected wealthDelta > 25 for Tier-3 metropolis, got ${res.wealthDelta}`);
     });
   });
 });
