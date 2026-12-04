@@ -117,12 +117,11 @@ export function applyFoodAndTributeFlows(opts: {
       // "from abroad" (created), as all purchases used to.
       if (deficit > 0 && (burg.wealth || 0) > 25) {
         let budget = Math.min(deficit, ((burg.wealth || 0) - 25) * GRAIN_PER_WEALTH);
-        const seller = workingBurgs.reduce<WorkingBurg | undefined>(
-          (best, b) =>
-            b.burgId !== burg.burgId && granaryExcess(b) > 0 && (!best || (b.food || 0) > (best.food || 0)) ? b : best,
-          undefined
-        );
-        if (seller && budget > 0) {
+        const sellers = workingBurgs
+          .filter((b) => b.burgId !== burg.burgId && granaryExcess(b) > 0)
+          .sort((a, b) => (b.food || 0) - (a.food || 0));
+        for (const seller of sellers) {
+          if (budget <= 0) break;
           const bought = Math.min(budget, Math.floor(granaryExcess(seller) * 0.25));
           if (bought > 0) {
             const price = Math.ceil(bought / GRAIN_PER_WEALTH);
@@ -134,7 +133,8 @@ export function applyFoodAndTributeFlows(opts: {
             seller.food = Math.max(0, (seller.food || 0) - bought);
             seller.wealth = (seller.wealth || 0) + price;
           }
-        } else if (budget > 0) {
+        }
+        if (budget > 0) {
           foodDelta += budget;
           deficit -= budget;
           marketBought += budget;

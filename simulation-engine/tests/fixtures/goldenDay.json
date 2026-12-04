@@ -2,16 +2,16 @@
   "seed": "ostraka",
   "startTick": 1,
   "targetTick": 2,
-  "note": "Scale-invariant labor mobility and Tier-3 wealth cap",
-  "recordedAt": "2026-12-04T03:55:01.704Z",
+  "note": "daily cadence + 6-pillar governance",
+  "recordedAt": "2026-12-04T10:06:26.816Z",
   "fingerprint": {
-    "burgs": "293306ec89b8724d6572d9cedcabbdcf",
-    "cells": "3df62aa1cfea6e944d2c4828085ba0c9",
-    "agents": "c5b1ae3ed2017cf2e21374033364c579",
-    "people": "4103e2055ffa39adad095a4c64b1760c",
-    "events": "b85fab22831aeb50745a8b2a127c2eea",
-    "shipments": "fcd7610971bcdaa94ad2f2f4229afefe",
-    "cohorts": "4142a11a68edfc518f8e72e8e32e8b88",
+    "burgs": "46290f24860d521ddb40aaec54623a07",
+    "cells": "e98db5a3771f80f24ca21b9388aca0a3",
+    "agents": "05bdcc6dc37f5da24744657af6dce2d9",
+    "people": "b0cac215a7a26df373c7171bb15853e8",
+    "events": "438e40dc3cbee8bb1ca92dab727d63eb",
+    "shipments": "256fd513a509dcb53187e3ffc94943b5",
+    "cohorts": "e2a72ad79c051c6bd6b183290de43ccb",
     "scheduled": ""
   }
 }

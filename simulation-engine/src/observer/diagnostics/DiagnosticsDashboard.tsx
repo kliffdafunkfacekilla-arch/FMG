@@ -198,8 +198,15 @@ export function DiagnosticsDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticks }),
       });
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const errData = await res.json();
+          if (errData?.error) msg = errData.error;
+        } catch {}
+        throw new Error(msg);
+      }
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
       setSnapshot((cur) => {
         if (cur) setPrevVitals(cur.vitals);
         return data.snapshot;
@@ -308,24 +315,24 @@ export function DiagnosticsDashboard() {
           </div>
           <button
             onClick={() => stepTicks(1)}
-            disabled={stepping}
+            disabled={loading || stepping}
             style={styles.btnPrimary}
           >
             {stepping ? "Stepping..." : "Step +1"}
           </button>
           <button
             onClick={() => stepTicks(7)}
-            disabled={stepping}
+            disabled={loading || stepping}
             style={styles.btnPrimary}
           >
-            Step +7
+            {stepping ? "..." : "Step +7"}
           </button>
           <button
             onClick={() => stepTicks(30)}
-            disabled={stepping}
+            disabled={loading || stepping}
             style={styles.btnPrimary}
           >
-            Step +30
+            {stepping ? "..." : "Step +30"}
           </button>
           <button
             onClick={loadSnapshot}

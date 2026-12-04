@@ -5,7 +5,7 @@ import dotenv from 'dotenv';
 import pool from './db/pool';
 
 import dmRouter from './api/dmRouter';
-import observerRouter from './api/observerRouter';
+import observerRouter, { stopObserverAutoplay } from './api/observerRouter';
 import { regionalRouter } from './api/regionalRouter';
 import tellerRouter from './api/tellerRouter';
 import directorRouter from './api/directorRouter';
@@ -30,13 +30,22 @@ const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http:
   .map((o) => o.trim())
   .filter(Boolean);
 app.use(cors({ origin: allowedOrigins }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err && err.type === 'entity.parse.failed') {
     res.status(400).json({ error: 'Invalid JSON request body' });
     return;
   }
   next(err);
+});
+
+app.get('/healthz', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ ok: false, error: 'Database unavailable' });
+  }
 });
 app.use(express.static(path.join(__dirname, '../dist-client')));
 app.use(express.static(path.join(__dirname, '../public')));
@@ -55,6 +64,14 @@ app.use('/api/rules', rulesRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/people', peopleRouter);
 app.use('/api/diagnostics', diagnosticsRouter);
+
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status >= 500) {
+    console.error('[server] Unhandled route error:', err);
+  }
+  res.status(status).json({ error: status >= 500 ? 'Internal server error' : (err?.message || 'Request failed') });
+});
 
 const PORT = Number(process.env.PORT) || 3000;
 // Bind to loopback by default so other machines on the network can't reach
@@ -83,6 +100,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) {
   process.on(sig, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopObserverAutoplay();
+    const forceTimer = setTimeout(() => process.exit(1), 5000);
+    forceTimer.unref();
     const closeHttp = () =>
       new Promise<void>((resolve) => {
         if (!httpServer) return resolve();
@@ -90,7 +110,10 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) {
       });
     Promise.all([closeHttp(), unloadModel().catch(() => {})])
       .then(() => pool.end().catch(() => {}))
-      .finally(() => process.exit(0));
+      .finally(() => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      });
   });
 }
 

@@ -2,10 +2,11 @@
   "name": "simulation-engine",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/server.js",
   "scripts": {
     "dev": "vite",
     "observer": "vite --port 5174",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "build:server": "tsc",
     "build:observer": "vite build",
     "start": "node dist/server.js",

@@ -169,14 +169,23 @@ export function runInMemoryDay(
       const c0 = world.mutable.nextCanyonId;
       const d0 = world.mutable.nextDropId;
       const s0 = world.mutable.nextShipmentId;
+      const p0Ids = deltas.some((d) => d.kind === "paragon.appoint")
+        ? new Set(world.mutable.paragons.keys())
+        : null;
       applyDeltasInMemory(world, deltas);
+      const newParagonIds = p0Ids
+        ? Array.from(world.mutable.paragons.keys())
+            .filter((id) => !p0Ids.has(id))
+            .sort((a, b) => a - b)
+        : [];
       if (
         world.mutable.nextAgentId > a0 ||
         world.mutable.nextFrontId > f0 ||
         world.mutable.nextLairId > l0 ||
         world.mutable.nextCanyonId > c0 ||
         world.mutable.nextDropId > d0 ||
-        world.mutable.nextShipmentId > s0
+        world.mutable.nextShipmentId > s0 ||
+        newParagonIds.length > 0
       ) {
         sideEffects.stepCreatedIds[name] = {
           agents: allocRange(a0, world.mutable.nextAgentId),
@@ -185,6 +194,7 @@ export function runInMemoryDay(
           canyons: allocRange(c0, world.mutable.nextCanyonId),
           drops: allocRange(d0, world.mutable.nextDropId),
           shipments: allocRange(s0, world.mutable.nextShipmentId),
+          paragons: newParagonIds,
         };
       }
       allDeltas.push(...deltas);

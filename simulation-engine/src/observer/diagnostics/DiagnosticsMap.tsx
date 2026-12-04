@@ -45,6 +45,7 @@ export function DiagnosticsMap({
   const [factions, setFactions] = useState<MapFaction[]>([]);
   const [burgs, setBurgs] = useState<MapBurgEcon[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mapError, setMapError] = useState<string | null>(null);
   const [layer, setLayer] = useState<"ANOMALIES" | "POLITICAL" | "UNREST">("ANOMALIES");
   const [hovered, setHovered] = useState<{
     burgId: number;
@@ -53,6 +54,26 @@ export function DiagnosticsMap({
     name: string;
     detail: string;
   } | null>(null);
+  const [selectedBurgId, setSelectedBurgId] = useState<number | null>(null);
+  const [burgDetail, setBurgDetail] = useState<{
+    burgId: number;
+    name: string;
+    urbanTier: number;
+    pop: number;
+    food: number;
+    reserveDays: number;
+    wealth: number;
+    unrest: number;
+    crime: number;
+    health: number;
+    localGrainPrice: number;
+    laborTiers: { food: number; resources: number; crafts: number; merchants: number; civic: number; other: number };
+    activeCooldowns: string[];
+    activeTags: string[];
+    paragons: Array<{ id: number; name: string; title: string; corruptionScore: number }>;
+  } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   // Load static map geometry/cells once
   useEffect(() => {
@@ -60,11 +81,17 @@ export function DiagnosticsMap({
     (async () => {
       try {
         const res = await fetch("/api/observer/map?z=0");
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) setMapError(`Map load failed (HTTP ${res.status})`);
+          return;
+        }
         const data = await res.json();
         if (!cancelled && Array.isArray(data.cells)) {
           setCells(data.cells);
+          setMapError(null);
         }
+      } catch (err: any) {
+        if (!cancelled) setMapError(err?.message || "Failed to load map geometry");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -213,9 +240,9 @@ export function DiagnosticsMap({
     }
   }, [cells, bounds, factionColorMap, burgPoints, layer]);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const findClosestBurgAt = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas || burgPoints.length === 0) return;
+    if (!canvas || burgPoints.length === 0) return null;
     const rect = canvas.getBoundingClientRect();
     const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
@@ -226,7 +253,7 @@ export function DiagnosticsMap({
     const ox = (canvas.width - spanX * scale) / 2;
     const oy = (canvas.height - spanY * scale) / 2;
 
-    let closest: typeof hovered = null;
+    let closest: (typeof burgPoints)[number] | null = null;
     let bestDist = 12 * 12;
     for (const bp of burgPoints) {
       const x = ox + (bp.cx - bounds.minX) * scale;
@@ -234,18 +261,52 @@ export function DiagnosticsMap({
       const d2 = (mx - x) ** 2 + (my - y) ** 2;
       if (d2 < bestDist) {
         bestDist = d2;
-        closest = {
-          burgId: bp.burgId,
-          x: e.clientX - rect.left,
-          y: e.clientY - rect.top,
-          name: bp.anomaly ? `${bp.anomaly.name} (#${bp.burgId})` : `Burg #${bp.burgId}`,
-          detail: bp.anomaly
-            ? `Pop ${bp.anomaly.pop} | Food ${bp.anomaly.food} | Wealth ${bp.anomaly.wealth} | Unrest ${bp.anomaly.unrest} | [${bp.anomaly.reasons.join(", ")}]`
-            : `Healthy | Unrest ${bp.unrest}`,
-        };
+        closest = bp;
       }
     }
-    setHovered(closest);
+    if (!closest) return null;
+    return { bp: closest, relX: e.clientX - rect.left, relY: e.clientY - rect.top };
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const hit = findClosestBurgAt(e);
+    if (!hit) {
+      setHovered(null);
+      return;
+    }
+    const { bp, relX, relY } = hit;
+    setHovered({
+      burgId: bp.burgId,
+      x: relX,
+      y: relY,
+      name: bp.anomaly ? `${bp.anomaly.name} (#${bp.burgId})` : `Burg #${bp.burgId}`,
+      detail: bp.anomaly
+        ? `Pop ${bp.anomaly.pop} | Food ${bp.anomaly.food} | Wealth ${bp.anomaly.wealth} | Unrest ${bp.anomaly.unrest} | [${bp.anomaly.reasons.join(", ")}]`
+        : `Healthy | Unrest ${bp.unrest}`,
+    });
+  };
+
+  const loadBurgDetail = async (burgId: number) => {
+    setSelectedBurgId(burgId);
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const res = await fetch(`/api/diagnostics/burg/${burgId}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setBurgDetail(data);
+    } catch (err: any) {
+      setDetailError(err?.message || "Failed to load burg details");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const hit = findClosestBurgAt(e);
+    if (hit) {
+      loadBurgDetail(hit.bp.burgId);
+    }
   };
 
   return (
@@ -275,13 +336,17 @@ export function DiagnosticsMap({
         {loading && (
           <div style={mapStyles.loading}>Loading world map geometry...</div>
         )}
+        {!loading && mapError && (
+          <div style={{ ...mapStyles.loading, color: "#fca5a5" }}>{mapError}</div>
+        )}
         <canvas
           ref={canvasRef}
           width={1100}
           height={460}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHovered(null)}
-          style={{ width: "100%", height: "100%", display: "block", borderRadius: 4 }}
+          onClick={handleCanvasClick}
+          style={{ width: "100%", height: "100%", display: "block", borderRadius: 4, cursor: hovered ? "pointer" : "default" }}
         />
         {hovered && (
           <div
@@ -303,7 +368,51 @@ export function DiagnosticsMap({
         <span>● <span style={{ color: "#ef4444" }}>STARVATION</span></span>
         <span>● <span style={{ color: "#f97316" }}>EXTREME_UNREST / CRIME</span></span>
         <span>● <span style={{ color: "#c084fc" }}>INSOLVENT</span></span>
+        <span style={{ marginLeft: "auto", color: "#64748b" }}>Click any burg marker for drill-down</span>
       </div>
+
+      {selectedBurgId !== null && (
+        <div style={mapStyles.drawer}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+            <strong style={{ color: "#38bdf8" }}>
+              {burgDetail ? `${burgDetail.name} (#${burgDetail.burgId}) — Tier ${burgDetail.urbanTier}` : `Burg #${selectedBurgId}`}
+            </strong>
+            <button onClick={() => { setSelectedBurgId(null); setBurgDetail(null); }} style={mapStyles.tabBtn}>
+              Close
+            </button>
+          </div>
+          {detailLoading && <div style={{ color: "#94a3b8" }}>Loading burg telemetry...</div>}
+          {detailError && <div style={{ color: "#fca5a5" }}>{detailError}</div>}
+          {!detailLoading && burgDetail && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+              <div>
+                <div style={{ color: "#94a3b8", marginBottom: 3 }}>ECONOMY &amp; GRAIN</div>
+                <div>Pop: <strong>{burgDetail.pop.toLocaleString()}</strong> | Health: <strong>{burgDetail.health}</strong></div>
+                <div>Food: <strong>{burgDetail.food.toLocaleString()}</strong> ({burgDetail.reserveDays}d) | Grain Price: <strong style={{ color: "#fbbf24" }}>{burgDetail.localGrainPrice}g</strong></div>
+                <div>Wealth: <strong>{burgDetail.wealth}g</strong> | Unrest: <strong>{burgDetail.unrest}</strong> | Crime: <strong>{burgDetail.crime}</strong></div>
+              </div>
+              <div>
+                <div style={{ color: "#94a3b8", marginBottom: 3 }}>5-TIER LABOR DISTRIBUTION</div>
+                <div>T1 Food: <strong>{burgDetail.laborTiers.food.toLocaleString()}</strong> | T2 Res: <strong>{burgDetail.laborTiers.resources.toLocaleString()}</strong></div>
+                <div>T3 Crafts: <strong>{burgDetail.laborTiers.crafts.toLocaleString()}</strong> | T4 Merch: <strong>{burgDetail.laborTiers.merchants.toLocaleString()}</strong></div>
+                <div>T5 Civic: <strong>{burgDetail.laborTiers.civic.toLocaleString()}</strong> | Other: <strong>{burgDetail.laborTiers.other.toLocaleString()}</strong></div>
+              </div>
+              <div>
+                <div style={{ color: "#94a3b8", marginBottom: 3 }}>SITTING PARAGONS &amp; COOLDOWNS</div>
+                <div>
+                  Paragons:{" "}
+                  {burgDetail.paragons.length > 0
+                    ? burgDetail.paragons.map((p) => `${p.name} (${p.title}, corr ${p.corruptionScore})`).join("; ")
+                    : "None"}
+                </div>
+                <div style={{ color: "#c084fc", marginTop: 2 }}>
+                  Cooldowns: {burgDetail.activeCooldowns.length > 0 ? burgDetail.activeCooldowns.join(", ") : "None"}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -359,5 +468,13 @@ const mapStyles: Record<string, React.CSSProperties> = {
     fontSize: 11,
     color: "#94a3b8",
     flexWrap: "wrap",
+  },
+  drawer: {
+    background: "#0b1220",
+    border: "1px solid #334155",
+    borderRadius: 6,
+    padding: "10px 12px",
+    fontSize: 11,
+    lineHeight: 1.5,
   },
 };

@@ -353,7 +353,19 @@ export function stepBurgOperations(
     events,
   });
 
-  for (const burg of workingBurgs) {
+  const depthMemo = new Map<number, number>();
+  const depthOf = (id: number, seen = new Set<number>()): number => {
+    if (depthMemo.has(id)) return depthMemo.get(id)!;
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    const b = burgById.get(id);
+    const d = b?.upstreamBurgId && burgById.has(b.upstreamBurgId) ? depthOf(b.upstreamBurgId, seen) + 1 : 0;
+    depthMemo.set(id, d);
+    return d;
+  };
+  const orderedBurgs = [...workingBurgs].sort((a, b) => depthOf(b.burgId) - depthOf(a.burgId) || a.burgId - b.burgId);
+
+  for (const burg of orderedBurgs) {
     const totalPop = (Number(burg.origPopNull) || 0) + (Number(burg.popAttuned) || 0);
     if (totalPop <= 0) continue;
 
@@ -784,9 +796,13 @@ export function stepBurgOperations(
     const garrisonAfter = JSON.stringify(military);
 
     wealthWhenProcessed.set(burg.burgId, burg.wealth || 0);
-    const rawNewWealth = Math.floor(
-      Math.max(0, (burg.wealth || 0) + foodFlowRes.wealthDelta - gd.wealthUsed - gd.pay + civic.marketWealth)
+    const prePayWealth = Math.max(
+      0,
+      Math.round((burg.wealth || 0) + foodFlowRes.wealthDelta - gd.wealthUsed + civic.marketWealth)
     );
+    const payDue = Math.round(gd.pay);
+    const payCharged = prePayWealth > 25 ? Math.min(payDue, prePayWealth - 25) : 0;
+    const rawNewWealth = Math.max(0, prePayWealth - payCharged);
     const upgradeRes = evaluateUrbanTierUpgrade({
       burg,
       newWealth: rawNewWealth,

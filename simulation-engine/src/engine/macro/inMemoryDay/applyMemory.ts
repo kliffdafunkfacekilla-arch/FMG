@@ -1100,7 +1100,7 @@ export function applyDeltasInMemory(world: WorldSnapshot, deltas: Delta[]): Reco
       case "paragon.appoint": {
         let nextId = d.paragonId;
         if (nextId === undefined) {
-          let maxId = 0;
+          let maxId = Number((m as any)._paragonMaxId ?? 0);
           for (const k of m.paragons.keys()) if (k > maxId) maxId = k;
           nextId = maxId + 1;
         }

@@ -901,7 +901,11 @@ describe("Macro Kernel, Replay & Tag Engine (Integration)", () => {
         await migrate(pool);
 
         await pool.query("SAVEPOINT w_sched");
-        const bRes = await pool.query(`SELECT burg_id, food FROM sim_burg_economy ORDER BY burg_id ASC LIMIT 1`);
+        const bRes = await pool.query(
+          `SELECT burg_id, food FROM sim_burg_economy
+           WHERE food > (pop_null + pop_attuned) * 4 AND food < (pop_null + pop_attuned) * 15
+           ORDER BY burg_id ASC LIMIT 1`
+        );
         const burgId = Number(bRes.rows[0].burg_id);
         const startFood = Number(bRes.rows[0].food);
         const nextTick = (await readWorldClock(pool)).tick + 1;

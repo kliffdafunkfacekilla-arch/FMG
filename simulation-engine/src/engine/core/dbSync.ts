@@ -253,7 +253,10 @@ export async function loadSpatialSlice(
       set = new Set();
       cellTags.set(cid, set);
     }
-    set.add(String(t.tag));
+    const rawTags = Array.isArray(t.tags) ? t.tags : [];
+    for (const tag of rawTags) {
+      set.add(String(tag));
+    }
   }
 
   const cal = calRes.rows[0];
@@ -762,6 +765,17 @@ export async function flushDirtyState(
         ]
       );
       counts.sim_paragons = (counts.sim_paragons || 0) + (res.rowCount || 0);
+      await db.query(
+        `INSERT INTO entities (ref, kind, name, alive, lod, cell_id, source_table, source_id, created_tick)
+         SELECT 'paragon:' || p.id, 'person',
+                CASE WHEN p.title IS NOT NULL AND p.title <> '' THEN p.name || ' (' || p.title || ')' ELSE p.name END,
+                true, 'macro', b.cell_id, 'sim_paragons', p.id::text, $1::int
+         FROM sim_paragons p
+         LEFT JOIN sim_burg_economy b ON b.burg_id = p.burg_id
+         WHERE p.id = ANY($2::int[])
+         ON CONFLICT (ref) DO NOTHING`,
+        [m.calendar.tick, aliveList.map((p) => p.id)]
+      );
     }
   }
 
@@ -1100,10 +1114,12 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
     }
   }
 
+  const needsCalendar = deltas.some((d) => d.kind === "calendar.set");
+  const needsParagonMax = deltas.some((d) => d.kind === "paragon.appoint" && d.paragonId === undefined);
   const [
     burgRows, cellRows, tagRows, citRows, agentRows,
     facRows, fuRows, paraRows, outlawRows, lairRows, canyonRows,
-    mktRows, commRows, groveRows, wardRows, shipRows, standRows, infraRows,
+    mktRows, commRows, groveRows, wardRows, shipRows, standRows, infraRows, calRows, paraMaxRows,
   ] = await Promise.all([
     burgIds.size > 0
       ? db.query(`SELECT * FROM sim_burg_economy WHERE burg_id = ANY($1::int[])`, [Array.from(burgIds)])
@@ -1164,6 +1180,12 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       : Promise.resolve({ rows: [] }),
     infraBurgIds.size > 0
       ? db.query(`SELECT * FROM sim_infrastructure WHERE burg_id = ANY($1::int[])`, [Array.from(infraBurgIds)])
+      : Promise.resolve({ rows: [] }),
+    needsCalendar
+      ? db.query(`SELECT * FROM sim_calendar ORDER BY id DESC LIMIT 1`)
+      : Promise.resolve({ rows: [] }),
+    needsParagonMax
+      ? db.query(`SELECT COALESCE(MAX(id), 0)::int AS m FROM sim_paragons`)
       : Promise.resolve({ rows: [] }),
   ]);
 
@@ -1501,6 +1523,7 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
     });
   }
 
+  const calRow = (calRows as any)?.rows?.[0];
   return {
     static: {
       bounds: { minX: 0, maxX: 6125, minY: 0, maxY: 2496 },
@@ -1527,18 +1550,18 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
     },
     mutable: {
       calendar: {
-        id: null,
-        tick: 1,
-        year: 1,
-        month: 1,
-        monthName: "Firstseed",
-        dayOfMonth: 1,
-        dayOfYear: 1,
-        season: "Early Spring",
-        moonPhase: "New",
-        activeFlow: "",
-        dragonDomain: "",
-        isShadowWeek: false,
+        id: calRow?.id ? Number(calRow.id) : null,
+        tick: Number(calRow?.tick ?? 1),
+        year: Number(calRow?.year ?? 1),
+        month: Number(calRow?.month ?? 1),
+        monthName: String(calRow?.month_name ?? "Firstseed"),
+        dayOfMonth: Number(calRow?.day_of_month ?? 1),
+        dayOfYear: Number(calRow?.day_of_year ?? 1),
+        season: String(calRow?.season ?? "Early Spring"),
+        moonPhase: String(calRow?.moon_phase ?? "New"),
+        activeFlow: String(calRow?.active_flow ?? ""),
+        dragonDomain: String(calRow?.dragon_domain ?? ""),
+        isShadowWeek: Boolean(calRow?.is_shadow_week ?? false),
       },
       ecoHealth,
       ecoMax,
@@ -1565,6 +1588,7 @@ export async function loadSliceForDeltas(db: Db, deltas: Delta[]): Promise<World
       factionUnits,
       diplomacy: new Map(),
       paragons,
+      ...(needsParagonMax ? { _paragonMaxId: Number((paraMaxRows as any)?.rows?.[0]?.m ?? 0) } : {}),
       outlaws,
       lairs,
       nextLairId: 1,

@@ -273,7 +273,7 @@ export async function buildDirectorInputPayload(
 
     const playerRes = await pool.query(
         `SELECT name, lineage, institution, species, inventory, passive_traits, main_type FROM sim_player_character WHERE id = $1 LIMIT 1`,
-        [playerId]
+        [resolvedPlayerId]
     );
     const player = playerRes.rows[0] || {};
     // No hard-coded person: without a player character row the arc addresses "the party".

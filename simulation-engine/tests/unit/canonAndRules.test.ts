@@ -20,6 +20,7 @@ import { runPrimaryProduction } from "../../src/engine/macro/burgOperations/prod
 import { selectMerchantArbitrageTarget, stepMerchantArbitrage } from "../../src/engine/macro/market/arbitrage.js";
 import { assessLabour, computeSectorWages } from "../../src/engine/macro/burgOperations/labour.js";
 import { applyFoodAndTributeFlows } from "../../src/engine/macro/burgOperations/food.js";
+import { clampBurgWealthDeduction } from "../../src/engine/macro/factions/actions.js";
 import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../../src/engine/facts/facts.js";
 import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag, visibleTags } from "../../src/engine/facts/tagRegistry.js";
 import { TAG_MEETING_RULES, validateTagMeetingRules } from "../../src/engine/tags/tagInteractionEngine.js";
@@ -4376,6 +4377,45 @@ function testReaperUnit() {
         inventory: {},
       });
       assert.ok(res.wealthDelta > 25, `expected wealthDelta > 25 for Tier-3 metropolis, got ${res.wealthDelta}`);
+    });
+
+    it("clampBurgWealthDeduction enforces the 50-wealth municipal reserve floor", () => {
+      assert.equal(clampBurgWealthDeduction(80, 40), 30);
+      assert.equal(clampBurgWealthDeduction(50, 40), 0);
+      assert.equal(clampBurgWealthDeduction(20, 40), 0);
+      assert.equal(clampBurgWealthDeduction(120, 40), 40);
+    });
+
+    it("projectTagCollisionsSnapshot prunes expired @exp tags on citizens beyond the 6th citizen in a burg", () => {
+      const builder = new TestWorld()
+        .withTick(20)
+        .withFaction(1, "Avian Empire", { treasury: 500 })
+        .withCell(901, { factionId: 1 })
+        .withBurg(1, 901, { name: "Excelsis", food: 1000, wealth: 500, unrest: 5, crimeRate: 5, popNull: 120, popAttuned: 0, isCapital: true });
+      for (let i = 1; i <= 8; i++) {
+        builder.withCitizen(i, 1, 901, {
+          name: `Cit${i}`,
+          profession: "Farmer",
+          traits: i === 8 ? ["#BountifulHarvest", "@exp:#BountifulHarvest:15"] : ["#Diligent"],
+        });
+      }
+      const world = builder.build();
+      const snap = projectTagCollisionsSnapshot(world, 20, "Nexar 20, Year 1");
+      assert.ok(
+        snap.citizensNeedingDecay.some((c) => c.citizenId === 8),
+        "8th citizen with expired @exp tag should be included in citizensNeedingDecay"
+      );
+      const out = stepTagCollisions(snap, { random: () => 0 });
+      assert.ok(
+        out.deltas.some(
+          (d) =>
+            d.kind === "tags.remove" &&
+            d.target.kind === "citizen" &&
+            d.target.citizenId === 8 &&
+            d.tags.includes("#BountifulHarvest")
+        ),
+        "stepTagCollisions should emit tags.remove for expired #BountifulHarvest on 8th citizen"
+      );
     });
   });
 });

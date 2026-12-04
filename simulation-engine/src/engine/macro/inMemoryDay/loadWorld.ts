@@ -1008,6 +1008,7 @@ interface SyntheticIdMaps {
   canyon: Map<number, number>;
   drop: Map<number, number>;
   shipment: Map<number, number>;
+  paragon: Map<number, number>;
 }
 
 const SERIAL_TABLES: Array<[keyof StepCreatedSyntheticIds, string, keyof SyntheticIdMaps]> = [
@@ -1017,6 +1018,7 @@ const SERIAL_TABLES: Array<[keyof StepCreatedSyntheticIds, string, keyof Synthet
   ["canyons", "sim_grind_canyons", "canyon"],
   ["drops", "sim_ghostwind_dead_drops", "drop"],
   ["shipments", "sim_trade_shipments", "shipment"],
+  ["paragons", "sim_paragons", "paragon"],
 ];
 
 function remapEntityRef(ref: string, maps: SyntheticIdMaps): string {
@@ -1029,6 +1031,11 @@ function remapEntityRef(ref: string, maps: SyntheticIdMaps): string {
   if (am) {
     const mapped = maps.agent.get(Number(am[1]));
     return mapped !== undefined ? `agent:${mapped}` : ref;
+  }
+  const pm = /^paragon:(\d+)$/.exec(ref);
+  if (pm) {
+    const mapped = maps.paragon.get(Number(pm[1]));
+    return mapped !== undefined ? `paragon:${mapped}` : ref;
   }
   return ref;
 }
@@ -1152,6 +1159,7 @@ export async function commitInMemoryDay(
     canyon: new Map<number, number>(),
     drop: new Map<number, number>(),
     shipment: new Map<number, number>(),
+    paragon: new Map<number, number>(),
   };
 
   if (se.promotedCitizens.length > 0) {

@@ -494,6 +494,7 @@ export interface StepCreatedSyntheticIds {
   canyons: number[];
   drops: number[];
   shipments: number[];
+  paragons: number[];
 }
 
 export interface InMemoryDaySideEffects {

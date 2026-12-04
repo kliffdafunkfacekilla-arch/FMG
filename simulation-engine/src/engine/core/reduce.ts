@@ -148,10 +148,6 @@ function trackDeltaDirty(dirty: DirtyTracker, d: Delta, state: WorldState): void
     case "paragon.appoint":
       if (d.paragonId !== undefined) {
         dirty.paragons.add(d.paragonId);
-      } else {
-        let maxId = 0;
-        for (const k of state.mutable.paragons.keys()) if (k > maxId) maxId = k;
-        if (maxId > 0) dirty.paragons.add(maxId);
       }
       break;
     case "outlawFaction.adjust":
@@ -207,13 +203,22 @@ export function reduce(
   deltas: Delta[],
   dirty?: DirtyTracker
 ): Record<string, number> {
+  let paragonsBefore: Set<number> | null = null;
   if (dirty) {
+    if (deltas.some((d) => d.kind === "paragon.appoint" && d.paragonId === undefined)) {
+      paragonsBefore = new Set(state.mutable.paragons.keys());
+    }
     for (const d of deltas) {
       trackDeltaDirty(dirty, d, state);
     }
   }
   const counts = applyDeltasInMemory(state, deltas);
   if (dirty) {
+    if (paragonsBefore) {
+      for (const pid of state.mutable.paragons.keys()) {
+        if (!paragonsBefore.has(pid)) dirty.paragons.add(pid);
+      }
+    }
     // Capture destination burgIds after citizen.move
     for (const cid of dirty.citizens) {
       const c = state.mutable.citizens.get(cid);

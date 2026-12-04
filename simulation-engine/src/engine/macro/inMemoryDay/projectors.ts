@@ -2367,6 +2367,13 @@ export function projectTagCollisionsSnapshot(
 
   for (const c of allCitsSorted) {
     if (
+      c.traits.length > 0 &&
+      c.traits.some((e) => e.startsWith("@exp:") || e.startsWith("@cd:") || EPHEMERAL_STATE_SET.has(e))
+    ) {
+      citizensNeedingDecay.push({ citizenId: c.citizenId, rawTraits: [...c.traits] });
+    }
+
+    if (
       !populatedBurgSet.has(c.settlementId) ||
       (c.lifeStage || "ADULT") !== "ADULT" ||
       c.allegianceStatus !== "CIVILIAN"
@@ -2376,13 +2383,6 @@ export function projectTagCollisionsSnapshot(
     const seen = countPerBurg.get(c.settlementId) || 0;
     if (seen >= 6) continue;
     countPerBurg.set(c.settlementId, seen + 1);
-
-    if (
-      c.traits.length > 0 &&
-      c.traits.some((e) => e.startsWith("@exp:") || e.startsWith("@cd:") || EPHEMERAL_STATE_SET.has(e))
-    ) {
-      citizensNeedingDecay.push({ citizenId: c.citizenId, rawTraits: [...c.traits] });
-    }
 
     if (activeBurgSet.has(c.settlementId)) {
       let list = citizensByBurg.get(c.settlementId);

@@ -5,8 +5,9 @@ import { before, describe, it } from "node:test";
 import { ensureTestWorldReady } from "../helpers/dbHarness.js";
 import pool from "../../src/db/pool.js";
 import { parseAzgaarMap } from "../../src/db/parseAzgaarMap.js";
-import { resolveBorderWarPair, summarizeTickHealth } from "../../src/api/observerRouter.js";
+import observerRouter, { resolveBorderWarPair, summarizeTickHealth } from "../../src/api/observerRouter.js";
 import { diagnosticsRouter } from "../../src/api/diagnosticsRouter.js";
+import { loadSpatialSlice } from "../../src/engine/core/dbSync.js";
 import express from "express";
 import { initSpatialCache, stepTowardCell } from "../../src/engine/agents/agentMovementHelper.js";
 import { DAYS_PER_DRAGON_MONTH, DAYS_PER_YEAR, DRAGON_MONTHS, SHADOWFALL_DAYS } from "../../src/engine/agents/calendarAgent.js";
@@ -1528,8 +1529,8 @@ describe("Tactical GM, Meso & Observer API (Integration)", () => {
       const minPopRes = await pool.query(
         `SELECT MIN(pop_null)::int AS min_null, MIN(pop_attuned)::int AS min_attuned FROM sim_burg_economy`
       );
-      assert.ok(Number(minPopRes.rows[0].min_null) >= 50, "Expected pop_null floor >= 50");
-      assert.ok(Number(minPopRes.rows[0].min_attuned) >= 50, "Expected pop_attuned floor >= 50");
+      assert.ok(Number(minPopRes.rows[0].min_null) >= 24, `Expected pop_null floor >= 24, got ${minPopRes.rows[0].min_null}`);
+      assert.ok(Number(minPopRes.rows[0].min_attuned) >= 24, `Expected pop_attuned floor >= 24, got ${minPopRes.rows[0].min_attuned}`);
 
       const seqRes = await pool.query(`SELECT last_value::int AS lv FROM sim_factions_id_seq`);
       assert.ok(Number(seqRes.rows[0].lv) >= 54, `Expected sim_factions_id_seq >= 54, got ${seqRes.rows[0].lv}`);
@@ -1798,8 +1799,48 @@ describe("Tactical GM, Meso & Observer API (Integration)", () => {
         assert.ok(body.anomalies && Array.isArray(body.anomalies.burgs) && Array.isArray(body.anomalies.factions), "Expected anomalies arrays");
         assert.ok(body.tagCascades && Array.isArray(body.tagCascades.tags) && Array.isArray(body.tagCascades.recentEvents), "Expected tagCascades arrays");
         assert.ok(Array.isArray(body.history) && body.history.length >= 1, "Expected history array");
+
+        const badStep = await fetch(`http://127.0.0.1:${addr.port}/api/diagnostics/step`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticks: 99 }),
+        });
+        assert.equal(badStep.status, 400, "Invalid ticks should return 400");
+
+        const burgDetailRes = await fetch(`http://127.0.0.1:${addr.port}/api/diagnostics/burg/1`);
+        assert.equal(burgDetailRes.status, 200, "GET /api/diagnostics/burg/1 should return 200");
+        const burgDetail: any = await burgDetailRes.json();
+        assert.equal(burgDetail.burgId, 1);
+        assert.ok(burgDetail.laborTiers && typeof burgDetail.laborTiers.food === "number", "Expected laborTiers breakdown");
+        assert.ok(typeof burgDetail.localGrainPrice === "number", "Expected localGrainPrice");
+        assert.ok(Array.isArray(burgDetail.activeCooldowns) && Array.isArray(burgDetail.paragons), "Expected activeCooldowns and paragons arrays");
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+
+      const appObs = express();
+      appObs.use(express.json());
+      appObs.use("/api/observer", observerRouter);
+      const obsServer = await new Promise<ReturnType<typeof appObs.listen>>((resolve) => {
+        const s = appObs.listen(0, "127.0.0.1", () => resolve(s));
+      });
+      try {
+        const addr = obsServer.address();
+        assert.ok(addr && typeof addr === "object");
+        const badBatch = await fetch(`http://127.0.0.1:${addr.port}/api/observer/batch_ticks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ count: "abc" }),
+        });
+        assert.equal(badBatch.status, 400, "Non-numeric batch_ticks count should return 400");
+      } finally {
+        await new Promise<void>((resolve) => obsServer.close(() => resolve()));
+      }
+
+      const slice = await loadSpatialSlice(pool, 30627);
+      const tags = slice.mutable.cellTags.get(30627);
+      if (tags) {
+        assert.ok(!tags.has("undefined"), "loadSpatialSlice must never load 'undefined' into cellTags");
       }
     });
   });

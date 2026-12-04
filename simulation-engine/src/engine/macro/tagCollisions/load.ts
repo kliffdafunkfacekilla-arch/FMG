@@ -133,6 +133,23 @@ export async function loadTagCollisions(
         });
       }
     }
+    const decayRes = await client.query(
+      `SELECT citizen_id, COALESCE(traits, '[]'::jsonb) AS traits
+       FROM population_demographics
+       WHERE traits::text LIKE '%@exp:%' OR traits::text LIKE '%@cd:%'
+       ORDER BY citizen_id ASC
+       LIMIT 1000`
+    );
+    const seenDecayIds = new Set(decayList.map((d) => d.citizenId));
+    for (const r of decayRes.rows) {
+      const cid = Number(r.citizen_id);
+      if (seenDecayIds.has(cid)) continue;
+      const rawTraits: string[] = Array.isArray(r.traits) ? r.traits.map(String) : [];
+      if (rawTraits.length > 0) {
+        decayList.push({ citizenId: cid, rawTraits });
+        seenDecayIds.add(cid);
+      }
+    }
     decayList.sort((a, b) => a.citizenId - b.citizenId);
     citizensNeedingDecay.push(...decayList);
   }

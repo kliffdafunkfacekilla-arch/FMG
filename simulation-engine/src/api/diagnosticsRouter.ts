@@ -6,6 +6,7 @@ import { loadFullWorld } from "../engine/core/dbSync.js";
 import { parseTagExpiries, visibleTags } from "../engine/facts/tagRegistry.js";
 import { collectWorldInvariantErrors } from "../engine/health/invariants.js";
 import { executeMasterTick } from "../engine/masterOrchestrator.js";
+import { readWorldClock, setClockTickInProgress } from "../engine/clock/clock.js";
 
 type Db = { query: (text: string, params?: any[]) => Promise<any> };
 
@@ -86,6 +87,11 @@ export interface DiagnosticsSnapshot {
 
 const MAX_HISTORY_POINTS = 60;
 const historyRing: DiagnosticsHistoryPoint[] = [];
+let stepInProgress = false;
+
+export function clearDiagnosticsHistory(): void {
+  historyRing.length = 0;
+}
 
 function pushHistoryPoint(point: DiagnosticsHistoryPoint): void {
   const existingIdx = historyRing.findIndex((p) => p.tick === point.tick);
@@ -355,14 +361,124 @@ diagnosticsRouter.get("/snapshot", async (_req, res) => {
   }
 });
 
-diagnosticsRouter.post("/step", async (req, res) => {
+diagnosticsRouter.get("/burg/:burgId", async (req, res) => {
+  const burgId = Number(req.params.burgId);
+  if (!Number.isInteger(burgId) || burgId <= 0) {
+    res.status(400).json({ error: "Invalid burgId" });
+    return;
+  }
   try {
-    const ticks = Number(req.body?.ticks);
-    if (ticks !== 1 && ticks !== 7 && ticks !== 30) {
-      res.status(400).json({ error: "ticks must be 1, 7, or 30" });
+    const [bRes, profRes, paraRes, priceRes] = await Promise.all([
+      pool.query(
+        `SELECT burg_id, name, cell_id, urban_tier, food, wealth, unrest, crime_rate, health,
+                (COALESCE(pop_null, 0) + COALESCE(pop_attuned, 0))::int AS pop
+         FROM sim_burg_economy
+         WHERE burg_id = $1`,
+        [burgId]
+      ),
+      pool.query(
+        `SELECT profession, SUM(unit_size)::int AS heads
+         FROM population_demographics
+         WHERE settlement_id = $1 AND allegiance_status = 'CIVILIAN' AND cause_of_death IS NULL
+         GROUP BY profession`,
+        [burgId]
+      ),
+      pool.query(
+        `SELECT id, name, title, COALESCE(corruption_score, 0)::int AS corruption_score
+         FROM sim_paragons
+         WHERE burg_id = $1
+         ORDER BY id ASC`,
+        [burgId]
+      ),
+      pool.query(`SELECT current_price FROM sim_commodity_prices WHERE commodity = 'Grain' LIMIT 1`),
+    ]);
+    const b = bRes.rows[0];
+    if (!b) {
+      res.status(404).json({ error: "Burg not found" });
       return;
     }
+    const cellId = Number(b.cell_id);
+    const tagRes = cellId > 0
+      ? await pool.query(`SELECT tags FROM sim_cell_tags WHERE cell_id = $1 AND z_layer = 0 LIMIT 1`, [cellId])
+      : { rows: [] };
+    const rawCellTags = parseJsonArray(tagRes.rows[0]?.tags);
+    const activeCooldowns = rawCellTags.filter((t) => t.startsWith("@cd:"));
+    const activeTags = visibleTags(rawCellTags);
 
+    const foodProfs = new Set(["Farmer", "Farm Hand", "Fisherman", "Baker", "Miller", "Livestock Herder", "Hunter & Trapper", "Orchard Youth", "Pasture Youth"]);
+    const resourceProfs = new Set(["Carpenter", "Stonemason", "Quarryman", "Miner", "Woodcutter", "Hedge Herbalist", "Apothecary Apprentice", "Mason Apprentice"]);
+    const craftProfs = new Set(["Blacksmith", "Weaver", "Cobbler", "Tanner", "Potter", "Cooper", "Foundry Worker", "Armorer", "Bowyer", "Tinker Apprentice"]);
+    const merchantProfs = new Set(["Merchant Trader", "Caravan Drover", "Caravan Guard"]);
+    const civicProfs = new Set(["City Watchman", "Gate Sentry", "Town Scribe", "Town Investigator", "Magistrate", "Sanctuary Healer", "Temple Priest", "Priest"]);
+
+    const laborTiers = { food: 0, resources: 0, crafts: 0, merchants: 0, civic: 0, other: 0 };
+    for (const row of profRes.rows) {
+      const p = String(row.profession || "");
+      const h = Number(row.heads) || 0;
+      if (foodProfs.has(p)) laborTiers.food += h;
+      else if (resourceProfs.has(p)) laborTiers.resources += h;
+      else if (craftProfs.has(p)) laborTiers.crafts += h;
+      else if (merchantProfs.has(p)) laborTiers.merchants += h;
+      else if (civicProfs.has(p)) laborTiers.civic += h;
+      else laborTiers.other += h;
+    }
+
+    const pop = Math.max(1, Number(b.pop) || 0);
+    const food = Number(b.food) || 0;
+    const reserveDays = Math.round((food / pop) * 10) / 10;
+    const baseGrain = Number(priceRes.rows[0]?.current_price ?? 10);
+    const priceMult = reserveDays < 5 ? 1.8 : reserveDays > 10 ? 0.7 : 1.0;
+    const localGrainPrice = Math.round(baseGrain * priceMult * 100) / 100;
+
+    res.json({
+      burgId: Number(b.burg_id),
+      name: String(b.name),
+      cellId,
+      urbanTier: Number(b.urban_tier) || 1,
+      pop,
+      food,
+      reserveDays,
+      wealth: Number(b.wealth) || 0,
+      unrest: Number(b.unrest) || 0,
+      crime: Number(b.crime_rate) || 0,
+      health: Number(b.health) || 100,
+      localGrainPrice,
+      laborTiers,
+      activeCooldowns,
+      activeTags,
+      paragons: paraRes.rows.map((p: any) => ({
+        id: Number(p.id),
+        name: String(p.name),
+        title: String(p.title),
+        corruptionScore: Number(p.corruption_score) || 0,
+      })),
+    });
+  } catch (err: any) {
+    console.error("[diagnostics] burg detail failed:", err);
+    res.status(500).json({ error: err?.message || "Failed to load burg details" });
+  }
+});
+
+diagnosticsRouter.post("/step", async (req, res) => {
+  if (stepInProgress) {
+    res.status(429).json({ error: "A diagnostics step is already in progress." });
+    return;
+  }
+  const clock = await readWorldClock(pool).catch(() => null);
+  if (clock?.tick_in_progress) {
+    res.status(429).json({ error: "A simulation tick is currently in progress." });
+    return;
+  }
+
+  const ticks = Number(req.body?.ticks);
+  if (ticks !== 1 && ticks !== 7 && ticks !== 30) {
+    res.status(400).json({ error: "ticks must be 1, 7, or 30" });
+    return;
+  }
+
+  stepInProgress = true;
+  await setClockTickInProgress(pool, true).catch(() => {});
+  try {
     let totalMs = 0;
     for (let i = 0; i < ticks; i++) {
       const t0 = performance.now();
@@ -397,5 +513,8 @@ diagnosticsRouter.post("/step", async (req, res) => {
   } catch (err: any) {
     console.error("[diagnostics] step failed:", err);
     res.status(500).json({ error: err?.message || "Failed to step simulation" });
+  } finally {
+    await setClockTickInProgress(pool, false).catch(() => {});
+    stepInProgress = false;
   }
 });

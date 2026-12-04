@@ -332,7 +332,7 @@ export async function applyTurnConsequences(params: {
       await pool.query(
         `INSERT INTO sim_events (tick, tier, lore_date, burg_id, faction_id, type, message)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [1, "MINOR", "Cruorbus 1st Era", 1, 1, "HIGHWAY_PATROL_VICTORY", `Highway brigand ${targetNPC.name} was eliminated by ${player.name} in Sector (${rx}, ${ry}). Road safety improved.`]
+        [stamp.tick, "MINOR", stamp.loreDate, stamp.burgId, stamp.factionId, "HIGHWAY_PATROL_VICTORY", `Highway brigand ${targetNPC.name} was eliminated by ${player.name} in Sector (${rx}, ${ry}). Road safety improved.`]
       );
       simDeltaNotice += " | 🌍 SIMULATION: Crime Rate -3 & Unrest -2 in Regional Province";
     } catch (err) {
@@ -357,7 +357,7 @@ export async function applyTurnConsequences(params: {
       await pool.query(
         `INSERT INTO sim_events (tick, tier, lore_date, burg_id, faction_id, type, message)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [1, "MINOR", "Cruorbus 1st Era", 1, 1, "CARTEL_INTERRUPTED", `Smuggler ring disrupted by ${player.name} in Sector (${rx}, ${ry}). Cartel manpower fractured.`]
+        [stamp.tick, "MINOR", stamp.loreDate, stamp.burgId, stamp.factionId, "CARTEL_INTERRUPTED", `Smuggler ring disrupted by ${player.name} in Sector (${rx}, ${ry}). Cartel manpower fractured.`]
       );
       simDeltaNotice += " | 🕵️ SIMULATION: Cartel Manpower -4, Heat +8 in Underworld";
     } catch (err) {
@@ -379,7 +379,7 @@ export async function applyTurnConsequences(params: {
       await pool.query(
         `INSERT INTO sim_events (tick, tier, lore_date, burg_id, faction_id, type, message)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [1, "MAJOR", "Cruorbus 1st Era", 1, 1, "APEX_BEAST_SLAIN", `The predator ${targetNPC.name} was vanquished by ${player.name} in Sector (${rx}, ${ry}). The wild balance shifts.`]
+        [stamp.tick, "MAJOR", stamp.loreDate, stamp.burgId, stamp.factionId, "APEX_BEAST_SLAIN", `The predator ${targetNPC.name} was vanquished by ${player.name} in Sector (${rx}, ${ry}). The wild balance shifts.`]
       );
       await pool.query(
         `INSERT INTO sim_global_events (layer, type, message, regional_x, regional_y, radius, intensity, velocity_x, velocity_y, duration)

@@ -9,6 +9,7 @@ import { getBurgCohortWorkforce } from "../engine/entities/population.js";
 import { readWorldClock, setClockRunning } from "../engine/clock/clock.js";
 import { enqueueCommand, isWorkerActive, waitForCommand, WORKER_LOCK_KEY } from "../worker/commands.js";
 import { clearActiveRegionsCache } from "./regionalRouter.js";
+import { clearDiagnosticsHistory } from "./diagnosticsRouter.js";
 
 const observerRouter = Router();
 type Db = { query: (text: string, params?: any[]) => Promise<any> };
@@ -321,6 +322,13 @@ async function runTrackedTick() {
 const useLegacyInProcessTick = () => process.env.SIM_WORKER === "off";
 
 let autoplayTimer: any = null;
+
+export function stopObserverAutoplay(): void {
+  if (autoplayTimer) {
+    clearInterval(autoplayTimer);
+    autoplayTimer = null;
+  }
+}
 observerRouter.post("/autoplay", async (req, res) => {
     const enabled = Boolean(req.body?.enabled);
     if (!useLegacyInProcessTick()) {
@@ -482,7 +490,12 @@ observerRouter.post("/batch_ticks", async (req, res) => {
     return res.status(429).json({ error: "World reset in progress. Please wait." });
   }
 
-  const count = Math.min(Math.max(Number(req.body.count || 1), 1), 25);
+  const rawCount = req.body?.count ?? 1;
+  const parsedCount = Number(rawCount);
+  if (!Number.isFinite(parsedCount)) {
+    return res.status(400).json({ error: "count must be a finite number" });
+  }
+  const count = Math.min(Math.max(Math.trunc(parsedCount), 1), 25);
   if (!useLegacyInProcessTick()) {
     try {
       const clock = await readWorldClock(pool);
@@ -928,10 +941,18 @@ observerRouter.get("/metaphysics", async (req, res) => {
 
 // Trigger Controlled Instability Crises (Famine & Bandits, Chaos Surge & Abandonment, Hard Winter, Corrupt Leader Embargo, Border War)
 observerRouter.post("/trigger_crisis", async (req, res) => {
+  const { type, cellId: rawCellId, burgId: rawBurgId, intensity: rawIntensity = 85 } = req.body || {};
+  if (typeof type !== "string" || !type.trim()) {
+    return res.status(400).json({ error: "type is required" });
+  }
+  const parsedIntensity = Number(rawIntensity);
+  if (!Number.isFinite(parsedIntensity)) {
+    return res.status(400).json({ error: "intensity must be a finite number" });
+  }
+  const intensity = Math.min(100, Math.max(1, Math.trunc(parsedIntensity)));
   const client = await pool.connect();
   let inTx = false;
   try {
-    const { type, cellId: rawCellId, burgId: rawBurgId, intensity = 85 } = req.body;
     let cellId = Number(rawCellId) || 0;
     let burgId = Number(rawBurgId) || 0;
 
@@ -1134,31 +1155,32 @@ observerRouter.post("/reset", async (req, res) => {
     return res.status(429).json({ error: "Reset already in progress." });
   }
 
-  // Halt background autoplay during world reset to prevent race conditions
-  if (!useLegacyInProcessTick()) {
-    await enqueueCommand(pool, "stop", {}).catch(() => {});
-    await setClockRunning(pool, false).catch(() => {});
-    // Wait up to 5s for any in-flight tick to finish before dropping/recreating tables.
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const c = await readWorldClock(pool).catch(() => null);
-      if (!c?.tick_in_progress) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    const afterWait = await readWorldClock(pool).catch(() => null);
-    if (afterWait?.tick_in_progress) {
-      return res.status(429).json({ error: "Worker tick is still in progress; retry reset shortly." });
-    }
-  }
-  if (autoplayTimer) {
-    clearInterval(autoplayTimer);
-    autoplayTimer = null;
-  }
-
-  const lockClient = await pool.connect();
-  let gotAdvisLock = false;
   resetInProgress = true;
+  let lockClient: any = null;
+  let gotAdvisLock = false;
   try {
+    // Halt background autoplay during world reset to prevent race conditions
+    if (!useLegacyInProcessTick()) {
+      await enqueueCommand(pool, "stop", {}).catch(() => {});
+      await setClockRunning(pool, false).catch(() => {});
+      // Wait up to 5s for any in-flight tick to finish before dropping/recreating tables.
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const c = await readWorldClock(pool).catch(() => null);
+        if (!c?.tick_in_progress) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const afterWait = await readWorldClock(pool).catch(() => null);
+      if (afterWait?.tick_in_progress) {
+        return res.status(429).json({ error: "Worker tick is still in progress; retry reset shortly." });
+      }
+    }
+    if (autoplayTimer) {
+      clearInterval(autoplayTimer);
+      autoplayTimer = null;
+    }
+
+    lockClient = await pool.connect();
     const workerRunning = await isWorkerActive(pool).catch(() => false);
     if (!workerRunning) {
       const lockRes = await lockClient.query(`SELECT pg_try_advisory_lock($1) AS ok`, [WORKER_LOCK_KEY]);
@@ -1170,6 +1192,7 @@ observerRouter.post("/reset", async (req, res) => {
     console.log("[API] World reset requested...");
     const result = await resetWorld();
     clearActiveRegionsCache();
+    clearDiagnosticsHistory();
     lastTickHealth = null;
     lastTickError = null;
     console.log("[API] World reset complete:", result.stats);
@@ -1178,10 +1201,10 @@ observerRouter.post("/reset", async (req, res) => {
     console.error("Reset error:", error.message);
     res.status(500).json({ error: error.message || "Reset failed" });
   } finally {
-    if (gotAdvisLock) {
+    if (gotAdvisLock && lockClient) {
       await lockClient.query(`SELECT pg_advisory_unlock($1)`, [WORKER_LOCK_KEY]).catch(() => {});
     }
-    lockClient.release();
+    if (lockClient) lockClient.release();
     resetInProgress = false;
   }
 });

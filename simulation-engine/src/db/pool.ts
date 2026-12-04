@@ -8,6 +8,10 @@ dotenv.config({ path: path.resolve(__dirname, "..", "..", ".env") });
 // Create a Postgres Pool
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || "postgres://postgres@localhost:5432/postgres",
+  max: Number(process.env.PG_POOL_MAX) || 20,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+  statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS) || 30_000,
 });
 
 // An idle client that loses its connection (Postgres restarted or stopped, network reset) emits 'error'

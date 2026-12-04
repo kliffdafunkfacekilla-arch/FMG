@@ -48,7 +48,7 @@ import { stepActiveRegions } from "../api/regionalRouter";
 import { DAYS_PER_MONTH, DAYS_PER_YEAR } from "./canon/calendar.js";
 import { stepFactionCollapse } from "./macro/factionCollapse/step.js";
 import { migrate } from "../db/migrate.js";
-import { flushStepDeltas, logDeltas, type Delta, type DeltaEmitter } from "./deltas/index.js";
+import { applyDeltas, flushStepDeltas, logDeltas, logRejectedDeltas, validateDeltas, type Delta, type DeltaEmitter } from "./deltas/index.js";
 import { KERNEL_KINDS } from "./deltas/apply.js";
 import { loadReaper } from "./macro/reaper/load.js";
 import { loadLives } from "./macro/lives/load.js";
@@ -234,21 +234,29 @@ async function runTick(): Promise<TickResult> {
                 try {
                     const deltas = await fn();
                     if (deltas.length > 0) {
-                        const kernelDeltas: Delta[] = [];
-                        const legacyDeltas: Delta[] = [];
-                        for (const d of deltas) {
-                            if (KERNEL_KINDS.has(d.kind)) kernelDeltas.push(d);
-                            else legacyDeltas.push(d);
+                        const { ok, rejected } = await validateDeltas(deltas, client);
+                        if (rejected.length > 0) {
+                            console.warn(`[deltas:agent:${name}] Rejected ${rejected.length} delta(s): ${rejected.slice(0, 3).map((r) => r.reason).join("; ")}`);
+                            await logRejectedDeltas(rejected, `agent:${name}`, tick, client).catch(() => 0);
                         }
-                        if (kernelDeltas.length > 0) {
-                            const dirty = createDirtyTracker(kernelState);
-                            reduce(kernelState, kernelDeltas, dirty);
-                            await flushDirtyState(client, kernelState, dirty);
-                            await logDeltas(kernelDeltas, `agent:${name}`, tick, client);
-                        }
-                        if (legacyDeltas.length > 0) {
-                            reduce(kernelState, legacyDeltas);
-                            await flushStepDeltas(client, `agent:${name}`, tick, legacyDeltas);
+                        if (ok.length > 0) {
+                            const kernelDeltas: Delta[] = [];
+                            const legacyDeltas: Delta[] = [];
+                            for (const d of ok) {
+                                if (KERNEL_KINDS.has(d.kind)) kernelDeltas.push(d);
+                                else legacyDeltas.push(d);
+                            }
+                            if (kernelDeltas.length > 0) {
+                                const dirty = createDirtyTracker(kernelState);
+                                reduce(kernelState, kernelDeltas, dirty);
+                                await flushDirtyState(client, kernelState, dirty);
+                                await logDeltas(kernelDeltas, `agent:${name}`, tick, client);
+                            }
+                            if (legacyDeltas.length > 0) {
+                                reduce(kernelState, legacyDeltas);
+                                await applyDeltas(legacyDeltas, client);
+                                await logDeltas(legacyDeltas, `agent:${name}`, tick, client);
+                            }
                         }
                     }
                 } catch (e) { thrown = e; }
