@@ -54,6 +54,10 @@ app.get(['/dashboard', '/observer'], (req, res) => {
   res.sendFile(path.join(__dirname, '../dist-client/index.html'));
 });
 
+app.get('/play', (_req, res) => {
+  res.sendFile(path.join(__dirname, '../dist-client/play.html'));
+});
+
 app.use('/api/dm', dmRouter);
 app.use('/api/observer', observerRouter);
 app.use('/api/regional', regionalRouter);

@@ -122,6 +122,7 @@ export interface BurgOpSnap {
   seaPrey?: number | undefined;
   cellEcoHealth: number;
   cellEcoMax: number;
+  cellTags?: ReadonlySet<string> | readonly string[] | undefined;
   workforce: Record<string, { records: number; people: number }>;
   inventory: Record<string, number>;
 }

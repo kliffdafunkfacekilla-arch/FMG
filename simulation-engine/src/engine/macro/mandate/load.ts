@@ -69,6 +69,7 @@ export async function resolveMandateRecruits(
        AND p.sim_lod = 'ACTIVE'
        AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
      ORDER BY p.settlement_id,
+       CASE WHEN p.traits ?| ARRAY['#OverburdenedTaxpayer','#Wanted','#PenitentPilgrim'] THEN 0 ELSE 1 END,
        CASE WHEN p.temper = 'VENGEFUL' THEN 1 WHEN p.temper = 'BITTER' THEN 2 WHEN p.temper = 'FANATICAL' THEN 3 ELSE 4 END,
        ${sqlShuffle("p.citizen_id")}`,
     [chosenIds]

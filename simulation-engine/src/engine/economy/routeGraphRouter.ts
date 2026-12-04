@@ -742,7 +742,8 @@ export async function findTradeRoute(client: Db, opts: FindRouteOptions): Promis
 export function advanceAlongPath(
   pathCells: number[],
   currentIndex: number,
-  mode: TransportMode
+  mode: TransportMode,
+  budgetMult = 1
 ): PathStepResult {
   if (!Array.isArray(pathCells) || pathCells.length === 0) {
     return { nextIndex: 0, nextCellId: 0, visitedCells: [], arrived: true, stepDist: 0 };
@@ -760,7 +761,8 @@ export function advanceAlongPath(
     };
   }
 
-  const budget = Math.min(MAX_CONVOY_STEP_UNITS, MODE_STEP_BUDGET[mode] || 56);
+  const baseBudget = Math.min(MAX_CONVOY_STEP_UNITS, MODE_STEP_BUDGET[mode] || 56);
+  const budget = Math.max(10, Math.round(baseBudget * Math.max(0.25, budgetMult)));
   let idx = safeIdx;
   let accDist = 0;
   const visitedCells: number[] = [];

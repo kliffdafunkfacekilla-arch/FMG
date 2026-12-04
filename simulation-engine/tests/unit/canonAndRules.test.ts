@@ -21,6 +21,24 @@ import { selectMerchantArbitrageTarget, stepMerchantArbitrage } from "../../src/
 import { assessLabour, computeSectorWages } from "../../src/engine/macro/burgOperations/labour.js";
 import { applyFoodAndTributeFlows } from "../../src/engine/macro/burgOperations/food.js";
 import { clampBurgWealthDeduction } from "../../src/engine/macro/factions/actions.js";
+import { generateRegionTerrain } from "../../src/engine/maps/regionTerrain.js";
+import { wrapRegionalCoords } from "../../src/api/regionalRouter.js";
+import {
+  BUILDING_MATERIALS,
+  canAfford as canAffordBuilding,
+  computeMaterialResistances,
+  pay as payBuilding,
+  selectBuildingMaterials,
+} from "../../src/engine/macro/burgOperations/buildings.js";
+import { gather } from "../../src/engine/macro/burgOperations/gathering.js";
+import { applyChaosAndSpecialtyRemedies } from "../../src/engine/macro/burgOperations/health.js";
+import { computeSiegeDefenseMultiplier } from "../../src/engine/maps/civicFlags.js";
+import { generateChaosSurge } from "../../src/engine/rpg/chaosSurgeEngine.js";
+import {
+  projectCultistRecruitSnapshot,
+  projectWardenAwakeningSnapshot,
+  resolveMandateRecruitsInMemory,
+} from "../../src/engine/macro/inMemoryDay/projectors.js";
 import { ABUNDANCE_FOOD_THRESHOLD, FAMINE_FOOD_THRESHOLD, facts, factTags } from "../../src/engine/facts/facts.js";
 import { ALL_REGISTERED_TAGS, getTagGroup, isRegisteredTag, visibleTags } from "../../src/engine/facts/tagRegistry.js";
 import { TAG_MEETING_RULES, validateTagMeetingRules } from "../../src/engine/tags/tagInteractionEngine.js";
@@ -4416,6 +4434,306 @@ function testReaperUnit() {
         ),
         "stepTagCollisions should emit tags.remove for expired #BountifulHarvest on 8th citizen"
       );
+    });
+
+    it("generateRegionTerrain blends elevation smoothly across shared (worldX, worldY) borders and wraps 8-way edges", () => {
+      const cellA = generateRegionTerrain({
+        cellId: 101,
+        elevation: 30,
+        biome: 4,
+        neighbors: [{ cellId: 102, biome: 7, elevation: 70, angle: 0 }],
+        hasRiver: false,
+        worldX: 0,
+        worldY: 0,
+        worldSeed: 1337,
+      });
+      const cellB = generateRegionTerrain({
+        cellId: 102,
+        elevation: 70,
+        biome: 7,
+        neighbors: [{ cellId: 101, biome: 4, elevation: 30, angle: Math.PI }],
+        hasRiver: false,
+        worldX: 1,
+        worldY: 0,
+        worldSeed: 1337,
+      });
+
+      // Compare right edge (x = 99) of cellA with left edge (x = 0) of cellB
+      let maxDiff = 0;
+      for (let y = 0; y < 100; y++) {
+        const eleA = cellA.elevation[y * 100 + 99]!;
+        const eleB = cellB.elevation[y * 100 + 0]!;
+        const diff = Math.abs(eleA - eleB);
+        if (diff > maxDiff) maxDiff = diff;
+      }
+      assert.ok(maxDiff < 12, `Expected smooth elevation continuity across shared border, maxDiff=${maxDiff}`);
+
+      // River entry/exit matching across North-South pair (cellN -> cellS)
+      const north = generateRegionTerrain({
+        cellId: 201,
+        elevation: 50,
+        biome: 4,
+        neighbors: [{ cellId: 202, biome: 4, elevation: 50, angle: Math.PI / 2 }],
+        hasRiver: true,
+        worldX: 0,
+        worldY: 0,
+      });
+      const south = generateRegionTerrain({
+        cellId: 202,
+        elevation: 50,
+        biome: 4,
+        neighbors: [{ cellId: 201, biome: 4, elevation: 50, angle: -Math.PI / 2 }],
+        hasRiver: true,
+        worldX: 0,
+        worldY: 1,
+      });
+      const northExitXs = Array.from({ length: 100 }, (_, x) => x).filter((x) => north.river.has(99 * 100 + x));
+      const southEntryXs = Array.from({ length: 100 }, (_, x) => x).filter((x) => south.river.has(0 * 100 + x));
+      assert.deepEqual(northExitXs, southEntryXs, "River exit on south edge must match entry on north edge pixel-for-pixel");
+
+      // Edge-crossing coordinate wrapping
+      assert.deepEqual(wrapRegionalCoords(100, 42), { dir: "E", rx: 0, ry: 42 });
+      assert.deepEqual(wrapRegionalCoords(-1, 42), { dir: "W", rx: 99, ry: 42 });
+      assert.deepEqual(wrapRegionalCoords(-1, -1), { dir: "NW", rx: 99, ry: 99 });
+      assert.deepEqual(wrapRegionalCoords(100, 100), { dir: "SE", rx: 0, ry: 0 });
+    });
+
+    it("Interchangeable 2-to-4 building materials, distinct resistances, and biome trophic ecology", () => {
+      assert.ok(BUILDING_MATERIALS.includes("reeds"));
+      assert.ok(BUILDING_MATERIALS.includes("bone"));
+      assert.ok(BUILDING_MATERIALS.includes("hide"));
+      assert.ok(BUILDING_MATERIALS.includes("coral"));
+
+      const recipe = { a: 4, b: 3, c: 1, work: 4 }; // 8 total units
+      // Single material fails (< 2 distinct materials)
+      assert.equal(canAffordBuilding({ stone: 50 }, recipe, 1), false);
+      // Any 2-4 distinct materials totaling >= 8 succeed
+      const inv2: Record<string, number> = { reeds: 5, bone: 5 };
+      assert.equal(canAffordBuilding(inv2, recipe, 1), true);
+      const used = payBuilding(inv2, recipe, 1);
+      assert.equal(used.length, 2);
+      assert.equal((inv2.reeds || 0) + (inv2.bone || 0), 2);
+
+      const inv4: Record<string, number> = { stone: 4, iron: 4, wood: 3, hide: 3 };
+      const sel4 = selectBuildingMaterials(inv4, 8);
+      assert.equal(sel4.sufficient, true);
+      assert.equal(sel4.materials.length, 4);
+
+      // Material resistances differ sharply by material mix
+      const stoneRes = computeMaterialResistances(["stone", "iron"]);
+      const woodRes = computeMaterialResistances(["wood", "reeds"]);
+      const hideRes = computeMaterialResistances(["hide", "bone"]);
+      assert.ok(stoneRes.fire > woodRes.fire && stoneRes.siege > woodRes.siege);
+      assert.ok(woodRes.quake > stoneRes.quake);
+      assert.ok(hideRes.cold > stoneRes.cold);
+
+      // Siege multiplier rewards stone/iron walls over reed/wood walls
+      const stoneSiege = computeSiegeDefenseMultiplier({ walls: true, citadel: true }, ["stone", "iron"]);
+      const reedSiege = computeSiegeDefenseMultiplier({ walls: true, citadel: true }, ["reeds", "wood"]);
+      assert.ok(stoneSiege > reedSiege);
+
+      // Biome gathering yields new secondary staples (reeds in wetland, herbs in forest)
+      const wetlandGather = gather({
+        goodKey: "hemp",
+        covered: 0,
+        uncovered: 20,
+        perWorker: 2,
+        stocks: { plants: 50, prey: 50 },
+        biome: 12,
+        isFarm: false,
+      });
+      assert.ok(wetlandGather.extras.some((e) => e.good === "reeds" && e.amount > 0));
+
+      // Biome-differentiated trophic ecology & predator starvation
+      const ecoDeltas = stepEcology(
+        {
+          active: true,
+          tick: 7,
+          season: "Greenspan",
+          loreDate: "Day 7 of Greenspan",
+          dragonDomain: "Flux",
+          dragonName: "Ulex",
+          moonPhase: "The Halo",
+          isPeakChaos: false,
+          cells: [
+            { id: 1, center_x: 10, center_y: 10, eco_plants: 20, eco_prey: 10, eco_predators: 15, eco_apex: 2, eco_blight: 0, eco_max: 100, biome: 1 }, // Desert, scarce prey
+            { id: 2, center_x: 20, center_y: 10, eco_plants: 60, eco_prey: 45, eco_predators: 15, eco_apex: 2, eco_blight: 0, eco_max: 100, biome: 6 }, // Temperate forest, abundant prey
+          ],
+          burgs: [],
+          chaosZones: [],
+          groves: [],
+        },
+        { random: mulberry32(42) },
+      );
+      const ecoFlush = ecoDeltas.find((d): d is Extract<typeof d, { kind: "ecology.setCells" }> => d.kind === "ecology.setCells");
+      assert.ok(ecoFlush, "stepEcology must emit ecology.setCells");
+      const i1 = ecoFlush.cellIds.indexOf(1);
+      const i2 = ecoFlush.cellIds.indexOf(2);
+      assert.ok(i1 >= 0 && i2 >= 0);
+      assert.ok(ecoFlush.plants[i2]! > ecoFlush.plants[i1]!);
+      assert.ok(ecoFlush.predators[i1]! < 15, "Predators must starve when prey < 20");
+      assert.ok(ecoFlush.predators[i2]! > 15, "Predators must grow when prey >= 35");
+    });
+
+    it("GOV_METAPHYSICAL_WARD cooldown, #SoulAshMiasma/#VolatileAether, and symmetrical Warden/Cultist loops", () => {
+      // 1. GOV_METAPHYSICAL_WARD 7-day cooldown & warding
+      const paragons = [{ paragonId: 1, name: "Archmage", title: "ARCHMAGE", domain: "metaphysical", traits: [], burgId: 1 }] as any;
+      const faction = { id: 10, name: "Aegis Pact", treasury: 300, capitalBurgId: 1 } as any;
+      const govBurgs = [{ burgId: 1, name: "Wardstead", cellId: 77, food: 500, wealth: 200, unrest: 10, crimeRate: 5, popNull: 100, popAttuned: 20, isCapital: true }];
+      const cellTags1 = new Map<number, string[]>([[77, ["#VolatileAether", "#SoulAshMiasma"]]]);
+      const gov1 = evaluateDailyFactionGovernance({ tick: 10, loreDate: "Day 10", faction, paragons, burgs: govBurgs, diplomacy: [], cellTagsByCellId: cellTags1, rng: mulberry32(1) });
+      assert.ok(gov1.some((d) => d.kind === "event.log" && d.type === "GOV_METAPHYSICAL_WARD"));
+      assert.ok(gov1.some((d) => d.kind === "chaosZone.adjust" && d.cellId === 77 && d.intensityDelta < 0));
+      assert.ok(gov1.some((d) => d.kind === "tags.remove" && d.tags.includes("#VolatileAether") && d.tags.includes("#SoulAshMiasma")));
+      // Tick 11 with @cd:GOV_METAPHYSICAL_WARD:0:17 active must NOT burn another 15 treasury
+      const cellTags2 = new Map<number, string[]>([[77, ["#VolatileAether", "@cd:GOV_METAPHYSICAL_WARD:0:17"]]]);
+      const gov2 = evaluateDailyFactionGovernance({ tick: 11, loreDate: "Day 11", faction, paragons, burgs: govBurgs, diplomacy: [], cellTagsByCellId: cellTags2, rng: mulberry32(2) });
+      assert.equal(gov2.some((d) => d.kind === "event.log" && d.type === "GOV_METAPHYSICAL_WARD"), false);
+
+      // 2. #SoulAshMiasma drain & #VolatileAether deterministic surge amplification
+      const miasmaRes = applyChaosAndSpecialtyRemedies({
+        burg: { burgId: 1, name: "Ashfall", cellTags: ["#SoulAshMiasma"], architectureType: "WOOD" } as any,
+        chaosIntensity: 20,
+        healthDelta: 0,
+        unrestDelta: 0,
+        crimeDelta: 0,
+        inventory: {},
+      });
+      assert.ok(miasmaRes.healthDelta < 0 && miasmaRes.unrestDelta > 0);
+
+      const surgeA1 = generateChaosSurge("Flux", 0.5, [{ id: "p1", name: "Obelisk" }], [], { seed: "test:77:10", cellTags: ["#VolatileAether"], isAttuned: true });
+      const surgeA2 = generateChaosSurge("Flux", 0.5, [{ id: "p1", name: "Obelisk" }], [], { seed: "test:77:10", cellTags: ["#VolatileAether"], isAttuned: true });
+      assert.equal(surgeA1.activeSurge.id, surgeA2.activeSurge.id, "generateChaosSurge must be deterministic");
+      assert.ok(surgeA1.ambientChaosLevel >= 0.8);
+      assert.ok(surgeA1.activeSurge.headline.includes("Volatile Aether Amplified"));
+
+      // 3. Symmetrical Warden & Cultist loops
+      const wLoop = stepWardens(
+        {
+          tick: 21,
+          loreDate: "Day 21",
+          groves: [{ id: 1, cellId: 500, dragonName: "Eldra", powerDomain: "Ratio", sealStrength: 90, x: 50, y: 50 }],
+          wardens: [
+            {
+              id: 201,
+              name: "Warden Vigil",
+              citizenName: "Kael",
+              profession: "Guardian",
+              temper: "STOIC",
+              sparkTier: "SENSITIVE",
+              subRole: "Warden_Sentinel",
+              locationCellId: 800,
+              targetCellId: 800,
+              targetGroveId: 1,
+              state: "PATROLLING_FLOW",
+              corruption: 5,
+              ageTicks: 10,
+            },
+          ],
+          cultists: [],
+          flowWaypoints: { 1: [800] },
+          hermits: [],
+          hermitCandidatesByMod: {},
+          cellCoords: { 500: { x: 50, y: 50 }, 800: { x: 60, y: 60 } },
+          chaosZoneCellIds: new Set([800]),
+          zealots: [{ id: 901, name: "Zealot Vane", locationCellId: 800 }],
+          cellTagsByCellId: new Map([[800, ["#DimensionalFissure", "#BanditActivity"]]]),
+          getCellFactionId: () => 10,
+        },
+        { random: () => 0.99 },
+      );
+      assert.ok(wLoop.some((d) => d.kind === "chaosZone.adjust" && d.cellId === 800 && d.intensityDelta < 0));
+      assert.ok(wLoop.some((d) => d.kind === "tags.remove" && d.tags.includes("#DimensionalFissure") && d.tags.includes("#BanditActivity")));
+      assert.ok(wLoop.some((d) => d.kind === "agent.remove" && d.agentId === 901));
+      assert.ok(wLoop.some((d) => d.kind === "faction.knowledge" && d.factionId === 10 && d.points === 1));
+      assert.ok(wLoop.some((d) => d.kind === "agent.update" && d.agentId === 201 && d.fields.age_ticks === 11));
+
+      const cLoop = stepCultists(
+        {
+          tick: 21,
+          loreDate: "Day 21",
+          isShadowWeek: false,
+          groves: [{ id: 1, cellId: 500, dragonName: "Eldra", powerDomain: "Ratio", sealStrength: 90, x: 50, y: 50, repairRoll: false }],
+          cultists: [
+            {
+              id: 301,
+              name: "Cultist Ash",
+              citizenName: "Morv",
+              profession: "Acolyte",
+              temper: "FANATICAL",
+              subRole: "Cult_Priest",
+              homeBurgId: 1,
+              locationCellId: 801,
+              targetCellId: 500,
+              targetGroveId: 1,
+              state: "INFILTRATING",
+              corruption: 40,
+              ageTicks: 10,
+            },
+          ],
+          wardens: [],
+          cellCoords: { 500: { x: 50, y: 50 }, 801: { x: 65, y: 65 } },
+          apocalypseLoggedMessages: [],
+          allBurgIds: [1],
+          cellTagsByCellId: new Map([[801, ["#ChaosFlowShores", "#DragonLeys_Ratio"]]]),
+        },
+        { random: () => 0.99 },
+      );
+      assert.ok(cLoop.some((d) => d.kind === "chaosZone.upsert" && d.cellId === 801 && d.type === "LEY_RITUAL_SURGE"));
+    });
+
+    it("Warden Sacred Grove fallback + #AwakenedSparkborn priority, and tag-driven Cultist/Mandate recruitment", () => {
+      // 1. Warden Sacred Grove fallback when ancientWards is empty + #AwakenedSparkborn tag priority
+      const wWorld = new TestWorld()
+        .withTick(10)
+        .withCell(100, { x: 50, y: 50 })
+        .withBurg(1, 100, { name: "Grovewatch", popNull: 50, popAttuned: 50 })
+        .withCitizen(1, 1, 100, { name: "Untagged Adept", sparkTier: "ADEPT", allegianceStatus: "CIVILIAN", traits: [] })
+        .withCitizen(2, 1, 100, { name: "Sparkborn", sparkTier: "DORMANT_SPARK", allegianceStatus: "CIVILIAN", traits: ["#AwakenedSparkborn"] })
+        .build();
+      wWorld.mutable.groves.set(1, {
+        id: 1,
+        cellId: 100,
+        dragonName: "Eldra",
+        powerDomain: "Ratio",
+        sealStrength: 85,
+      });
+
+      const awakeSnap = projectWardenAwakeningSnapshot(wWorld, 10, "Day 10", true, mulberry32(7));
+      assert.ok(awakeSnap.ward && awakeSnap.ward.isSacredGroveFallback === true);
+      assert.equal(awakeSnap.dbCitizen?.name, "Sparkborn", "Must prioritize #AwakenedSparkborn over untagged ADEPT");
+      const awakeDeltas = stepWardenAwakening(awakeSnap, { random: () => 0.1 });
+      assert.equal(awakeDeltas.some((d) => d.kind === "ancientWard.discharge"), false, "Grove fallback must not emit ancientWard.discharge");
+      assert.ok(awakeDeltas.some((d) => d.kind === "agent.create" && d.role === "Warden"));
+
+      // 2. Cultist recruitment at unrest >= 8 on #ChaosFlowShores + #ChaosContagion tag priority
+      const cWorld = new TestWorld()
+        .withTick(12)
+        .withCell(200, { x: 60, y: 60 })
+        .withBurg(2, 200, { name: "Leyhaven", unrest: 9, popNull: 100, popAttuned: 20 })
+        .withCitizen(10, 2, 200, { name: "Fanatic", temper: "FANATICAL", allegianceStatus: "CIVILIAN", traits: [] })
+        .withCitizen(11, 2, 200, { name: "Contagion Victim", temper: "STOIC", allegianceStatus: "CIVILIAN", traits: ["#ChaosContagion"] })
+        .build();
+      cWorld.mutable.cellTags.set(200, new Set(["#ChaosFlowShores"]));
+      const cultSnap = projectCultistRecruitSnapshot(cWorld, 12, "Day 12", mulberry32(9));
+      assert.equal(cultSnap.candidates.length, 1);
+      assert.equal(cultSnap.candidates[0]?.citizen?.citizenName, "Contagion Victim");
+
+      // 3. Mandate recruitment prioritizes #OverburdenedTaxpayer / #Wanted Null citizens
+      const mWorld = new TestWorld()
+        .withTick(12)
+        .withCell(300, { x: 70, y: 70 })
+        .withBurg(3, 300, { name: "Taxburg", unrest: 35, popNull: 150, popAttuned: 0 })
+        .withCitizen(20, 3, 300, { name: "Vengeful Null", isNull: true, sparkTier: "NULL", temper: "VENGEFUL", allegianceStatus: "CIVILIAN", traits: [] })
+        .withCitizen(21, 3, 300, { name: "Taxed Null", isNull: true, sparkTier: "NULL", temper: "STOIC", allegianceStatus: "CIVILIAN", traits: ["#OverburdenedTaxpayer"] })
+        .build();
+      const mEntries = resolveMandateRecruitsInMemory(
+        mWorld,
+        12,
+        [{ burgId: 3, cellId: 300, unrest: 35, name: "Taxburg", popNull: 150, hasWarband: false }],
+        mulberry32(11)
+      );
+      assert.equal(mEntries[0]?.citizen?.citizenName, "Taxed Null");
     });
   });
 });

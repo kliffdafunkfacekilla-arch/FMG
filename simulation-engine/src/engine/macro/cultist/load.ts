@@ -42,7 +42,20 @@ export async function loadCultistRecruitCandidates(
               LEAST(10, $1 - ac.current_infiltrators) * 2 AS max_rows
        FROM sim_burg_economy b
        CROSS JOIN agent_counts ac
-       WHERE b.unrest >= 15
+       WHERE (
+           b.unrest >= 15
+           OR (
+             b.unrest >= 8
+             AND EXISTS (
+               SELECT 1 FROM sim_cell_tags ct
+               WHERE ct.cell_id = b.cell_id AND ct.z_layer = 0
+                 AND EXISTS (
+                   SELECT 1 FROM unnest(ct.tags) AS t
+                   WHERE t = '#ChaosFlowShores' OR t LIKE '#DragonLeys\_%'
+                 )
+             )
+           )
+         )
          AND ac.current_infiltrators < $1
          AND ac.total_cultists < $2
      )
@@ -61,6 +74,7 @@ export async function loadCultistRecruitCandidates(
          AND p.sim_lod = 'ACTIVE'
          AND NOT EXISTS (SELECT 1 FROM promoted_slots ps WHERE ps.citizen_id = p.citizen_id)
        ORDER BY
+         CASE WHEN p.traits ?| ARRAY['#ChaosContagion','#PenitentPilgrim','#OverburdenedTaxpayer'] THEN 0 ELSE 1 END,
          CASE WHEN p.temper = 'FANATICAL' THEN 1 WHEN p.temper = 'DESPERATE' THEN 2 WHEN p.temper = 'GREEDY' THEN 3 ELSE 4 END,
          ${sqlShuffle("p.citizen_id")}
        LIMIT 1

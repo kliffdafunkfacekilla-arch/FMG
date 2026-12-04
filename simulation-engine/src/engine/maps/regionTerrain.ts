@@ -11,6 +11,7 @@ export const REGION_W = 100;
 export const REGION_H = 100;
 
 export interface RegionNeighbor {
+  cellId?: number | undefined;
   biome: number;
   elevation: number;
   /** Direction from this cell to the neighbour, in radians. */
@@ -23,6 +24,9 @@ export interface RegionTerrainInput {
   biome: number;
   neighbors: RegionNeighbor[];
   hasRiver: boolean;
+  worldX?: number | undefined;
+  worldY?: number | undefined;
+  worldSeed?: number | undefined;
 }
 
 /** Base ground codes, as the map view uses them. */
@@ -59,6 +63,19 @@ export function cellHasRiver(features: { routes?: string[] } | null | undefined)
   return routes.some((r) => r.toLowerCase().includes("river") || r.toLowerCase().includes("waterway"));
 }
 
+function smoothstep(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function borderPairHash(a: number, b: number): number {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  let h = ((lo * 2654435761) ^ (hi * 2246822519)) >>> 0;
+  h = ((h ^ (h >>> 13)) * 1274126177) >>> 0;
+  return (h >>> 0) / 0xffffffff;
+}
+
 export function generateRegionTerrain(inp: RegionTerrainInput): RegionTerrain {
   const w = REGION_W;
   const h = REGION_H;
@@ -69,10 +86,16 @@ export function generateRegionTerrain(inp: RegionTerrainInput): RegionTerrain {
   const biome = new Uint8Array(n);
   const ground = new Uint8Array(n);
 
-  const eleNoise = new SimplexNoise(inp.cellId);
-  const vegNoise = new SimplexNoise(inp.cellId + 100);
-  const chaosNoise = new SimplexNoise(inp.cellId + 200);
-  const blendNoise = new SimplexNoise(inp.cellId + 300);
+  const hasGlobalCoords =
+    typeof inp.worldX === "number" &&
+    Number.isFinite(inp.worldX) &&
+    typeof inp.worldY === "number" &&
+    Number.isFinite(inp.worldY);
+  const baseSeed = hasGlobalCoords ? (inp.worldSeed ?? 1337) : inp.cellId;
+  const eleNoise = new SimplexNoise(baseSeed);
+  const vegNoise = new SimplexNoise(baseSeed + 100);
+  const chaosNoise = new SimplexNoise(baseSeed + 200);
+  const blendNoise = new SimplexNoise(baseSeed + 300);
 
   const centerEle = Number(inp.elevation) || 50;
   const centerBiome = Number(inp.biome) || 4;
@@ -87,8 +110,22 @@ export function generateRegionTerrain(inp: RegionTerrainInput): RegionTerrain {
 
   const river = new Set<number>();
   if (inp.hasRiver && !isWaterBiome(centerBiome) && centerEle >= 20) {
+    const northNb = inp.neighbors.find((nb) => Math.sin(nb.angle) < -0.5 && nb.cellId !== undefined);
+    const southNb = inp.neighbors.find((nb) => Math.sin(nb.angle) > 0.5 && nb.cellId !== undefined);
+    const entryX =
+      hasGlobalCoords && northNb?.cellId !== undefined
+        ? Math.floor(20 + borderPairHash(inp.cellId, northNb.cellId) * 60)
+        : 50;
+    const exitX =
+      hasGlobalCoords && southNb?.cellId !== undefined
+        ? Math.floor(20 + borderPairHash(inp.cellId, southNb.cellId) * 60)
+        : 50;
+
     for (let y = 0; y < h; y++) {
-      const rX = Math.floor(50 + Math.sin(y * 0.08) * 14 + Math.cos(y * 0.03) * 6);
+      const t = h > 1 ? y / (h - 1) : 0;
+      const rX = hasGlobalCoords
+        ? Math.floor(entryX * (1 - t) + exitX * t + Math.sin(t * Math.PI) * Math.sin(y * 0.08) * 10)
+        : Math.floor(50 + Math.sin(y * 0.08) * 14 + Math.cos(y * 0.03) * 6);
       for (let dw = -1; dw <= 1; dw++) {
         const cx = rX + dw;
         if (cx >= 0 && cx < w) river.add(y * w + cx);
@@ -99,22 +136,26 @@ export function generateRegionTerrain(inp: RegionTerrainInput): RegionTerrain {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const idx = y * w + x;
-      const nx = x / 50;
-      const ny = y / 50;
+      const gx = hasGlobalCoords ? inp.worldX! * w + x : x;
+      const gy = hasGlobalCoords ? inp.worldY! * h + y : y;
+      const nx = gx / 50;
+      const ny = gy / 50;
       const ele = eleNoise.noise2D(nx, ny);
       const veg = vegNoise.noise2D(nx * 2, ny * 2);
       const cha = chaosNoise.noise2D(nx * 0.5, ny * 0.5);
       const distCenter = Math.hypot(x - 50, y - 50);
 
       // The centre's biome dominates the interior; neighbours' biomes push in from the edges.
-      const centerNoiseVal = blendNoise.noise2D(x / 16, y / 16) * 14;
+      const centerNoiseVal = blendNoise.noise2D(gx / 16, gy / 16) * 14;
       let maxBiomeWeight = Math.max(0, 50 - distCenter + centerNoiseVal);
       let winningBiome = centerBiome;
       let totalEleWeight = Math.max(0.1, 55 - distCenter);
       let sumEle = centerEle * totalEleWeight;
       for (const np of projections) {
         const distN = Math.hypot(x - np.vx, y - np.vy);
-        const nNoiseVal = blendNoise.noise2D((x + np.noiseOffset) / 16, (y + np.noiseOffset) / 16) * 14;
+        const nNoiseVal = hasGlobalCoords
+          ? blendNoise.noise2D(gx / 16, gy / 16) * 14
+          : blendNoise.noise2D((x + np.noiseOffset) / 16, (y + np.noiseOffset) / 16) * 14;
         const nBiomeWeight = Math.max(0, 50 - distN + nNoiseVal);
         if (nBiomeWeight > maxBiomeWeight) {
           maxBiomeWeight = nBiomeWeight;
@@ -126,7 +167,33 @@ export function generateRegionTerrain(inp: RegionTerrainInput): RegionTerrain {
           totalEleWeight += nEleWeight;
         }
       }
-      const baseEle = sumEle / totalEleWeight;
+      let baseEle = sumEle / totalEleWeight;
+
+      if (hasGlobalCoords && projections.length > 0) {
+        const edgeDist = Math.min(x, w - 1 - x, y, h - 1 - y);
+        if (edgeDist < 15) {
+          const theta = Math.atan2(y - (h - 1) / 2, x - (w - 1) / 2);
+          let nearestAngular = projections[0]!;
+          let bestAngDiff = Infinity;
+          for (const np of projections) {
+            let diff = Math.abs(theta - np.angle);
+            if (diff > Math.PI) diff = Math.PI * 2 - diff;
+            if (diff < bestAngDiff) {
+              bestAngDiff = diff;
+              nearestAngular = np;
+            }
+          }
+          const edgeBlend = 1 - smoothstep(edgeDist / 15);
+          const borderMidEle = (centerEle + nearestAngular.elevation) / 2;
+          baseEle = baseEle * (1 - edgeBlend) + borderMidEle * edgeBlend;
+          if (edgeDist < 8 && nearestAngular.biome !== winningBiome) {
+            const bJitter = blendNoise.noise2D(gx / 12, gy / 12);
+            if (edgeBlend * 0.5 + bJitter * 0.15 > 0.35) {
+              winningBiome = nearestAngular.biome;
+            }
+          }
+        }
+      }
       biome[idx] = winningBiome;
 
       // Land never gets random water from noise dips: water only where the biome is water or the land slopes

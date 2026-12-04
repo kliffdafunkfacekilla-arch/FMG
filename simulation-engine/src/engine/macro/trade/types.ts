@@ -53,7 +53,7 @@ export interface TradeEngineResult {
 export interface TradeRouter {
   getCellCoords(cellId: number): { x: number; y: number } | null;
   distBetweenCells(a: number, b: number): number;
-  advanceAlongPath(pathCells: number[], currentIndex: number, mode: TransportMode): PathStepResult;
+  advanceAlongPath(pathCells: number[], currentIndex: number, mode: TransportMode, budgetMult?: number): PathStepResult;
   findTradeRoute(opts: {
     fromCellId: number;
     toCellId: number;
@@ -186,6 +186,7 @@ export interface TradeSnapshot {
   factions: TradeFactionSnap[];
   cellFactionEntries: Array<[number, number]>;
   blockedCellIds: number[];
+  weatherDelayedCellIds?: number[];
   lairs: TradeLairSnap[];
   goods: TradeGoodSnap[];
   markets: TradeMarketSnap[];
@@ -301,6 +302,7 @@ export interface TradeWorldContext {
   factionMap: Map<number, TradeFactionSnap>;
   cellFactionMap: Map<number, number>;
   blockedCells: Set<number>;
+  weatherDelayedCells?: Set<number>;
   lairs: WorkingLair[];
   lairsByCell: Map<number, WorkingLair[]>;
   goodById: Map<number, TradeGoodSnap>;

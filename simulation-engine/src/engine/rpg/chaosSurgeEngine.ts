@@ -15,6 +15,8 @@
  * and ripples outward across nearby props, flora, and entities.
  */
 
+import { hashSeed, mulberry32 } from "../rng.js";
+
 export interface ChaosSurgeEffect {
   id: string;
   name: string;
@@ -215,15 +217,29 @@ const SURGE_TEMPLATES: Array<Omit<ChaosSurgeEffect, "id">> = [
   }
 ];
 
+export interface ChaosSurgeOptions {
+  seed?: string | number;
+  cellTags?: readonly string[];
+  isAttuned?: boolean;
+}
+
 /**
- * Synthesizes a truly random, chaotic environmental surge for a sector near or in a flow.
+ * Synthesizes a deterministic seeded environmental surge for a sector near or in a flow.
  */
 export function generateChaosSurge(
   adjacentFlowDomain: string = "Flux",
   ambientChaosLevel: number = 0.5,
   nearbyProps: Array<{ id: string; name: string }> = [],
-  nearbyNPCs: Array<{ id: string; name: string }> = []
+  nearbyNPCs: Array<{ id: string; name: string }> = [],
+  opts: ChaosSurgeOptions = {}
 ): SectorChaosSurgeResult {
+  const hasVolatileAether = Boolean(opts.cellTags?.includes("#VolatileAether"));
+  const effectiveChaos = hasVolatileAether ? Math.min(1, ambientChaosLevel + 0.3) : ambientChaosLevel;
+  const seedKey = opts.seed !== undefined
+    ? String(opts.seed)
+    : `${adjacentFlowDomain}:${effectiveChaos.toFixed(2)}:${nearbyProps.length}:${nearbyNPCs.length}`;
+  const rng = mulberry32(hashSeed(seedKey));
+
   // 1. Roll for Surge Template with a thematic domain weight
   const weightedList: Array<Omit<ChaosSurgeEffect, "id">> = [];
   for (const t of SURGE_TEMPLATES) {
@@ -234,17 +250,30 @@ export function generateChaosSurge(
       weightedList.push(t);
     }
     // High ambient chaos increases storm and hazard probability
-    if (ambientChaosLevel > 0.7 && (t.tier === "STORM" || t.tier === "HAZARD")) {
+    if (effectiveChaos > 0.7 && (t.tier === "STORM" || t.tier === "HAZARD")) {
       weightedList.push(t);
     }
   }
 
-  const selectedTemplate = weightedList[Math.floor(Math.random() * weightedList.length)] || SURGE_TEMPLATES[0]!;
-  const surgeId = `surge_${Math.random().toString(36).slice(2, 10)}`;
+  const selectedTemplate = weightedList[Math.floor(rng() * weightedList.length)] || SURGE_TEMPLATES[0]!;
+  const surgeId = `surge_${Math.floor(rng() * 0xffffffff).toString(36)}`;
+
+  const amp = hasVolatileAether ? (opts.isAttuned ? 1.75 : 1.5) : 1;
+  const mech = { ...selectedTemplate.mechanicalEffect };
+  if (amp > 1) {
+    if (mech.hpDelta !== undefined) mech.hpDelta = Math.round(mech.hpDelta * amp);
+    if (mech.composureDelta !== undefined) mech.composureDelta = Math.round(mech.composureDelta * amp);
+    if (mech.goldDelta !== undefined) mech.goldDelta = Math.round(mech.goldDelta * amp);
+    if (mech.statBuff) {
+      mech.statBuff = { ...mech.statBuff, amount: Math.round(mech.statBuff.amount * amp) };
+    }
+  }
 
   const activeSurge: ChaosSurgeEffect = {
     ...selectedTemplate,
-    id: surgeId
+    headline: hasVolatileAether ? `[Volatile Aether Amplified] ${selectedTemplate.headline}` : selectedTemplate.headline,
+    mechanicalEffect: mech,
+    id: surgeId,
   };
 
   // 2. Cascade Ripple Calculation:
@@ -253,7 +282,7 @@ export function generateChaosSurge(
 
   // Ripple on nearby Props
   for (const p of nearbyProps.slice(0, 3)) {
-    const isInherited = Math.random() < 0.5;
+    const isInherited = rng() < 0.5;
     if (isInherited) {
       ripples.push({
         targetId: p.id,
@@ -270,7 +299,7 @@ export function generateChaosSurge(
         "crystallized in a crust of stasis frost",
         "emitted a low musical hum when approached"
       ];
-      const altOutcome = altEffects[Math.floor(Math.random() * altEffects.length)];
+      const altOutcome = altEffects[Math.floor(rng() * altEffects.length)];
       ripples.push({
         targetId: p.id,
         targetName: p.name,
@@ -283,7 +312,7 @@ export function generateChaosSurge(
 
   // Ripple on nearby NPCs
   for (const n of nearbyNPCs.slice(0, 2)) {
-    const isInherited = Math.random() < 0.5;
+    const isInherited = rng() < 0.5;
     if (isInherited) {
       ripples.push({
         targetId: n.id,
@@ -299,7 +328,7 @@ export function generateChaosSurge(
         "surged with primeval bloodlust, eyes flaring red",
         "staggered as their shadow momentarily froze in place"
       ];
-      const npcOutcome = npcWarps[Math.floor(Math.random() * npcWarps.length)];
+      const npcOutcome = npcWarps[Math.floor(rng() * npcWarps.length)];
       ripples.push({
         targetId: n.id,
         targetName: n.name,
@@ -315,6 +344,6 @@ export function generateChaosSurge(
     ripples,
     stormActive: activeSurge.tier === "STORM",
     stormType: activeSurge.mechanicalEffect.weatherModifier,
-    ambientChaosLevel
+    ambientChaosLevel: effectiveChaos
   };
 }

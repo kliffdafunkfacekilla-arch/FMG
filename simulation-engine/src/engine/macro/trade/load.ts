@@ -115,6 +115,7 @@ export async function loadTrade(
 
   const tagMap = await loadCellTagMap(client, 0);
   const blockedCellIds: number[] = [];
+  const weatherDelayedCellIds: number[] = [];
   for (const [cid, tags] of tagMap.entries()) {
     if (
       tags.some(
@@ -126,8 +127,20 @@ export async function loadTrade(
     ) {
       blockedCellIds.push(cid);
     }
+    if (
+      tags.some(
+        (t) =>
+          t.includes("BlizzardGrounded") ||
+          t.includes("DroughtStricken") ||
+          t.includes("HurricaneGales") ||
+          t.includes("ChaosStormRift")
+      )
+    ) {
+      weatherDelayedCellIds.push(cid);
+    }
   }
   blockedCellIds.sort((a, b) => a - b);
+  weatherDelayedCellIds.sort((a, b) => a - b);
 
   const lairsRes = await client.query(`
     SELECT l.id, l.faction_id, l.cell_id, l.burg_id, l.lair_type, l.manpower, l.heat, l.inventory,
@@ -338,6 +351,7 @@ export async function loadTrade(
     factions,
     cellFactionEntries: Array.from(cellFactionMap.entries()).sort((a, b) => a[0] - b[0]),
     blockedCellIds,
+    weatherDelayedCellIds,
     lairs,
     goods,
     markets,

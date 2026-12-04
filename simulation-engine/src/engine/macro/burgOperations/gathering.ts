@@ -43,19 +43,22 @@ export function wildYieldFactor(stockLevel: number): number {
  * Never timber or ore: those are a trade's own work (no woodcutters, no wood).
  */
 export const BIOME_WILD_SHARE = 0.15;
-export const BIOME_WILD_GOODS: Record<number, { harvest?: string; hunt?: string }> = {
-  1: { harvest: "dates", hunt: "game" },        // Hot desert
-  2: { hunt: "furs" },                           // Cold desert
-  3: { harvest: "grain", hunt: "ivory" },        // Savanna
-  4: { harvest: "grain", hunt: "game" },         // Grassland
-  5: { harvest: "spices", hunt: "game" },        // Tropical seasonal forest
-  6: { harvest: "honey", hunt: "game" },         // Temperate deciduous forest
-  7: { harvest: "dyes", hunt: "game" },          // Tropical rainforest
-  8: { harvest: "honey", hunt: "furs" },         // Temperate rainforest
-  9: { hunt: "furs" },                           // Taiga
-  10: { hunt: "furs" },                          // Tundra
-  11: { hunt: "furs" },                          // Glacier
-  12: { harvest: "hemp", hunt: "fish" },         // Wetland
+export const BIOME_WILD_GOODS: Record<
+  number,
+  { harvest?: string; hunt?: string; secondaryHarvest?: string; secondaryHunt?: string }
+> = {
+  1: { harvest: "dates", hunt: "game", secondaryHunt: "bone" },                       // Hot desert
+  2: { hunt: "furs", secondaryHunt: "bone" },                                          // Cold desert
+  3: { harvest: "grain", hunt: "ivory", secondaryHunt: "hide" },                       // Savanna
+  4: { harvest: "grain", hunt: "game", secondaryHarvest: "herbs", secondaryHunt: "hide" }, // Grassland
+  5: { harvest: "spices", hunt: "game", secondaryHarvest: "herbs" },                   // Tropical seasonal forest
+  6: { harvest: "honey", hunt: "game", secondaryHarvest: "herbs", secondaryHunt: "hide" }, // Temperate deciduous forest
+  7: { harvest: "dyes", hunt: "game", secondaryHarvest: "herbs" },                     // Tropical rainforest
+  8: { harvest: "honey", hunt: "furs", secondaryHarvest: "herbs", secondaryHunt: "hide" }, // Temperate rainforest
+  9: { hunt: "furs", secondaryHarvest: "herbs", secondaryHunt: "bone" },               // Taiga
+  10: { hunt: "furs", secondaryHunt: "hide" },                                         // Tundra
+  11: { hunt: "furs", secondaryHunt: "bone" },                                         // Glacier
+  12: { harvest: "hemp", hunt: "fish", secondaryHarvest: "reeds" },                    // Wetland
 };
 
 /** Products a farm gives that the wild cannot, as a share of the farm's output of the good. */
@@ -117,6 +120,11 @@ export function gather(opts: {
   if (wildGood && wildGood !== goodKey && handYield > 0) {
     const amount = Math.floor(handYield * BIOME_WILD_SHARE);
     if (amount > 0) extras.push({ good: wildGood, amount });
+  }
+  const secondaryWild = stock === "PREY" ? wild?.secondaryHunt : stock === "PLANTS" ? wild?.secondaryHarvest : undefined;
+  if (secondaryWild && secondaryWild !== goodKey && handYield > 0) {
+    const secAmt = Math.floor(handYield * (BIOME_WILD_SHARE * 0.5));
+    if (secAmt > 0) extras.push({ good: secondaryWild, amount: secAmt });
   }
   const extra = opts.isFarm ? FARM_EXTRAS[goodKey] : undefined;
   if (extra && buildingYield > 0) {

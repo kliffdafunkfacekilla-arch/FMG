@@ -50,16 +50,35 @@ export async function loadWardenAwakening(
     ORDER BY ${sqlShuffle("w.id")}
     LIMIT 1
   `);
-  if (wardRes.rows.length === 0) {
-    return { tick, loreDate, shouldRecharge, ward: null, dbCitizen: null };
+  let ward: WardenAwakeningWard | null = null;
+  if (wardRes.rows.length > 0) {
+    const wr = wardRes.rows[0];
+    ward = {
+      id: Number(wr.id),
+      cellId: Number(wr.cell_id),
+      flowId: wr.flow_id !== null && wr.flow_id !== undefined ? Number(wr.flow_id) : null,
+      pathName: String(wr.path_name),
+    };
+  } else {
+    const groveRes = await client.query(`
+      SELECT g.id, g.cell_id, g.dragon_name
+      FROM sim_sacred_groves g
+      WHERE g.seal_strength > 0
+      ORDER BY ${sqlShuffle("g.id")}
+      LIMIT 1
+    `);
+    if (groveRes.rows.length === 0) {
+      return { tick, loreDate, shouldRecharge, ward: null, dbCitizen: null };
+    }
+    const gr = groveRes.rows[0];
+    ward = {
+      id: Number(gr.id),
+      cellId: Number(gr.cell_id),
+      flowId: Number(gr.id),
+      pathName: `Sacred Grove of ${String(gr.dragon_name)}`,
+      isSacredGroveFallback: true,
+    };
   }
-  const wr = wardRes.rows[0];
-  const ward: WardenAwakeningWard = {
-    id: Number(wr.id),
-    cellId: Number(wr.cell_id),
-    flowId: wr.flow_id !== null && wr.flow_id !== undefined ? Number(wr.flow_id) : null,
-    pathName: String(wr.path_name),
-  };
 
   let candidateRes = await client.query(
     `SELECT citizen_id, name, profession, species, spark_tier, temper, instinct, motivation
@@ -76,6 +95,7 @@ export async function loadWardenAwakening(
          LIMIT 10
        )
      ORDER BY
+       CASE WHEN p.traits ?| ARRAY['#AwakenedSparkborn','#VoidTouchedMind','#EyelessFlowSight','#BlightedBeastSurvivor'] THEN 0 ELSE 1 END,
        CASE WHEN p.spark_tier = 'ADEPT' THEN 1 WHEN p.spark_tier = 'CHANNELER' THEN 2 ELSE 3 END,
        ${sqlShuffle("p.citizen_id")}
      LIMIT 1`,
@@ -97,7 +117,9 @@ export async function loadWardenAwakening(
            ORDER BY cell_dist2(cell_id, $1) ASC
            LIMIT 30
          )
-       ORDER BY ${sqlShuffle("p.citizen_id")}
+       ORDER BY
+         CASE WHEN p.traits ?| ARRAY['#AwakenedSparkborn','#VoidTouchedMind','#EyelessFlowSight','#BlightedBeastSurvivor'] THEN 0 ELSE 1 END,
+         ${sqlShuffle("p.citizen_id")}
        LIMIT 1`,
       [ward.cellId]
     );

@@ -104,6 +104,10 @@ export const GOOD_ROLE_BY_ID: Record<number, GoodRoleSpec> = {
   71: { goodId: 71, goodKey: "perfume",        profession: "Alchemist",               workplaceType: "APOTHECARY",     workplaceName: "Perfumery & Alchemical Lab",    kind: "crafted", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "WORKSHOP" },
   // Not one of the map's goods: coral cut from living reefs and kelp-beds, the timber of towns under the sea (macro/aquatic).
   72: { goodId: 72, goodKey: "coral",          profession: "Quarryman",               workplaceType: "QUARRY",         workplaceName: "Coral Cutters' Reef",           kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: true,  infraType: "QUARRY" },
+  73: { goodId: 73, goodKey: "reeds",          profession: "Forager",                 workplaceType: "GATHERER",       workplaceName: "Reed Marsh",                    kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "CAMP" },
+  74: { goodId: 74, goodKey: "bone",           profession: "Hunter",                  workplaceType: "CAMP",           workplaceName: "Bonecarver's Yard",             kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "CAMP" },
+  75: { goodId: 75, goodKey: "hide",           profession: "Hunter",                  workplaceType: "CAMP",           workplaceName: "Tanner's Yard",                 kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "CAMP" },
+  76: { goodId: 76, goodKey: "herbs",          profession: "Herbalist",               workplaceType: "GATHERER",       workplaceName: "Herb Garden",                   kind: "primary", isFood: false, foodNutrition: 0,  isAquatic: false, infraType: "CAMP" },
 };
 
 const DEFAULT_ROLE: GoodRoleSpec = GOOD_ROLE_BY_ID[9]!;

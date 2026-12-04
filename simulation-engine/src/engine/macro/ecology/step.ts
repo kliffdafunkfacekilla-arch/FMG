@@ -142,6 +142,35 @@ function findNearbyBurg(
 /**
  * Pure continental trophic carrying-capacity, mutagenesis, raids, grove blight, and foraging step.
  */
+export interface BiomeEcologyProfile {
+  plantCapMult: number;
+  growthMult: number;
+  preyCap: number;
+  predCap: number;
+}
+
+export const BIOME_ECOLOGY_MODIFIERS: Record<number, BiomeEcologyProfile> = {
+  1:  { plantCapMult: 0.35, growthMult: 0.45, preyCap: 45,  predCap: 20 }, // Hot desert
+  2:  { plantCapMult: 0.30, growthMult: 0.40, preyCap: 40,  predCap: 20 }, // Cold desert
+  3:  { plantCapMult: 0.95, growthMult: 1.05, preyCap: 110, predCap: 55 }, // Savanna
+  4:  { plantCapMult: 1.00, growthMult: 1.10, preyCap: 115, predCap: 55 }, // Grassland
+  5:  { plantCapMult: 1.10, growthMult: 1.20, preyCap: 100, predCap: 60 }, // Tropical seasonal forest
+  6:  { plantCapMult: 1.05, growthMult: 1.15, preyCap: 105, predCap: 60 }, // Temperate deciduous forest
+  7:  { plantCapMult: 1.20, growthMult: 1.30, preyCap: 95,  predCap: 65 }, // Tropical rainforest
+  8:  { plantCapMult: 1.15, growthMult: 1.20, preyCap: 100, predCap: 60 }, // Temperate rainforest
+  9:  { plantCapMult: 0.75, growthMult: 0.80, preyCap: 85,  predCap: 50 }, // Taiga
+  10: { plantCapMult: 0.55, growthMult: 0.60, preyCap: 65,  predCap: 35 }, // Tundra
+  11: { plantCapMult: 0.20, growthMult: 0.25, preyCap: 35,  predCap: 15 }, // Glacier
+  12: { plantCapMult: 1.10, growthMult: 1.25, preyCap: 95,  predCap: 55 }, // Wetland
+};
+
+const DEFAULT_BIOME_ECOLOGY: BiomeEcologyProfile = {
+  plantCapMult: 1.0,
+  growthMult: 1.0,
+  preyCap: 100,
+  predCap: 60,
+};
+
 export function stepEcology(snap: EcologySnapshot, ctx: EcologyStepContext): Delta[] {
   if (!snap.active) return [];
 
@@ -197,33 +226,37 @@ export function stepEcology(snap: EcologySnapshot, ctx: EcologyStepContext): Del
     const prevPlants = c.eco_plants;
     const prevPrey = c.eco_prey;
     const prevPred = c.eco_predators;
-    const plantCap =
-      c.marine_zone != null ? Math.min(c.eco_max, marinePlantCap(nutrients?.get(c.id) ?? c.eco_nutrients ?? 0, c.marine_zone)) : c.eco_max;
+    const marine = c.marine_zone != null;
+    const biomeMod = marine ? DEFAULT_BIOME_ECOLOGY : (BIOME_ECOLOGY_MODIFIERS[c.biome ?? 4] ?? DEFAULT_BIOME_ECOLOGY);
+    const plantCap = marine
+      ? Math.min(c.eco_max, marinePlantCap(nutrients?.get(c.id) ?? c.eco_nutrients ?? 0, c.marine_zone!))
+      : Math.max(15, c.eco_max * biomeMod.plantCapMult);
 
+    const grazingDrain = marine ? 0 : Math.min(2.5, prevPrey * 0.015);
     const nextPlants =
       c.eco_blight < 40.0
-        ? Math.min(plantCap, Math.max(2.0, c.eco_plants + scaledGrowth))
-        : Math.max(1.0, c.eco_plants - blightDecay);
+        ? Math.min(plantCap, Math.max(2.0, prevPlants + scaledGrowth * biomeMod.growthMult - grazingDrain))
+        : Math.max(1.0, prevPlants - blightDecay);
 
-    // Note: in the single SQL UPDATE, CASE expressions read the old row values of eco_plants/eco_prey.
-    // On land prey thrive above 40 plants and dwindle below 25. In the sea the plant cap follows the nutrients
-    // (shelf about 25, the deep less), so prey are judged against their own water: they thrive when its life stands
-    // above 60% of what the water can carry, dwindle below 30%, and the poorer zones carry fewer fish.
-    const marine = c.marine_zone != null;
-    const thrive = marine ? 0.6 * plantCap : 40.0;
-    const dwindle = marine ? 0.3 * plantCap : 25.0;
-    const preyCap = marine ? marinePreyCap(c.marine_zone!) : 100.0;
+    // Trophic coupling: prey graze plants and are hunted by predators; predators starve when prey is scarce.
+    const thrive = marine ? 0.6 * plantCap : Math.max(25.0, plantCap * 0.45);
+    const dwindle = marine ? 0.3 * plantCap : Math.max(12.0, plantCap * 0.25);
+    const preyCap = marine ? marinePreyCap(c.marine_zone!) : biomeMod.preyCap;
+    const predationDrain = Math.min(2.0, prevPred * 0.03);
     const nextPrey =
       prevPlants >= thrive
-        ? Math.min(preyCap, prevPrey + 0.8)
+        ? Math.min(preyCap, Math.max(2.0, prevPrey + 0.8 * biomeMod.growthMult - predationDrain))
         : prevPlants < dwindle
-          ? Math.max(2.0, prevPrey - 0.9)
-          : Math.min(preyCap, prevPrey);
+          ? Math.max(2.0, prevPrey - 0.9 - predationDrain * 0.5)
+          : Math.min(preyCap, Math.max(2.0, prevPrey - predationDrain * 0.5));
 
+    const predCap = marine ? 60.0 : biomeMod.predCap;
     const nextPred =
       prevPrey >= 35.0
-        ? Math.min(60.0, prevPred + 0.5)
-        : prevPred;
+        ? Math.min(predCap, prevPred + 0.5)
+        : prevPrey < 20.0
+          ? Math.max(1.0, prevPred - 0.6)
+          : Math.min(predCap, prevPred);
 
     c.eco_plants = nextPlants;
     c.eco_prey = nextPrey;

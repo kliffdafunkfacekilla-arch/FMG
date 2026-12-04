@@ -34,16 +34,52 @@ export async function ensureCartelBootstrap(client: Db, tick: number): Promise<v
       await client.query(`UPDATE sim_outlaw_factions SET worker_groups = 3 WHERE id = $1`, [fid]);
     }
     if (!r.has_boss) {
+      const topLairRes = await client.query(
+        `SELECT burg_id, cell_id
+         FROM sim_fringe_lairs
+         WHERE faction_id = $1 AND manpower > 0 AND burg_id IS NOT NULL
+         ORDER BY heat DESC, manpower DESC, id ASC
+         LIMIT 1`,
+        [fid]
+      );
       const originBurgRes = await client.query(
         `SELECT burg_id FROM sim_burg_economy WHERE cell_id = $1 LIMIT 1`,
         [r.origin_cell_id]
       );
-      const originBurgId = originBurgRes.rows[0]?.burg_id || 1;
+      const targetBurgId = Number(topLairRes.rows[0]?.burg_id || originBurgRes.rows[0]?.burg_id || 1);
+      const targetCellId = Number(topLairRes.rows[0]?.cell_id || r.origin_cell_id || 0) || null;
+
+      const candRes = await client.query(
+        `SELECT citizen_id, name, settlement_id
+         FROM population_demographics
+         WHERE settlement_id = $1
+           AND life_stage IN ('ADULT', 'ELDER')
+           AND COALESCE(unit_size, 1) = 1
+           AND sim_lod = 'ACTIVE'
+           AND allegiance_status IN ('CIVILIAN', 'OUTLAW', 'CRIMINAL')
+         ORDER BY
+           CASE WHEN traits ?| ARRAY['#Smuggler','#Wanted','#MurderInquiry'] THEN 0 ELSE 1 END,
+           CASE WHEN temper IN ('GREEDY', 'VENGEFUL', 'FANATICAL') THEN 0 ELSE 1 END,
+           ${sqlShuffle("citizen_id")}
+         LIMIT 1`,
+        [targetBurgId]
+      );
+
+      let bossName = `${r.name} Boss`;
+      if (candRes.rows.length > 0) {
+        const cand = candRes.rows[0];
+        bossName = String(cand.name);
+        await client.query(
+          `UPDATE population_demographics SET allegiance_status = 'PARAGON' WHERE citizen_id = $1`,
+          [Number(cand.citizen_id)]
+        );
+      }
+
       const traits = JSON.stringify([{ name: "Ruthless", modifier: 0.2 }]);
       const newP = await client.query(
         `INSERT INTO sim_paragons (outlaw_id, burg_id, title, name, traits)
          VALUES ($1, $2, 'Syndicate Boss', $3, $4) RETURNING *`,
-        [fid, originBurgId, `${r.name} Boss`, traits]
+        [fid, targetBurgId, bossName, traits]
       );
       const paragon = newP.rows[0];
       if (paragon?.id) {
@@ -53,11 +89,18 @@ export async function ensureCartelBootstrap(client: Db, tick: number): Promise<v
           name: `${paragon.name} (${paragon.title || "Syndicate Boss"})`,
           alive: true,
           lod: "macro",
-          cellId: Number(r.origin_cell_id || 0) || null,
+          cellId: targetCellId,
           sourceTable: "sim_paragons",
           sourceId: String(paragon.id),
           createdTick: tick,
         });
+      }
+      if (tick > 1) {
+        await client.query(
+          `INSERT INTO sim_events (tick, type, message, tier, outlaw_id, burg_id)
+           VALUES ($1, 'SYNDICATE_BOSS_SUCCESSION', $2, 'MAJOR', $3, $4)`,
+          [tick, `👑 SYNDICATE SUCCESSION: ${bossName} seized leadership of ${r.name} from their stronghold in Burg #${targetBurgId}.`, fid, targetBurgId]
+        );
       }
     }
   }

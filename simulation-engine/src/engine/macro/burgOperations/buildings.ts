@@ -153,48 +153,168 @@ export const MAX_PROJECTS = 3;
 /** Homes one project builds at most (a street of huts, a block of houses). */
 export const MAX_HOMES_PER_PROJECT = 10;
 
-function sum(inv: Record<string, number>, keys: string[]): number {
+export const BUILDING_MATERIALS = [
+  "wood",
+  "mahogany",
+  "stone_root_timber",
+  "coral",
+  "stone",
+  "clay",
+  "marble",
+  "iron",
+  "bronze",
+  "tar",
+  "ceramics",
+  "glass",
+  "ropes",
+  "sheet_metal",
+  "leather",
+  "reeds",
+  "bone",
+  "hide",
+] as const;
+
+export type BuildingMaterial = (typeof BUILDING_MATERIALS)[number];
+
+export interface MaterialResistanceProfile {
+  fire: number;
+  siege: number;
+  quake: number;
+  cold: number;
+  rot: number;
+  chaos: number;
+}
+
+const MATERIAL_RESISTANCE_WEIGHTS: Record<string, MaterialResistanceProfile> = {
+  stone:             { fire: 0.90, siege: 0.90, quake: 0.45, cold: 0.65, rot: 0.90, chaos: 0.50 },
+  marble:            { fire: 0.95, siege: 0.85, quake: 0.40, cold: 0.60, rot: 0.95, chaos: 0.65 },
+  clay:              { fire: 0.85, siege: 0.65, quake: 0.50, cold: 0.70, rot: 0.70, chaos: 0.45 },
+  ceramics:          { fire: 0.90, siege: 0.55, quake: 0.35, cold: 0.70, rot: 0.95, chaos: 0.60 },
+  wood:              { fire: 0.15, siege: 0.45, quake: 0.85, cold: 0.75, rot: 0.40, chaos: 0.40 },
+  mahogany:          { fire: 0.25, siege: 0.55, quake: 0.90, cold: 0.80, rot: 0.65, chaos: 0.55 },
+  stone_root_timber: { fire: 0.45, siege: 0.70, quake: 0.90, cold: 0.80, rot: 0.75, chaos: 0.85 },
+  coral:             { fire: 0.80, siege: 0.65, quake: 0.55, cold: 0.45, rot: 0.95, chaos: 0.65 },
+  iron:              { fire: 0.90, siege: 0.95, quake: 0.80, cold: 0.40, rot: 0.70, chaos: 0.80 },
+  bronze:            { fire: 0.90, siege: 0.85, quake: 0.80, cold: 0.50, rot: 0.85, chaos: 0.85 },
+  sheet_metal:       { fire: 0.85, siege: 0.75, quake: 0.75, cold: 0.35, rot: 0.75, chaos: 0.65 },
+  tar:               { fire: 0.05, siege: 0.40, quake: 0.70, cold: 0.80, rot: 0.95, chaos: 0.45 },
+  glass:             { fire: 0.75, siege: 0.15, quake: 0.15, cold: 0.65, rot: 0.95, chaos: 0.70 },
+  ropes:             { fire: 0.15, siege: 0.35, quake: 0.90, cold: 0.60, rot: 0.45, chaos: 0.35 },
+  leather:           { fire: 0.35, siege: 0.45, quake: 0.85, cold: 0.90, rot: 0.55, chaos: 0.45 },
+  hide:              { fire: 0.30, siege: 0.40, quake: 0.85, cold: 0.95, rot: 0.50, chaos: 0.40 },
+  reeds:             { fire: 0.10, siege: 0.25, quake: 0.85, cold: 0.65, rot: 0.30, chaos: 0.30 },
+  bone:              { fire: 0.70, siege: 0.60, quake: 0.65, cold: 0.75, rot: 0.85, chaos: 0.75 },
+};
+
+const DEFAULT_RESISTANCE: MaterialResistanceProfile = {
+  fire: 0.45,
+  siege: 0.45,
+  quake: 0.55,
+  cold: 0.55,
+  rot: 0.55,
+  chaos: 0.45,
+};
+
+export function computeMaterialResistances(materials: readonly string[]): MaterialResistanceProfile {
+  if (!materials.length) return { ...DEFAULT_RESISTANCE };
+  const acc: MaterialResistanceProfile = { fire: 0, siege: 0, quake: 0, cold: 0, rot: 0, chaos: 0 };
+  let count = 0;
+  for (const m of materials) {
+    const w = MATERIAL_RESISTANCE_WEIGHTS[m] ?? DEFAULT_RESISTANCE;
+    acc.fire += w.fire;
+    acc.siege += w.siege;
+    acc.quake += w.quake;
+    acc.cold += w.cold;
+    acc.rot += w.rot;
+    acc.chaos += w.chaos;
+    count++;
+  }
+  const round2 = (n: number) => Math.round((n / count) * 100) / 100;
+  return {
+    fire: round2(acc.fire),
+    siege: round2(acc.siege),
+    quake: round2(acc.quake),
+    cold: round2(acc.cold),
+    rot: round2(acc.rot),
+    chaos: round2(acc.chaos),
+  };
+}
+
+/** Maps a burg's architecture_type label to its representative building materials. */
+export function materialsForArchitectureType(arch: string | null | undefined): string[] {
+  const a = (arch || "WOOD").toUpperCase();
+  if (a.includes("MARBLE")) return ["marble", "stone", "bronze"];
+  if (a.includes("ASHLAR") || a === "STONE" || a === "DRYSTONE") return ["stone", "iron"];
+  if (a.includes("CORAL")) return ["coral", "stone"];
+  if (a.includes("ADOBE") || a === "CLAY") return ["clay", "reeds"];
+  if (a.includes("HALF_TIMBERED")) return ["wood", "clay"];
+  if (a.includes("REED")) return ["reeds", "wood"];
+  if (a.includes("BONE") || a.includes("HIDE")) return ["bone", "hide"];
+  if (a.includes("STONE_ROOT")) return ["stone_root_timber", "stone"];
+  if (a.includes("MAHOGANY")) return ["mahogany", "bronze"];
+  return ["wood", "reeds"];
+}
+
+function sum(inv: Record<string, number>, keys: readonly string[]): number {
   return keys.reduce((s, k) => s + (inv[k] || 0), 0);
 }
+
+/**
+ * Selects 2 to 4 distinct available building materials from `BUILDING_MATERIALS`,
+ * prioritizing highest-stock materials first so local biome abundance shapes architecture.
+ */
+export function selectBuildingMaterials(
+  inv: Record<string, number>,
+  neededUnits: number,
+  maxMaterials = 4,
+  minMaterials = 2,
+): { materials: string[]; totalAvailable: number; sufficient: boolean } {
+  const ranked = BUILDING_MATERIALS
+    .filter((m) => (inv[m] || 0) > 0)
+    .sort((a, b) => (inv[b] || 0) - (inv[a] || 0) || a.localeCompare(b));
+  const selected = ranked.slice(0, Math.max(minMaterials, Math.min(4, maxMaterials)));
+  const totalAvailable = sum(inv, selected);
+  const sufficient = ranked.length >= minMaterials && totalAvailable >= Math.max(0, neededUnits);
+  return { materials: selected, totalAvailable, sufficient };
+}
+
 /** Timber that stands in for each unit of missing stone (heavy timber framing, rammed earth). */
 export const TIMBER_PER_STONE = 2;
-/**
- * What a recipe costs this town: stone it lacks is paid in timber at TIMBER_PER_STONE; metal never has a stand-in.
- * Under the sea (macro/aquatic) there is no timber: sea-floor stone and coral stand in for it, one for one.
- */
-function costFor(inv: Record<string, number>, r: Recipe, count: number, underwater = false): { a: number; b: number; c: number } {
-  const wantB = r.b * count;
-  const haveB = sum(inv, MATERIAL_B);
-  const b = Math.min(wantB, haveB);
-  let a = r.a * count + (wantB - b) * TIMBER_PER_STONE;
-  let bx = 0;
-  if (underwater) {
-    const haveA = sum(inv, MATERIAL_A);
-    if (a > haveA) {
-      bx = Math.min(a - haveA, haveB - b);
-      a -= bx;
-    }
-  }
-  return { a, b: b + bx, c: r.c * count };
+
+function totalRecipeUnits(r: Recipe, count: number): number {
+  return Math.max(1, (r.a + r.b + r.c) * count);
 }
-export function canAfford(inv: Record<string, number>, r: Recipe, count = 1, underwater = false): boolean {
-  const cost = costFor(inv, r, count, underwater);
-  return sum(inv, MATERIAL_A) >= cost.a && sum(inv, MATERIAL_C) >= cost.c;
+
+function minMaterialsForRecipe(r: Recipe): number {
+  return r.b <= 1 && r.c === 0 ? 1 : 2;
 }
-function take(inv: Record<string, number>, keys: string[], amount: number) {
+
+export function canAfford(inv: Record<string, number>, r: Recipe, count = 1, _underwater = false): boolean {
+  const needed = totalRecipeUnits(r, count);
+  return selectBuildingMaterials(inv, needed, 4, minMaterialsForRecipe(r)).sufficient;
+}
+
+function take(inv: Record<string, number>, keys: readonly string[], amount: number): string[] {
   let left = amount;
+  const usedMaterials: string[] = [];
   for (const k of keys.slice().sort((x, y) => (inv[y] || 0) - (inv[x] || 0) || x.localeCompare(y))) {
     const used = Math.min(left, inv[k] || 0);
-    inv[k] = (inv[k] || 0) - used;
-    left -= used;
+    if (used > 0) {
+      inv[k] = (inv[k] || 0) - used;
+      left -= used;
+      usedMaterials.push(k);
+    }
     if (left <= 0) break;
   }
+  return usedMaterials;
 }
-export function pay(inv: Record<string, number>, r: Recipe, count = 1, underwater = false) {
-  const cost = costFor(inv, r, count, underwater);
-  take(inv, MATERIAL_A, cost.a);
-  take(inv, MATERIAL_B, cost.b);
-  take(inv, MATERIAL_C, cost.c);
+
+export function pay(inv: Record<string, number>, r: Recipe, count = 1, _underwater = false): string[] {
+  const needed = totalRecipeUnits(r, count);
+  const minMats = minMaterialsForRecipe(r);
+  const { materials } = selectBuildingMaterials(inv, needed, 4, minMats);
+  if (materials.length < minMats) return [];
+  return take(inv, materials, needed);
 }
 
 export interface PlanInput {

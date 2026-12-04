@@ -1,5 +1,6 @@
 import { SHADOWFALL, seasonByName } from "../../canon/calendar.js";
 import type { Delta } from "../../deltas/types.js";
+import { computeMaterialResistances, materialsForArchitectureType } from "../burgOperations/buildings.js";
 import { frontToMapCircle, type WeatherBurgRow, type WeatherSnapshot } from "./load.js";
 
 export interface WeatherStepContext {
@@ -132,9 +133,10 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
       let weatherTags: string[] = [];
 
       const arch = (burg.architecture_type || "WOOD").toUpperCase();
-      const isWood = arch === "WOOD" || arch.includes("TIMBER") || arch === "HALF_TIMBERED" || arch === "REED_STILT";
-      const isStone = arch === "STONE" || arch.includes("ASHLAR") || arch === "DRYSTONE";
-      const isClay = arch === "CLAY" || arch.includes("ADOBE");
+      const matRes = computeMaterialResistances(materialsForArchitectureType(arch));
+      const isWood = matRes.fire < 0.50;
+      const isStone = matRes.quake < 0.55;
+      const isClay = matRes.rot < 0.78 && matRes.fire >= 0.70;
 
       const riverId = burg.river_id;
       const riverDischarge = burg.river_discharge;
@@ -142,38 +144,40 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
       const hasMajorRiver = riverId > 0 && (riverDischarge >= 150 || cellFlux >= 35);
 
       if (front.type === "WILDFIRE") {
+        const fireMult = Math.max(0.25, 1.35 - matRes.fire);
         if (isWood) {
-          foodDelta = -Math.floor(basePop * 0.9);
-          healthDelta = -18;
-          unrestDelta = +28;
-          popDelta = -Math.floor(basePop * 0.03);
+          foodDelta = -Math.floor(basePop * 0.75 * fireMult);
+          healthDelta = -Math.round(15 * fireMult);
+          unrestDelta = +Math.round(24 * fireMult);
+          popDelta = -Math.floor(basePop * 0.025 * fireMult);
           weatherTags = ["#WildfireInferno", "#TimberQuarterAshes", "#BurnedHomes"];
-          eventMsg = `🔥 CATASTROPHIC WILDFIRE: Raging wildfires swept into ${burg.name}! Because the town is built primarily of wood, the timber framing and thatched roofs ignited instantly. Entire residential quarters burned to nothing, leaving hundreds homeless amidst smoking ash!`;
+          eventMsg = `🔥 CATASTROPHIC WILDFIRE: Raging wildfires swept into ${burg.name}! Because the town is built primarily of combustible materials, roofs and framing ignited rapidly. Entire residential quarters burned, leaving hundreds displaced amidst smoking ash!`;
           deltas.push({
             kind: "citizen.tagBurg",
             burgId: burg.burg_id,
             tags: ["#BurnedOutRefugee", "#AshRuinsSurvivor"],
             temper: "TERRIFIED",
-            motivation: `Lost their home to the wildfire inferno that consumed the wooden districts of ${burg.name}.`,
+            motivation: `Lost their home to the wildfire inferno that consumed the combustible districts of ${burg.name}.`,
             professionFilter: null,
             limit: 4,
             randomSeed: rnd(),
           });
         } else {
-          foodDelta = -Math.floor(basePop * 0.2);
-          healthDelta = -2;
-          unrestDelta = +5;
+          foodDelta = -Math.floor(basePop * 0.2 * fireMult);
+          healthDelta = -Math.max(1, Math.round(3 * fireMult));
+          unrestDelta = +Math.max(2, Math.round(6 * fireMult));
           weatherTags = ["#FireResisted", "#ScorchedWalls"];
-          eventMsg = `Wildfires roared against the fortified masonry perimeter of ${burg.name}. The town's heavy ${arch.toLowerCase()} construction resisted the flames, sparing the structures while surrounding scrubland scorched.`;
+          eventMsg = `Wildfires roared against the perimeter of ${burg.name}. The town's ${arch.toLowerCase()} construction resisted the flames, sparing most structures while surrounding scrubland scorched.`;
         }
       } else if (front.type === "EARTHQUAKE") {
+        const quakeMult = Math.max(0.25, 1.35 - matRes.quake);
         if (isStone) {
-          foodDelta = -Math.floor(basePop * 0.4);
-          healthDelta = -12;
-          unrestDelta = +22;
-          popDelta = -Math.floor(basePop * 0.02);
+          foodDelta = -Math.floor(basePop * 0.35 * quakeMult);
+          healthDelta = -Math.round(11 * quakeMult);
+          unrestDelta = +Math.round(20 * quakeMult);
+          popDelta = -Math.floor(basePop * 0.02 * quakeMult);
           weatherTags = ["#EarthquakeRubble", "#CollapsedMasonry"];
-          eventMsg = `A violent earthquake shook ${burg.name}! Brittle ashlar stone arches and heavy masonry towers cracked and collapsed into street rubble.`;
+          eventMsg = `A violent earthquake shook ${burg.name}! Rigid ${arch.toLowerCase()} arches and heavy masonry towers cracked and collapsed into street rubble.`;
           deltas.push({
             kind: "citizen.tagBurg",
             burgId: burg.burg_id,
@@ -185,16 +189,17 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
             randomSeed: rnd(),
           });
         } else {
-          foodDelta = -Math.floor(basePop * 0.2);
-          healthDelta = -4;
-          unrestDelta = +8;
+          foodDelta = -Math.floor(basePop * 0.2 * quakeMult);
+          healthDelta = -Math.max(1, Math.round(4 * quakeMult));
+          unrestDelta = +Math.max(2, Math.round(8 * quakeMult));
           weatherTags = ["#TremorsFelt"];
-          eventMsg = `Ground tremors shook ${burg.name}. The settlement's flexible timber framing swayed and absorbed the shock with minimal structural damage.`;
+          eventMsg = `Ground tremors shook ${burg.name}. The settlement's flexible ${arch.toLowerCase()} framing swayed and absorbed the shock with minimal structural damage.`;
         }
       } else if (front.type === "BLIZZARD") {
-        foodDelta = -Math.floor(basePop * 0.8);
-        healthDelta = -5;
-        unrestDelta = +8;
+        const coldMult = Math.max(0.35, 1.3 - matRes.cold);
+        foodDelta = -Math.floor(basePop * 0.75 * coldMult);
+        healthDelta = -Math.max(2, Math.round(5 * coldMult));
+        unrestDelta = +Math.max(3, Math.round(8 * coldMult));
         weatherTags = ["#BlizzardGrounded", "#FrozenSupplyLine"];
         if (rnd() < 0.25) {
           eventMsg = `A brutal blizzard has buried the roads around ${burg.name}, cutting off supply lines and freezing the populace.`;
@@ -236,11 +241,12 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
           });
         }
       } else if (front.type === "HURRICANE") {
+        const rotMult = Math.max(0.30, 1.35 - matRes.rot);
         if (isClay) {
-          foodDelta = -Math.floor(basePop * 0.7);
-          healthDelta = -10;
-          unrestDelta = +16;
-          popDelta = -Math.floor(basePop * 0.02);
+          foodDelta = -Math.floor(basePop * 0.7 * rotMult);
+          healthDelta = -Math.max(2, Math.round(10 * rotMult));
+          unrestDelta = +Math.max(3, Math.round(16 * rotMult));
+          popDelta = -Math.floor(basePop * 0.02 * rotMult);
           weatherTags = ["#HurricaneGales", "#FloodedTerrain", "#AdobeErosion"];
           if (rnd() < 0.35) {
             eventMsg = `Torrential hurricane floods inundated ${burg.name}! Earthen adobe brickwork softened and eroded under relentless gale floods.`;
@@ -256,10 +262,10 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
             });
           }
         } else {
-          foodDelta = -Math.floor(basePop * 0.4);
-          healthDelta = -4;
-          unrestDelta = +6;
-          popDelta = -Math.floor(basePop * 0.01);
+          foodDelta = -Math.floor(basePop * 0.4 * rotMult);
+          healthDelta = -Math.max(1, Math.round(4 * rotMult));
+          unrestDelta = +Math.max(2, Math.round(6 * rotMult));
+          popDelta = -Math.floor(basePop * 0.01 * rotMult);
           weatherTags = ["#HurricaneGales", "#FloodedTerrain"];
           if (rnd() < 0.25) {
             eventMsg = `A massive hurricane tore through ${burg.name}, damaging roofs and drowning surrounding lowlands.`;
@@ -284,10 +290,11 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
           eventMsg = `🌊 RIVER FLOOD: Hurricane stormwaters swelled ${rName} over its banks in ${burg.name}, drowning fields (-${floodLoss} food) and sweeping quays.`;
         }
       } else if (front.type === "CHAOS_STORM") {
-        foodDelta = -Math.floor(basePop * (0.3 + rnd() * 0.7));
-        healthDelta = -Math.floor(5 + rnd() * 10);
-        unrestDelta = +Math.floor(10 + rnd() * 20);
-        popDelta = -Math.floor(basePop * 0.02 * rnd());
+        const chaosMult = Math.max(0.35, 1.35 - matRes.chaos);
+        foodDelta = -Math.floor(basePop * (0.3 + rnd() * 0.7) * chaosMult);
+        healthDelta = -Math.max(2, Math.floor((5 + rnd() * 10) * chaosMult));
+        unrestDelta = +Math.max(4, Math.floor((10 + rnd() * 20) * chaosMult));
+        popDelta = -Math.floor(basePop * 0.02 * rnd() * chaosMult);
         weatherTags = ["#ChaosStormRift", "#RealityWarped", "#CrimsonAtmosphere"];
         if (rnd() < 0.35) {
           eventMsg = `A Chaos Storm — vomited from the Broken Moon Cruorbus — erupted over ${burg.name}. Gravity stutters, shadows detach, and crimson rain falls upwards.`;
@@ -479,11 +486,17 @@ export function stepWeather(snap: WeatherSnapshot, ctx: WeatherStepContext): Del
       );
       for (const b of blizCircles) {
         const d2 = (c.center_x - b.fx) ** 2 + (c.center_y - b.fy) ** 2;
-        if (d2 <= b.radiusMap ** 2) temp -= 14;
+        if (d2 <= b.radiusMap ** 2) {
+          temp -= 14;
+          deltas.push({ kind: "tags.add", target: { kind: "cell", cellId: c.id, zLayer: 0 }, tags: ["#BlizzardGrounded"] });
+        }
       }
       for (const d of droughtCircles) {
         const d2 = (c.center_x - d.fx) ** 2 + (c.center_y - d.fy) ** 2;
-        if (d2 <= d.radiusMap ** 2) temp += 14;
+        if (d2 <= d.radiusMap ** 2) {
+          temp += 14;
+          deltas.push({ kind: "tags.add", target: { kind: "cell", cellId: c.id, zLayer: 0 }, tags: ["#DroughtStricken"] });
+        }
       }
       if (c.current_temp !== temp) {
         deltas.push({ kind: "cell.set", cellId: c.id, fields: { current_temp: temp } });

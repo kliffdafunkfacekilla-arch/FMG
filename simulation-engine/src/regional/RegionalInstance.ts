@@ -89,13 +89,22 @@ export class RegionalInstance {
     const routes: string[] = features.routes || [];
 
     // 1. The region's land: shared with the sim's building placement (engine/maps/regionTerrain.ts).
+    const worldX = terrain.center_x !== undefined ? Math.round(Number(terrain.center_x) / 25) : undefined;
+    const worldY = terrain.center_y !== undefined ? Math.round(Number(terrain.center_y) / 25) : undefined;
     const land = generateRegionTerrain({
       cellId: this.cellId,
       elevation: centerEle,
       biome: centerBiome,
-      neighbors,
+      neighbors: neighbors.map((n: any) => ({
+        cellId: n.id !== undefined ? Number(n.id) : undefined,
+        biome: Number(n.biome),
+        elevation: Number(n.elevation),
+        angle: Number(n.angle),
+      })),
       // sim_cells has no cell_features column; river_id is where the map's rivers are stored.
       hasRiver: cellHasRiver(features) || Number(terrain.river_id) > 0,
+      worldX,
+      worldY,
     });
     this.elevationMap = land.elevation;
     this.vegetationMap = land.vegetation;

@@ -1391,13 +1391,14 @@ describe("Economy, Trade, Ecology & Factions (Integration)", () => {
   });
 
   it("testBuildings", () => {
-    // 1. Paying.
+    // 1. Paying with 2-to-4 interchangeable building materials (highest-stock first).
     const inv: Record<string, number> = { wood: 100, stone: 10, iron: 5 };
-    check(canAfford(inv, RECIPES.HOUSE, 2), "two houses cost 20 wood, 16 stone, 2 metal: affordable with timber for the missing stone");
+    check(canAfford(inv, RECIPES.HOUSE, 2), "two houses cost 38 total material units: affordable with 2+ distinct building materials");
     pay(inv, RECIPES.HOUSE, 2);
-    check(inv.stone === 0 && inv.wood === 100 - 20 - 6 * TIMBER_PER_STONE && inv.iron === 3, `stone first, then timber for the rest: ${JSON.stringify(inv)}`);
-    check(!canAfford({ wood: 999, stone: 999 }, RECIPES.CHURCH), "a church needs metal, and nothing stands in for it");
-    check(canAfford({ wood: 10 }, RECIPES.CAMP) && !canAfford({ wood: 9 }, RECIPES.CAMP) && canAfford({ wood: 12 }, RECIPES.FARM), "camps and farms need no metal, and timber covers their stone");
+    check(inv.wood === 62 && inv.stone === 10 && inv.iron === 5, `highest-stock materials paid first: ${JSON.stringify(inv)}`);
+    check(canAfford({ wood: 999, stone: 999 }, RECIPES.CHURCH), "a church can be built with any 2-4 distinct building materials");
+    check(!canAfford({ wood: 999 }, RECIPES.CHURCH), "a multi-tier project requires at least 2 distinct building materials");
+    check(canAfford({ wood: 9 }, RECIPES.CAMP) && !canAfford({ wood: 8 }, RECIPES.CAMP) && canAfford({ wood: 10, reeds: 2 }, RECIPES.FARM), "camps accept 1+ material and farms accept 2+ distinct materials");
 
     // 2. Progress.
     const projects: Project[] = [

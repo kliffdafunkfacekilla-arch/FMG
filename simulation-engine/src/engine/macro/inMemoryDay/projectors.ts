@@ -363,6 +363,11 @@ export function projectEcologySnapshot(
       eco_apex: m.ecoApex[i]!,
       eco_blight: m.ecoBlight[i]!,
       eco_max: m.ecoMax[i]!,
+      elevation: s.cellElevation[i]!,
+      base_temp: s.cellBaseTemp[i]!,
+      river_id: s.cellRiverId[i]!,
+      flux: s.cellFlux[i]!,
+      biome: s.cellBiome[i]!,
     };
   }
   const burgs: EcologyBurgRow[] = sortedBurgs(world).map((b) => ({
@@ -572,6 +577,10 @@ export function prepareAndProjectBurgOperations(
       riverDischarge: river ? river.discharge : 0,
       cellEcoHealth: idx !== undefined ? m.ecoHealth[idx]! : 100,
       cellEcoMax: idx !== undefined ? m.ecoMax[idx]! : 100,
+      cellPlants: idx !== undefined ? m.ecoPlants[idx]! : 50,
+      cellPrey: idx !== undefined ? m.ecoPrey[idx]! : 50,
+      cellBiome: idx !== undefined ? s.cellBiome[idx]! : (b.biome ?? 4),
+      cellTags: m.cellTags.get(b.cellId),
       workforce: b.workforce || {},
       inventory: { ...(m.stockpiles.get(b.burgId) || {}) },
     };
@@ -1072,15 +1081,24 @@ export function projectTradeSnapshot(world: WorldSnapshot, tick: number, loreDat
   }
 
   const blockedCellIds: number[] = [];
+  const weatherDelayedCellIds: number[] = [];
   for (const [cid, tags] of m.cellTags) {
+    let blocked = false;
+    let delayed = false;
     for (const t of tags) {
-      if (t.includes("TradeBlockade") || t.includes("CompassBlockaded") || t.includes("CompassEmbargo")) {
+      if (!blocked && (t.includes("TradeBlockade") || t.includes("CompassBlockaded") || t.includes("CompassEmbargo"))) {
         blockedCellIds.push(cid);
-        break;
+        blocked = true;
       }
+      if (!delayed && (t.includes("BlizzardGrounded") || t.includes("DroughtStricken") || t.includes("HurricaneGales") || t.includes("ChaosStormRift"))) {
+        weatherDelayedCellIds.push(cid);
+        delayed = true;
+      }
+      if (blocked && delayed) break;
     }
   }
   blockedCellIds.sort((a, b) => a - b);
+  weatherDelayedCellIds.sort((a, b) => a - b);
 
   const lairs: TradeLairSnap[] = Array.from(m.lairs.values())
     .filter((l) => l.manpower > 0)
@@ -1238,6 +1256,7 @@ export function projectTradeSnapshot(world: WorldSnapshot, tick: number, loreDat
     factions,
     cellFactionEntries,
     blockedCellIds,
+    weatherDelayedCellIds,
     lairs,
     goods: s.goods.map((g) => ({
       id: g.id,
@@ -1307,14 +1326,36 @@ export function projectWardenAwakeningSnapshot(
   if (!triggered) return { tick, loreDate, shouldRecharge, ward: null, dbCitizen: null };
 
   const chargedWards = Array.from(m.ancientWards.values()).filter((w) => w.isCharged);
-  if (chargedWards.length === 0) {
-    return { tick, loreDate, shouldRecharge, ward: null, dbCitizen: null };
+  let ward: WardenAwakeningWard;
+  if (chargedWards.length > 0) {
+    const saltW = Math.floor(random() * 2147483647);
+    chargedWards.sort((a, b) => sqlShuffleRank(a.id, saltW) - sqlShuffleRank(b.id, saltW));
+    const wr = chargedWards[0]!;
+    ward = { id: wr.id, cellId: wr.cellId, flowId: wr.flowId, pathName: wr.pathName };
+  } else {
+    const intactGroves = Array.from(m.groves.values()).filter((g) => g.sealStrength > 0);
+    if (intactGroves.length === 0) {
+      return { tick, loreDate, shouldRecharge, ward: null, dbCitizen: null };
+    }
+    const saltG = Math.floor(random() * 2147483647);
+    intactGroves.sort((a, b) => sqlShuffleRank(a.id, saltG) - sqlShuffleRank(b.id, saltG));
+    const gr = intactGroves[0]!;
+    ward = {
+      id: gr.id,
+      cellId: gr.cellId,
+      flowId: gr.id,
+      pathName: `Sacred Grove of ${gr.dragonName}`,
+      isSacredGroveFallback: true,
+    };
   }
-  const saltW = Math.floor(random() * 2147483647);
-  chargedWards.sort((a, b) => sqlShuffleRank(a.id, saltW) - sqlShuffleRank(b.id, saltW));
-  const wr = chargedWards[0]!;
-  const ward: WardenAwakeningWard = { id: wr.id, cellId: wr.cellId, flowId: wr.flowId, pathName: wr.pathName };
 
+  const WARDEN_PRIORITY_TAGS = new Set([
+    "#AwakenedSparkborn",
+    "#VoidTouchedMind",
+    "#EyelessFlowSight",
+    "#BlightedBeastSurvivor",
+  ]);
+  const hasWardenPriorityTag = (traits: string[]) => (traits.some((t) => WARDEN_PRIORITY_TAGS.has(t)) ? 0 : 1);
   const sparkOrder = (st: string) => (st === "ADEPT" ? 1 : st === "CHANNELER" ? 2 : 3);
   const wPt = getCoordStatic(s, ward.cellId);
   const nearestBurgs = new Set(
@@ -1335,7 +1376,12 @@ export function projectWardenAwakeningSnapshot(
   );
   const saltC = Math.floor(random() * 2147483647);
   let near = elig.filter((c) => nearestBurgs.has(c.settlementId));
-  near.sort((a, b) => sparkOrder(a.sparkTier) - sparkOrder(b.sparkTier) || sqlShuffleRank(a.citizenId, saltC) - sqlShuffleRank(b.citizenId, saltC));
+  near.sort(
+    (a, b) =>
+      hasWardenPriorityTag(a.traits) - hasWardenPriorityTag(b.traits) ||
+      sparkOrder(a.sparkTier) - sparkOrder(b.sparkTier) ||
+      sqlShuffleRank(a.citizenId, saltC) - sqlShuffleRank(b.citizenId, saltC)
+  );
   let pick = near[0] || null;
   if (!pick && elig.length > 0) {
     const nearestBurgs30 = new Set(
@@ -1352,7 +1398,11 @@ export function projectWardenAwakeningSnapshot(
     const localElig = elig.filter((c) => nearestBurgs30.has(c.settlementId));
     if (localElig.length > 0) {
       const saltG = Math.floor(random() * 2147483647);
-      const sortedG = [...localElig].sort((a, b) => sqlShuffleRank(a.citizenId, saltG) - sqlShuffleRank(b.citizenId, saltG));
+      const sortedG = [...localElig].sort(
+        (a, b) =>
+          hasWardenPriorityTag(a.traits) - hasWardenPriorityTag(b.traits) ||
+          sqlShuffleRank(a.citizenId, saltG) - sqlShuffleRank(b.citizenId, saltG)
+      );
       pick = sortedG[0]!;
     }
   }
@@ -1470,6 +1520,18 @@ export function projectWardensSnapshot(world: WorldSnapshot, tick: number, loreD
     hermitCandidatesById[h.id] = cids;
   }
 
+  const chaosZoneCellIds = new Set<number>();
+  for (const cz of m.chaosZones.values()) {
+    if (cz.intensity > 0) chaosZoneCellIds.add(cz.cellId);
+  }
+  const zealots: Array<{ id: number; name: string; locationCellId: number }> = [];
+  for (const a of m.agents.values()) {
+    if (a.role === "Chain_Zealot") {
+      zealots.push({ id: a.id, name: a.name, locationCellId: a.locationCellId });
+    }
+  }
+  zealots.sort((a, b) => a.id - b.id);
+
   return {
     tick,
     loreDate,
@@ -1483,6 +1545,13 @@ export function projectWardensSnapshot(world: WorldSnapshot, tick: number, loreD
     cellCoords: {},
     getCoord: (cid) => getCoordStatic(s, cid),
     findNearestCell: (x, y) => findNearestCellStatic(s, x, y),
+    chaosZoneCellIds,
+    zealots,
+    cellTagsByCellId: m.cellTags,
+    getCellFactionId: (cid) => {
+      const idx = s.cellIndexById.get(cid);
+      return idx !== undefined ? (m.factionId[idx] || 0) : 0;
+    },
   };
 }
 
@@ -1509,11 +1578,21 @@ export function projectCultistRecruitSnapshot(
 
   const batch = Math.min(10, 144 - inf);
   const saltB = Math.floor(random() * 2147483647);
+  const isLeyOrShoreCell = (cellId: number): boolean => {
+    const tags = m.cellTags.get(cellId);
+    if (!tags) return false;
+    for (const t of tags) {
+      if (t === "#ChaosFlowShores" || t.startsWith("#DragonLeys_")) return true;
+    }
+    return false;
+  };
   const burgs = sortedBurgs(world)
-    .filter((b) => b.unrest >= 15)
+    .filter((b) => b.unrest >= 15 || (b.unrest >= 8 && isLeyOrShoreCell(b.cellId)))
     .sort((a, b) => b.unrest - a.unrest || sqlShuffleRank(a.burgId, saltB) - sqlShuffleRank(b.burgId, saltB))
     .slice(0, batch * 2);
 
+  const CULTIST_PRIORITY_TAGS = new Set(["#ChaosContagion", "#PenitentPilgrim", "#OverburdenedTaxpayer"]);
+  const hasCultistPriorityTag = (traits: string[]) => (traits.some((t) => CULTIST_PRIORITY_TAGS.has(t)) ? 0 : 1);
   const temperRank = (t: string) => (t === "FANATICAL" ? 1 : t === "DESPERATE" ? 2 : t === "GREEDY" ? 3 : 4);
   const candidates: CultistRecruitCandidate[] = [];
   for (const b of burgs) {
@@ -1521,7 +1600,12 @@ export function projectCultistRecruitSnapshot(
     const saltC = Math.floor(random() * 2147483647);
     const poolC = Array.from(m.citizens.values())
       .filter((c) => c.settlementId === b.burgId && c.allegianceStatus === "CIVILIAN")
-      .sort((a, c2) => temperRank(a.temper) - temperRank(c2.temper) || sqlShuffleRank(a.citizenId, saltC) - sqlShuffleRank(c2.citizenId, saltC));
+      .sort(
+        (a, c2) =>
+          hasCultistPriorityTag(a.traits) - hasCultistPriorityTag(c2.traits) ||
+          temperRank(a.temper) - temperRank(c2.temper) ||
+          sqlShuffleRank(a.citizenId, saltC) - sqlShuffleRank(c2.citizenId, saltC)
+      );
     let cit = poolC[0] || null;
     if (!cit) {
       const cid = promoteFromCohortInMemory(world, {
@@ -1629,6 +1713,7 @@ export function projectCultistsSnapshot(
     findNearestCell: (x, y) => findNearestCellStatic(s, x, y),
     apocalypseLoggedMessages,
     allBurgIds,
+    cellTagsByCellId: m.cellTags,
   };
 }
 
@@ -1660,13 +1745,20 @@ export function resolveMandateRecruitsInMemory(
   chosenBurgs: MandateUnrestBurg[],
   random: () => number
 ): MandateRecruitEntry[] {
+  const MANDATE_PRIORITY_TAGS = new Set(["#OverburdenedTaxpayer", "#Wanted", "#PenitentPilgrim"]);
+  const hasMandatePriorityTag = (traits: string[]) => (traits.some((t) => MANDATE_PRIORITY_TAGS.has(t)) ? 0 : 1);
   const temperRank = (t: string) => (t === "VENGEFUL" ? 1 : t === "BITTER" ? 2 : t === "FANATICAL" ? 3 : 4);
   const out: MandateRecruitEntry[] = [];
   for (const b of chosenBurgs) {
     const salt = Math.floor(random() * 2147483647);
     const cands = Array.from(world.mutable.citizens.values())
       .filter((c) => c.settlementId === b.burgId && c.isNull && c.allegianceStatus === "CIVILIAN")
-      .sort((a, c2) => temperRank(a.temper) - temperRank(c2.temper) || sqlShuffleRank(a.citizenId, salt) - sqlShuffleRank(c2.citizenId, salt));
+      .sort(
+        (a, c2) =>
+          hasMandatePriorityTag(a.traits) - hasMandatePriorityTag(c2.traits) ||
+          temperRank(a.temper) - temperRank(c2.temper) ||
+          sqlShuffleRank(a.citizenId, salt) - sqlShuffleRank(c2.citizenId, salt)
+      );
     let cit = cands[0] || null;
     if (!cit) {
       const cid = promoteFromCohortInMemory(world, {

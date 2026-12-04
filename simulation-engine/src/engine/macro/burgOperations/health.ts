@@ -1,5 +1,6 @@
 import type { SystemicItemEffect } from "../../economy/itemSystemicMatrix.js";
 import { econPop } from "./types.js";
+import { computeMaterialResistances, materialsForArchitectureType } from "./buildings.js";
 import type {
   BurgEventSpec,
   BurgTagSpec,
@@ -149,14 +150,19 @@ export function applyChaosAndSpecialtyRemedies(opts: {
 }): { healthDelta: number; unrestDelta: number; crimeDelta: number } {
   const { burg, chaosIntensity, inventory } = opts;
   let { healthDelta, unrestDelta, crimeDelta } = opts;
+  const rawTags = (burg as { cellTags?: ReadonlySet<string> | readonly string[] | undefined }).cellTags;
+  const hasSoulAshMiasma = rawTags instanceof Set ? rawTags.has("#SoulAshMiasma") : Array.isArray(rawTags) ? rawTags.includes("#SoulAshMiasma") : false;
 
   if (chaosIntensity >= 70) {
-    healthDelta -= Math.floor((chaosIntensity - 55) * 0.12);
-    unrestDelta += Math.floor((chaosIntensity - 55) * 0.15);
+    const res = computeMaterialResistances(materialsForArchitectureType(burg.architectureType));
+    const chaosMitigation = 1 - res.chaos * 0.45;
+    healthDelta -= Math.floor((chaosIntensity - 55) * 0.12 * chaosMitigation);
+    unrestDelta += Math.floor((chaosIntensity - 55) * 0.15 * chaosMitigation);
   }
 
+  let remedyUsed = false;
   if (
-    chaosIntensity >= 70 &&
+    (chaosIntensity >= 70 || hasSoulAshMiasma) &&
     ((inventory.aether_clear || 0) >= 1 || (inventory.chaos_resistant_compound || 0) >= 1)
   ) {
     if (inventory.aether_clear) inventory.aether_clear -= 1;
@@ -168,6 +174,12 @@ export function applyChaosAndSpecialtyRemedies(opts: {
     }
     healthDelta += 2;
     unrestDelta = Math.max(-2, unrestDelta - 2);
+    remedyUsed = true;
+  }
+
+  if (hasSoulAshMiasma) {
+    healthDelta -= remedyUsed ? 1 : 3;
+    unrestDelta += remedyUsed ? 1 : 4;
   }
 
   if (

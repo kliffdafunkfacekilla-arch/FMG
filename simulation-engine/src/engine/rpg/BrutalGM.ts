@@ -392,7 +392,12 @@ export class BrutalGameMaster {
           flowProximity.nearestFlow?.elementalPower || "Flux",
           flowProximity.ambientChaos,
           Array.from(this.activeProps.values()).map(p => ({ id: p.id, name: p.name })),
-          persistedNPCs.map(n => ({ id: n.id, name: n.name }))
+          persistedNPCs.map(n => ({ id: n.id, name: n.name })),
+          {
+            seed: `surge:${cellId}:${rx}:${ry}:${tick || 1}`,
+            cellTags: Array.isArray((context as any).cellTags) ? (context as any).cellTags : [],
+            isAttuned: Boolean((context as any).player?.isAttuned),
+          }
         );
         (context as any).activeSurge = surge;
 

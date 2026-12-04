@@ -68,7 +68,10 @@ export function stepInTransitShipments(
     }
 
     let pathCells = s.pathCells;
-    let step = router.advanceAlongPath(pathCells, s.pathIndex, s.transportMode);
+    const startCellId = Number(pathCells[s.pathIndex] || s.currentCellId || seller.cellId);
+    const weatherMult =
+      s.transportMode !== "AIR" && ctx.weatherDelayedCells?.has(startCellId) ? 0.5 : 1;
+    let step = router.advanceAlongPath(pathCells, s.pathIndex, s.transportMode, weatherMult);
     let reroutedPath: number[] | null = null;
     let reroutedEtaTicks: number | null = null;
 

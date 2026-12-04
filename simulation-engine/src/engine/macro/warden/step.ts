@@ -17,6 +17,7 @@ export interface WardenAwakeningWard {
   cellId: number;
   flowId: number | null;
   pathName: string;
+  isSacredGroveFallback?: boolean;
 }
 
 export interface WardenAwakeningCitizen {
@@ -82,6 +83,10 @@ export interface WardensSnapshot {
   cellCoords: Record<number, CellPoint>;
   getCoord?: (cellId: number) => CellPoint | null;
   findNearestCell?: (x: number, y: number) => number | null;
+  chaosZoneCellIds?: Set<number>;
+  zealots?: Array<{ id: number; name: string; locationCellId: number }>;
+  cellTagsByCellId?: Map<number, ReadonlySet<string> | readonly string[]>;
+  getCellFactionId?: (cellId: number) => number;
 }
 
 /** Pure Stage 1 trigger check preserving exact short-circuit RNG draw order. */
@@ -113,7 +118,9 @@ export function stepWardenAwakening(
   const ward = snap.ward;
   const citizen: WardenAwakeningCitizen = snap.dbCitizen;
 
-  deltas.push({ kind: "ancientWard.discharge", wardId: ward.id, tick: snap.tick });
+  if (!ward.isSacredGroveFallback && ward.id > 0) {
+    deltas.push({ kind: "ancientWard.discharge", wardId: ward.id, tick: snap.tick });
+  }
 
   const resistsHorror =
     ["STOIC", "SCHOLARLY", "DISCIPLINED"].includes(citizen.temper) || random() < 0.60;
@@ -287,9 +294,61 @@ export function stepWardens(
     return picked ?? CONVERGENCE_SPIRE_CELL;
   };
   const repairedGrovesThisTick = new Set<number>();
+  const zealotsByCell = new Map<number, Array<{ id: number; name: string; locationCellId: number }>>();
+  for (const z of snap.zealots || []) {
+    let arr = zealotsByCell.get(z.locationCellId);
+    if (!arr) { arr = []; zealotsByCell.set(z.locationCellId, arr); }
+    arr.push(z);
+  }
+  const deadZealots = new Set<number>();
+  const cleansedCellsThisTick = new Set<number>();
+  const reportIntel = (cellId: number) => {
+    const fid = snap.getCellFactionId?.(cellId) ?? 0;
+    if (fid > 0) deltas.push({ kind: "faction.knowledge", factionId: fid, points: 1 });
+  };
+  const cleanseAnomaliesAt = (cellId: number, isElder: boolean, wardenName: string, wardenRoleLabel: string) => {
+    if (!cellId || cleansedCellsThisTick.has(cellId)) return;
+    cleansedCellsThisTick.add(cellId);
+    let didAction = false;
+    if (snap.chaosZoneCellIds?.has(cellId)) {
+      deltas.push({
+        kind: "chaosZone.adjust",
+        cellId,
+        intensityDelta: isElder ? -15 : -8,
+        deleteAtOrBelowZero: true,
+      });
+      didAction = true;
+    }
+    const cTags = snap.cellTagsByCellId?.get(cellId);
+    if (cTags) {
+      const hasTag = (t: string) => (cTags instanceof Set ? cTags.has(t) : Array.isArray(cTags) ? cTags.includes(t) : false);
+      const toRemove = ["#DimensionalFissure", "#BanditActivity"].filter(hasTag);
+      if (toRemove.length > 0) {
+        deltas.push({ kind: "tags.remove", target: { kind: "cell", cellId, zLayer: 0 }, tags: toRemove });
+        didAction = true;
+      }
+    }
+    const zealotsHere = (zealotsByCell.get(cellId) || []).filter((z) => !deadZealots.has(z.id));
+    if (zealotsHere.length > 0) {
+      const targetZ = zealotsHere[0]!;
+      deadZealots.add(targetZ.id);
+      deltas.push({ kind: "agent.remove", agentId: targetZ.id, reason: "warden_zealot_intercept", diedTick: snap.tick });
+      deltas.push({
+        kind: "event.log",
+        tick: snap.tick,
+        type: "WARDEN_CLASH",
+        message: `⚔️ ${wardenName} (${wardenRoleLabel}) intercepted Chain Zealot ${targetZ.name} at Cell #${cellId}, halting their raid.`,
+        tier: "MINOR",
+        cellId,
+        loreDate: snap.loreDate,
+      });
+      didAction = true;
+    }
+    if (didAction) reportIntel(cellId);
+  };
 
   for (const w of snap.wardens) {
-    const age = yearEnded ? (w.ageTicks || 0) + 1 : w.ageTicks || 0;
+    const age = (w.ageTicks || 0) + 1;
     let corruption = w.corruption || 0;
     let state = HANDLED_STATES.has(w.state) ? w.state : "PATROLLING_FLOW";
     let subRole = w.subRole || "Warden_Sentinel";
@@ -321,9 +380,7 @@ export function stepWardens(
           tags: ["#WhispersOfTheCryptElders", "#GuidanceOfTheAncestors", "#PropheticVigil"],
         });
       }
-      if (yearEnded) {
-        deltas.push({ kind: "agent.update", agentId: w.id, fields: { age_ticks: age } });
-      }
+      deltas.push({ kind: "agent.update", agentId: w.id, fields: { age_ticks: age } });
       continue;
     }
 
@@ -485,6 +542,7 @@ export function stepWardens(
 
         const blightCleanse = isEyelessElder ? 1.0 : temper === "COMPASSIONATE" ? 0.8 : 0.4;
         deltas.push({ kind: "cell.adjust", cellId: locCellId, ecoBlight: -blightCleanse });
+        cleanseAnomaliesAt(locCellId, isEyelessElder, citizenName, subRole.replace("_", " "));
 
         if (random() < 0.05) {
           corruption += isEyelessElder ? 0 : 1;
@@ -586,8 +644,10 @@ export function stepWardens(
             if (corruption >= terminalThreshold || forcedMassiveChanneling) {
               const purgedIds = cultsHere.map((c) => c.id);
               killCultists(purgedIds, "warden_supernova");
+              deltas.push({ kind: "agent.update", agentId: w.id, fields: { sub_role: "Warden_Martyr" } });
               deltas.push({ kind: "agent.remove", agentId: w.id, reason: "warden_final_sacrifice", diedTick: snap.tick });
               deltas.push({ kind: "cell.set", cellId: locCellId, fields: { eco_blight: 0.0 } });
+              reportIntel(locCellId);
 
               deltas.push({
                 kind: "event.log",

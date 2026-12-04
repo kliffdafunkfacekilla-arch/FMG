@@ -212,11 +212,17 @@ export function evaluateDailyFactionGovernance(params: {
     }
   }
 
-  // 6. Metaphysical Pillar: ward-sanctioning rites on chaos/hazard anomalies
+  // 6. Metaphysical Pillar: ward-sanctioning rites on chaos/hazard anomalies (7-day per-burg cooldown)
   const chaosBurg = sortedBurgs.find((b) => {
+    const raw = cellTagsByCellId.get(b.cellId) || [];
+    const cdUntil = parsePairCooldowns(raw).get("GOV_METAPHYSICAL_WARD:0") ?? 0;
+    if (cdUntil > tick) return false;
+
     const vis = visibleCellTags(b.cellId);
     if (
       vis.has("#ChaosContagion") ||
+      vis.has("#VolatileAether") ||
+      vis.has("#SoulAshMiasma") ||
       vis.has("#AncientWardDischarge") ||
       vis.has("#ChimericMonsters") ||
       vis.has("#Biohazardous") ||
@@ -235,13 +241,25 @@ export function evaluateDailyFactionGovernance(params: {
     const vis = visibleCellTags(chaosBurg.cellId);
     treasury -= 15;
     deltas.push({ kind: "faction.update", factionId: faction.id, treasuryDelta: -15 });
-    if (vis.has("#ChaosContagion")) {
+    deltas.push({
+      kind: "tags.add",
+      target: { kind: "cell", cellId: chaosBurg.cellId },
+      tags: [formatCooldownMarker("GOV_METAPHYSICAL_WARD", "0", tick + 7)],
+    });
+    const toClear = ["#ChaosContagion", "#VolatileAether", "#SoulAshMiasma"].filter((t) => vis.has(t));
+    if (toClear.length > 0) {
       deltas.push({
         kind: "tags.remove",
         target: { kind: "cell", cellId: chaosBurg.cellId },
-        tags: ["#ChaosContagion"],
+        tags: toClear,
       });
     }
+    deltas.push({
+      kind: "chaosZone.adjust",
+      cellId: chaosBurg.cellId,
+      intensityDelta: -15,
+      deleteAtOrBelowZero: true,
+    });
     deltas.push({
       kind: "event.log",
       tick,

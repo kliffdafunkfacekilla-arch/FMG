@@ -24,9 +24,9 @@ export const HOMES: Record<HomeType, { workers: number; a: number; b: number; c:
 export const HOME_TYPES: HomeType[] = ["HUT", "HOUSE", "TENEMENT"];
 
 /** Material classes: A is wood or the like (under the sea, coral from the reefs; macro/aquatic), B stone or the like, C metals and gems. */
-export const MATERIAL_A = ["wood", "mahogany", "stone_root_timber", "coral"];
-export const MATERIAL_B = ["stone", "clay", "marble"];
-export const MATERIAL_C = ["iron", "copper", "tin", "bronze", "silver", "gold"];
+export const MATERIAL_A = ["wood", "mahogany", "stone_root_timber", "coral", "reeds", "ropes"];
+export const MATERIAL_B = ["stone", "clay", "marble", "ceramics", "bone", "glass"];
+export const MATERIAL_C = ["iron", "copper", "tin", "bronze", "silver", "gold", "sheet_metal", "tar", "leather", "hide"];
 
 /** Farm workers housed per level of FARM infrastructure (one level covers ten farm workers' fields). */
 export const FARM_WORKERS_PER_LEVEL = 10;

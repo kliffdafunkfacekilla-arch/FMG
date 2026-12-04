@@ -6,6 +6,10 @@ import { getActiveChaosFlows, evaluatePointChaosFlowProximity } from "../engine/
 import { buildRegion, focusRegion, unfocusRegion } from "../engine/meso/region.js";
 import { ensureBurgMicroCast } from "../engine/lod/promote.js";
 import { enqueueCommand, isWorkerActive, waitForCommand } from "../worker/commands.js";
+import { generateRegionTerrain, cellHasRiver, REGION_W, REGION_H } from "../engine/maps/regionTerrain.js";
+import { visibleTags } from "../engine/facts/tagRegistry.js";
+import { buildStoryContext } from "../engine/story/context.js";
+import { listDeskProposals } from "../engine/story/storylines.js";
 
 export const regionalRouter = Router();
 
@@ -53,12 +57,18 @@ async function enrichCellChaosTelemetry(cellRow: any) {
 
 
 export async function getOrCreateRegionalInstance(cellId: number): Promise<RegionalInstance | null> {
-  // The town's stored plots (regionalPlots); a cached region whose plots have changed is rebuilt.
-  const plotRes = await pool.query(`SELECT rx, ry, kind FROM sim_regional_plots WHERE cell_id = $1 ORDER BY id`, [cellId]).catch(() => ({ rows: [] as any[] }));
+  // The town's stored plots (regionalPlots); a cached region whose plots or tick have changed is rebuilt.
+  const [plotRes, calTickRes] = await Promise.all([
+    pool.query(`SELECT rx, ry, kind FROM sim_regional_plots WHERE cell_id = $1 ORDER BY id`, [cellId]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT tick FROM sim_calendar ORDER BY id DESC LIMIT 1`).catch(() => ({ rows: [] as any[] })),
+  ]);
   const plots = plotRes.rows.map((r: any) => ({ rx: Number(r.rx), ry: Number(r.ry), kind: String(r.kind) }));
+  const curTick = Number(calTickRes.rows[0]?.tick || 0);
   if (activeRegions.has(cellId)) {
     const cached = activeRegions.get(cellId)!;
-    if ((cached.globalData.plots?.length || 0) === plots.length) return cached;
+    if ((cached.globalData.plots?.length || 0) === plots.length && cached.globalData.cachedTick === curTick) {
+      return cached;
+    }
     activeRegions.delete(cellId);
   }
 
@@ -137,6 +147,7 @@ export async function getOrCreateRegionalInstance(cellId: number): Promise<Regio
 
   const globalData = {
     cellId,
+    cachedTick: curTick,
     terrain,
     burg,
     features: terrain.cell_features,
@@ -159,6 +170,390 @@ export async function getOrCreateRegionalInstance(cellId: number): Promise<Regio
   return instance;
 }
 
+const HAZARD_TAG_SET = new Set([
+  "#BanditActivity",
+  "#ChaosFlowShores",
+  "#BorderSkirmish",
+  "#FamineStricken",
+]);
+
+export const COMPASS_DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+export type CompassDir = (typeof COMPASS_DIRS)[number];
+
+const DIR_ANGLES: Record<CompassDir, number> = {
+  E: 0,
+  SE: Math.PI / 4,
+  S: Math.PI / 2,
+  SW: (3 * Math.PI) / 4,
+  W: Math.PI,
+  NW: (-3 * Math.PI) / 4,
+  N: -Math.PI / 2,
+  NE: -Math.PI / 4,
+};
+
+export interface NeighborPortal {
+  dir: CompassDir;
+  cellId: number;
+  biome: number;
+  elevation: number;
+  burgId: number | null;
+  burgName: string | null;
+  factionId: number | null;
+  hazardTags: string[];
+  centerX: number;
+  centerY: number;
+  hasRiver: boolean;
+}
+
+export function wrapRegionalCoords(
+  rx: number,
+  ry: number,
+  explicitDir?: CompassDir
+): { dir: CompassDir | null; rx: number; ry: number } {
+  let dir: CompassDir | null = explicitDir ?? null;
+  if (!dir && (rx < 0 || rx >= REGION_W || ry < 0 || ry >= REGION_H)) {
+    const ns = ry < 0 ? "N" : ry >= REGION_H ? "S" : "";
+    const ew = rx < 0 ? "W" : rx >= REGION_W ? "E" : "";
+    const combo = `${ns}${ew}`;
+    if (COMPASS_DIRS.includes(combo as CompassDir)) {
+      dir = combo as CompassDir;
+    }
+  }
+  const wrappedRx = rx < 0 ? REGION_W - 1 : rx >= REGION_W ? 0 : Math.trunc(rx);
+  const wrappedRy = ry < 0 ? REGION_H - 1 : ry >= REGION_H ? 0 : Math.trunc(ry);
+  return { dir, rx: wrappedRx, ry: wrappedRy };
+}
+
+export async function resolve8WayNeighbors(cellId: number): Promise<NeighborPortal[]> {
+  const curRes = await pool.query(`SELECT id, center_x, center_y FROM sim_cells WHERE id = $1`, [cellId]);
+  if (curRes.rowCount === 0) return [];
+  const cx = Number(curRes.rows[0].center_x) || 0;
+  const cy = Number(curRes.rows[0].center_y) || 0;
+
+  const candRes = await pool.query(
+    `SELECT c.id, c.biome, c.elevation, c.faction_id, c.center_x, c.center_y, c.river_id,
+            b.burg_id, b.name AS burg_name,
+            COALESCE(t.tags, '[]'::jsonb) AS tags,
+            atan2(c.center_y - $3, c.center_x - $2) AS angle,
+            ((c.center_x - $2)^2 + (c.center_y - $3)^2) AS dist_sq
+     FROM sim_cells c
+     LEFT JOIN sim_burg_economy b ON b.cell_id = c.id
+     LEFT JOIN sim_cell_tags t ON t.cell_id = c.id AND t.z_layer = 0
+     WHERE c.id != $1
+       AND c.center_x BETWEEN $2 - 90 AND $2 + 90
+       AND c.center_y BETWEEN $3 - 90 AND $3 + 90
+     ORDER BY dist_sq ASC
+     LIMIT 18`,
+    [cellId, cx, cy]
+  );
+
+  const candidates = candRes.rows.map((r: any) => {
+    const rawTags: string[] = Array.isArray(r.tags) ? r.tags.map(String) : [];
+    return {
+      cellId: Number(r.id),
+      biome: Number(r.biome) || 0,
+      elevation: Number(r.elevation) || 0,
+      burgId: r.burg_id ? Number(r.burg_id) : null,
+      burgName: r.burg_name ? String(r.burg_name) : null,
+      factionId: r.faction_id ? Number(r.faction_id) : null,
+      hazardTags: visibleTags(rawTags).filter((t) => HAZARD_TAG_SET.has(t)),
+      centerX: Number(r.center_x) || 0,
+      centerY: Number(r.center_y) || 0,
+      hasRiver: Number(r.river_id) > 0,
+      angle: Number(r.angle) || 0,
+      distSq: Number(r.dist_sq) || 0,
+    };
+  });
+
+  if (candidates.length === 0) return [];
+
+  const portals: NeighborPortal[] = [];
+  for (const dir of COMPASS_DIRS) {
+    const targetAng = DIR_ANGLES[dir];
+    let best = candidates[0]!;
+    let bestScore = Infinity;
+    for (const c of candidates) {
+      let angDiff = Math.abs(c.angle - targetAng);
+      if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+      const score = angDiff * 1000 + Math.sqrt(c.distSq);
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    portals.push({
+      dir,
+      cellId: best.cellId,
+      biome: best.biome,
+      elevation: best.elevation,
+      burgId: best.burgId,
+      burgName: best.burgName,
+      factionId: best.factionId,
+      hazardTags: best.hazardTags,
+      centerX: best.centerX,
+      centerY: best.centerY,
+      hasRiver: best.hasRiver,
+    });
+  }
+  return portals;
+}
+
+function extractEdgeStrip(
+  ground: Uint8Array,
+  biome: Uint8Array,
+  dir: CompassDir,
+  stripSize = 12
+): { width: number; height: number; ground: number[]; biome: number[] } {
+  const x0 = dir.includes("E") ? 0 : dir.includes("W") ? REGION_W - stripSize : 0;
+  const x1 = dir.includes("E") ? stripSize : dir.includes("W") ? REGION_W : REGION_W;
+  const y0 = dir.includes("S") ? 0 : dir.includes("N") ? REGION_H - stripSize : 0;
+  const y1 = dir.includes("S") ? stripSize : dir.includes("N") ? REGION_H : REGION_H;
+  const gOut: number[] = [];
+  const bOut: number[] = [];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const idx = y * REGION_W + x;
+      gOut.push(ground[idx] ?? 0);
+      bOut.push(biome[idx] ?? 0);
+    }
+  }
+  return { width: x1 - x0, height: y1 - y0, ground: gOut, biome: bOut };
+}
+
+export async function buildRegionalScene(
+  cellId: number,
+  opts: { rx?: number | undefined; ry?: number | undefined; playerId?: number | undefined } = {}
+) {
+  const instance = await getOrCreateRegionalInstance(cellId);
+  if (!instance) return null;
+
+  const rx = Math.max(0, Math.min(REGION_W - 1, Math.trunc(opts.rx ?? 50)));
+  const ry = Math.max(0, Math.min(REGION_H - 1, Math.trunc(opts.ry ?? 50)));
+  const terrain = instance.globalData.terrain || {};
+  const burg = instance.globalData.burg || null;
+
+  const [calRes, cellTagRes, priceRes, rumorsRes, frontsRes, neighbors, storyCtx] = await Promise.all([
+    pool.query(`SELECT tick, year, month_name, day_of_month, season FROM sim_calendar ORDER BY id DESC LIMIT 1`),
+    pool.query(`SELECT tags FROM sim_cell_tags WHERE cell_id = $1 AND z_layer = 0 LIMIT 1`, [cellId]),
+    pool.query(`SELECT commodity, current_price FROM sim_commodity_prices WHERE commodity IN ('Grain','Iron','Wood','Tools')`),
+    pool.query(
+      `SELECT id, tick, type, tier, message, lore_date
+       FROM sim_events
+       WHERE tier IN ('MAJOR','MINOR','CRITICAL')
+         AND type NOT LIKE 'TAG_%'
+         AND type NOT LIKE 'SYS_%'
+       ORDER BY tick DESC, id DESC
+       LIMIT 5`
+    ),
+    pool.query(`SELECT type, x, y, radius, lifetime FROM sim_weather_fronts WHERE lifetime > 0`).catch(() => ({ rows: [] as any[] })),
+    resolve8WayNeighbors(cellId),
+    buildStoryContext(pool, { cellId, rx, ry, z: 0 }, { playerId: opts.playerId }).catch(() => null),
+  ]);
+
+  const cal = calRes.rows[0] || {};
+  const loreDate = cal.month_name ? `${cal.month_name} ${cal.day_of_month}, Year ${cal.year}` : "Nexar 1, Year 1";
+  const rawCellTags: string[] = Array.isArray(cellTagRes.rows[0]?.tags) ? cellTagRes.rows[0].tags.map(String) : [];
+  const exposedCorruption = rawCellTags.includes("#CorruptOfficial");
+
+  const marketPrices: Record<string, number> = {};
+  for (const r of priceRes.rows) {
+    marketPrices[String(r.commodity)] = Number(r.current_price) || 10;
+  }
+  if (burg && marketPrices.Grain !== undefined) {
+    const pop = Math.max(1, (Number(burg.pop_null) || 0) + (Number(burg.pop_attuned) || 0));
+    const reserveDays = (Number(burg.food) || 0) / pop;
+    const mult = reserveDays < 5 ? 1.8 : reserveDays > 10 ? 0.7 : 1.0;
+    marketPrices.Grain = Math.round(marketPrices.Grain * mult * 100) / 100;
+  }
+
+  let paragons: Array<{ id: number; name: string; title: string; corruptionScore?: number }> = [];
+  const cohortSummary = { food: 0, resources: 0, crafts: 0, merchants: 0, civic: 0, other: 0 };
+  let proposals: any[] = [];
+
+  if (burg) {
+    const [paraRes, profRes, desk] = await Promise.all([
+      pool.query(`SELECT id, name, title, corruption_score FROM sim_paragons WHERE burg_id = $1 ORDER BY id ASC LIMIT 12`, [burg.burg_id]),
+      pool.query(
+        `SELECT profession, SUM(unit_size)::int AS heads
+         FROM population_demographics
+         WHERE settlement_id = $1 AND allegiance_status = 'CIVILIAN' AND cause_of_death IS NULL
+         GROUP BY profession`,
+        [burg.burg_id]
+      ),
+      listDeskProposals(pool, { cellId, rx, ry, z: 0 }).catch(() => ({ proposals: [] })),
+    ]);
+
+    paragons = paraRes.rows.map((p: any) => ({
+      id: Number(p.id),
+      name: String(p.name),
+      title: String(p.title),
+      ...(exposedCorruption ? { corruptionScore: Number(p.corruption_score) || 0 } : {}),
+    }));
+
+    const foodProfs = new Set(["Farmer", "Farm Hand", "Fisherman", "Baker", "Miller", "Livestock Herder", "Hunter & Trapper"]);
+    const resProfs = new Set(["Carpenter", "Stonemason", "Quarryman", "Miner", "Woodcutter", "Hedge Herbalist"]);
+    const craftProfs = new Set(["Blacksmith", "Weaver", "Cobbler", "Tanner", "Potter", "Cooper", "Foundry Worker", "Armorer", "Bowyer"]);
+    const merchProfs = new Set(["Merchant Trader", "Caravan Drover", "Caravan Guard"]);
+    const civicProfs = new Set(["City Watchman", "Gate Sentry", "Town Scribe", "Town Investigator", "Magistrate", "Sanctuary Healer"]);
+    for (const row of profRes.rows) {
+      const pr = String(row.profession || "");
+      const h = Number(row.heads) || 0;
+      if (foodProfs.has(pr)) cohortSummary.food += h;
+      else if (resProfs.has(pr)) cohortSummary.resources += h;
+      else if (craftProfs.has(pr)) cohortSummary.crafts += h;
+      else if (merchProfs.has(pr)) cohortSummary.merchants += h;
+      else if (civicProfs.has(pr)) cohortSummary.civic += h;
+      else cohortSummary.other += h;
+    }
+    proposals = desk.proposals || [];
+  } else {
+    const desk = await listDeskProposals(pool, { cellId, rx, ry, z: 0 }).catch(() => ({ proposals: [] }));
+    proposals = desk.proposals || [];
+  }
+
+  const ring1Neighbors = neighbors.map((nb) => {
+    const land = generateRegionTerrain({
+      cellId: nb.cellId,
+      elevation: nb.elevation,
+      biome: nb.biome,
+      neighbors: [],
+      hasRiver: nb.hasRiver,
+      worldX: Math.round(nb.centerX / 25),
+      worldY: Math.round(nb.centerY / 25),
+    });
+    return {
+      ...nb,
+      edgeStrip: extractEdgeStrip(land.ground, land.biome, nb.dir, 12),
+    };
+  });
+
+  const openThreads = storyCtx?.region?.openStorylines ?? [];
+
+  return {
+    success: true,
+    cellId,
+    rx,
+    ry,
+    terrain: {
+      width: instance.w,
+      height: instance.h,
+      mapData: Array.from(instance.mapData),
+      biomeMap: Array.from(instance.biomeMap),
+      infraMap: Array.from(instance.infraMap),
+      wardMap: instance.wardMap,
+      facilities: instance.facilities,
+    },
+    atmosphere: {
+      tick: Number(cal.tick) || 1,
+      loreDate,
+      season: String(cal.season || "Shadowburn"),
+      biome: instance.getBiomeLabel(),
+      biomeId: Number(terrain.biome) || 4,
+      elevation: Number(terrain.elevation) || 50,
+      currentTemp: Number(terrain.current_temp ?? terrain.base_temp ?? 15),
+      activeFronts: (frontsRes.rows || []).map((f: any) => ({
+        type: String(f.type),
+        x: Number(f.x),
+        y: Number(f.y),
+        radius: Number(f.radius),
+        lifetime: Number(f.lifetime),
+      })),
+      tags: visibleTags(rawCellTags),
+      unrest: burg ? Number(burg.unrest) || 0 : 0,
+      crimeRate: burg ? Number(burg.crime_rate) || 0 : 0,
+      marketPrices,
+    },
+    entities: {
+      agents: instance.agents,
+      paragons,
+      cohortSummary,
+    },
+    storyStage: {
+      openThreads,
+      proposals,
+    },
+    neighbors: ring1Neighbors,
+    rumors: rumorsRes.rows.map((r: any) => ({
+      id: Number(r.id),
+      tick: Number(r.tick),
+      type: String(r.type),
+      tier: String(r.tier),
+      message: String(r.message),
+      loreDate: String(r.lore_date || ""),
+    })),
+  };
+}
+
+regionalRouter.get("/scene/:cell_id", async (req, res) => {
+  const cellId = Number(req.params.cell_id);
+  if (!Number.isInteger(cellId) || cellId <= 0) {
+    return res.status(400).json({ error: "Invalid cell ID" });
+  }
+  const rx = req.query.rx !== undefined ? Number(req.query.rx) : 50;
+  const ry = req.query.ry !== undefined ? Number(req.query.ry) : 50;
+  const playerId = req.query.playerId !== undefined ? Number(req.query.playerId) : undefined;
+  try {
+    const scene = await buildRegionalScene(cellId, { rx, ry, playerId });
+    if (!scene) return res.status(404).json({ error: "Cell not found" });
+    return res.json(scene);
+  } catch (err: any) {
+    console.error("Error in /api/regional/scene:", err);
+    return res.status(500).json({ error: err?.message || "Failed to load regional scene" });
+  }
+});
+
+regionalRouter.post("/move", async (req, res) => {
+  const { cellId: rawCellId, rx: rawRx, ry: rawRy, dir: rawDir, playerId: rawPlayerId } = req.body || {};
+  const cellId = Number(rawCellId);
+  const rx = Number(rawRx);
+  const ry = Number(rawRy);
+  if (!Number.isInteger(cellId) || cellId <= 0 || !Number.isFinite(rx) || !Number.isFinite(ry)) {
+    return res.status(400).json({ error: "Valid cellId, rx, and ry are required" });
+  }
+  let explicitDir: CompassDir | undefined;
+  if (rawDir !== undefined) {
+    const d = String(rawDir).toUpperCase();
+    if (!COMPASS_DIRS.includes(d as CompassDir)) {
+      return res.status(400).json({ error: "Invalid dir; must be N, NE, E, SE, S, SW, W, or NW" });
+    }
+    explicitDir = d as CompassDir;
+  }
+  const playerId = rawPlayerId !== undefined ? Number(rawPlayerId) : undefined;
+
+  try {
+    const wrapped = wrapRegionalCoords(rx, ry, explicitDir);
+    let targetCellId = cellId;
+    let moved = false;
+    if (wrapped.dir) {
+      const portals = await resolve8WayNeighbors(cellId);
+      const match = portals.find((p) => p.dir === wrapped.dir);
+      if (match) {
+        targetCellId = match.cellId;
+        moved = true;
+      }
+    }
+    const scene = await buildRegionalScene(targetCellId, {
+      rx: wrapped.rx,
+      ry: wrapped.ry,
+      playerId,
+    });
+    if (!scene) return res.status(404).json({ error: "Target cell not found" });
+    return res.json({
+      success: true,
+      moved,
+      fromCellId: cellId,
+      cellId: targetCellId,
+      dir: wrapped.dir,
+      rx: wrapped.rx,
+      ry: wrapped.ry,
+      scene,
+    });
+  } catch (err: any) {
+    console.error("Error in /api/regional/move:", err);
+    return res.status(500).json({ error: err?.message || "Failed to move across regional border" });
+  }
+});
+
 regionalRouter.get("/live/:cell_id", async (req, res) => {
   const cellId = parseInt(req.params.cell_id);
   if (isNaN(cellId)) return res.status(400).json({ error: "Invalid cell ID" });
@@ -178,7 +573,7 @@ regionalRouter.get("/live/:cell_id", async (req, res) => {
       biome: instance.getBiomeLabel(),
       biomeId: terrain.biome || 6,
       elevation: terrain.elevation || 50,
-      currentTemp: terrain.temperature ?? 15,
+      currentTemp: Number(terrain.current_temp ?? terrain.base_temp ?? 15),
       isWarzone: instance.globalData.isWarzone || false,
       isFamine: instance.globalData.isFamine || false,
       burg: burg ? {

@@ -25,6 +25,7 @@ export interface EcologyCellRow {
   base_temp?: number;
   river_id?: number;
   flux?: number;
+  biome?: number;
   marine_zone?: number | null;
   eco_nutrients?: number;
 }
@@ -106,6 +107,7 @@ export async function loadEcology(
             COALESCE(eco_max, 100.0)::float8 AS eco_max,
             COALESCE(elevation, 0)::int AS elevation, COALESCE(base_temp, 15)::float8 AS base_temp,
             COALESCE(river_id, 0)::int AS river_id, COALESCE(flux, 0)::int AS flux,
+            COALESCE(biome, 4)::int AS biome,
             marine_zone, COALESCE(eco_nutrients, 0)::float8 AS eco_nutrients
      FROM sim_cells
      ORDER BY id ASC`

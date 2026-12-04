@@ -214,6 +214,25 @@ router.get('/character/options', (req, res) => {
   }
 });
 
+router.get('/starting_burgs', async (_req, res) => {
+  try {
+    const r = await pool.query(`
+      SELECT b.burg_id, b.name, b.cell_id, b.urban_tier,
+             (COALESCE(b.pop_null, 0) + COALESCE(b.pop_attuned, 0))::int AS pop,
+             COALESCE(f.name, 'Independent') AS faction_name
+      FROM sim_burg_economy b
+      LEFT JOIN sim_cells c ON c.id = b.cell_id
+      LEFT JOIN sim_factions f ON f.id = c.faction_id
+      WHERE b.cell_id > 0
+      ORDER BY b.is_capital DESC, (COALESCE(b.pop_null, 0) + COALESCE(b.pop_attuned, 0)) DESC
+      LIMIT 25
+    `);
+    res.json({ success: true, burgs: r.rows });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 /**
  * GET /player - Returns player character sheet with 12-stat equipment enrichment
  */

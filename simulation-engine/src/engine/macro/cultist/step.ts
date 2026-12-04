@@ -65,6 +65,7 @@ export interface CultistsSnapshot {
   findNearestCell?: (x: number, y: number) => number | null;
   apocalypseLoggedMessages: string[];
   allBurgIds: number[];
+  cellTagsByCellId?: Map<number, ReadonlySet<string> | readonly string[]>;
 }
 
 const TARGET_BESIEGER_COUNT = 144;
@@ -357,6 +358,27 @@ export function stepCultists(
           ecoBlight: isPriest ? 0.06 : 0.03,
         });
       }
+    }
+
+    // Leyline / Chaos Flow Shore ritual escalation
+    const locTags = locCellId ? snap.cellTagsByCellId?.get(locCellId) : undefined;
+    const hasLeyOrShore = locTags
+      ? Array.from(locTags).some((t) => t === "#ChaosFlowShores" || t.startsWith("#DragonLeys_"))
+      : false;
+    if (locCellId && hasLeyOrShore) {
+      const isPriest = subRole === "Cult_Priest";
+      deltas.push({
+        kind: "chaosZone.upsert",
+        cellId: locCellId,
+        intensity: isPriest ? 25 : 12,
+        type: "LEY_RITUAL_SURGE",
+        updateOnConflict: true,
+      });
+      deltas.push({
+        kind: "cell.adjust",
+        cellId: locCellId,
+        ecoBlight: isPriest ? 0.08 : 0.04,
+      });
     }
 
     deltas.push({

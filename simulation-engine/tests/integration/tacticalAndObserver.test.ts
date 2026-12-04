@@ -7,6 +7,7 @@ import pool from "../../src/db/pool.js";
 import { parseAzgaarMap } from "../../src/db/parseAzgaarMap.js";
 import observerRouter, { resolveBorderWarPair, summarizeTickHealth } from "../../src/api/observerRouter.js";
 import { diagnosticsRouter } from "../../src/api/diagnosticsRouter.js";
+import { regionalRouter } from "../../src/api/regionalRouter.js";
 import { loadSpatialSlice } from "../../src/engine/core/dbSync.js";
 import express from "express";
 import { initSpatialCache, stepTowardCell } from "../../src/engine/agents/agentMovementHelper.js";
@@ -1841,6 +1842,52 @@ describe("Tactical GM, Meso & Observer API (Integration)", () => {
       const tags = slice.mutable.cellTags.get(30627);
       if (tags) {
         assert.ok(!tags.has("undefined"), "loadSpatialSlice must never load 'undefined' into cellTags");
+      }
+    });
+
+    it("GET /api/regional/scene/:cell_id and POST /api/regional/move return 3-Ring LOD scene and strip hidden corruptionScore", async () => {
+      const appReg = express();
+      appReg.use(express.json());
+      appReg.use("/api/regional", regionalRouter);
+      const regServer = await new Promise<ReturnType<typeof appReg.listen>>((resolve) => {
+        const s = appReg.listen(0, "127.0.0.1", () => resolve(s));
+      });
+      try {
+        const addr = regServer.address();
+        assert.ok(addr && typeof addr === "object");
+
+        const sceneRes = await fetch(`http://127.0.0.1:${addr.port}/api/regional/scene/30627?rx=50&ry=50`);
+        assert.equal(sceneRes.status, 200);
+        const scene: any = await sceneRes.json();
+        assert.equal(scene.cellId, 30627);
+        assert.equal(scene.terrain?.width, 100);
+        assert.equal(scene.terrain?.height, 100);
+        assert.equal(scene.terrain?.mapData?.length, 10000);
+        assert.ok(scene.atmosphere && typeof scene.atmosphere.loreDate === "string");
+        assert.ok(scene.entities && Array.isArray(scene.entities.paragons));
+        for (const p of scene.entities.paragons) {
+          assert.equal(p.corruptionScore, undefined, "Hidden paragon corruptionScore must be stripped unless exposed");
+        }
+        assert.ok(scene.entities.cohortSummary && typeof scene.entities.cohortSummary.food === "number");
+        assert.ok(Array.isArray(scene.neighbors) && scene.neighbors.length === 8, "Expected 8-way neighbor portals");
+        assert.ok(scene.neighbors[0]?.edgeStrip?.ground?.length > 0, "Expected 12-tile edgeStrip on Ring-1 neighbors");
+        assert.ok(Array.isArray(scene.rumors) && scene.rumors.length <= 5);
+
+        const moveRes = await fetch(`http://127.0.0.1:${addr.port}/api/regional/move`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cellId: 30627, rx: 100, ry: 42 }),
+        });
+        assert.equal(moveRes.status, 200);
+        const moved: any = await moveRes.json();
+        assert.equal(moved.moved, true);
+        assert.equal(moved.dir, "E");
+        assert.equal(moved.rx, 0);
+        assert.equal(moved.ry, 42);
+        assert.notEqual(moved.cellId, 30627);
+        assert.equal(moved.scene?.cellId, moved.cellId);
+      } finally {
+        await new Promise<void>((resolve) => regServer.close(() => resolve()));
       }
     });
   });

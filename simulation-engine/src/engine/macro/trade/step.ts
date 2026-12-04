@@ -36,6 +36,7 @@ function buildTradeWorldContext(
   const factionMap = new Map(snap.factions.map((f) => [f.id, f]));
   const cellFactionMap = new Map<number, number>(snap.cellFactionEntries);
   const blockedCells = new Set<number>(snap.blockedCellIds);
+  const weatherDelayedCells = new Set<number>(snap.weatherDelayedCellIds ?? []);
 
   const lairs: WorkingLair[] = snap.lairs.map((l) => ({
     ...l,
@@ -74,6 +75,7 @@ function buildTradeWorldContext(
     factionMap,
     cellFactionMap,
     blockedCells,
+    weatherDelayedCells,
     lairs,
     lairsByCell,
     goodById,
